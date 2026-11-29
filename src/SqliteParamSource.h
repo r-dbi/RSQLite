@@ -118,7 +118,6 @@ private:
   bool next_array();
   void bind_parameter(sqlite3_stmt* stmt, int pos, int64_t row) const;
   struct ArrowBufferView value_bytes(
-    sqlite3_stmt* stmt,
     int pos,
     const struct ArrowArrayView* values,
     int64_t row

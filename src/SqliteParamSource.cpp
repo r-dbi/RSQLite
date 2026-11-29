@@ -368,7 +368,7 @@ void SqliteArrowParamSource::bind_parameter(
   case NANOARROW_TYPE_STRING:
   case NANOARROW_TYPE_LARGE_STRING:
     {
-      struct ArrowBufferView text = value_bytes(stmt, pos, values, row);
+      struct ArrowBufferView text = value_bytes(pos, values, row);
       // An empty value may have no data, which would bind NULL
       rc = sqlite3_bind_text64(
         stmt,
@@ -383,7 +383,7 @@ void SqliteArrowParamSource::bind_parameter(
   case NANOARROW_TYPE_BINARY:
   case NANOARROW_TYPE_LARGE_BINARY:
     {
-      struct ArrowBufferView bytes = value_bytes(stmt, pos, values, row);
+      struct ArrowBufferView bytes = value_bytes(pos, values, row);
       if (bytes.size_bytes == 0) {
         rc = sqlite3_bind_zeroblob(stmt, pos, 0);
       } else {
@@ -433,11 +433,10 @@ void SqliteArrowParamSource::bind_parameter(
 // fails here rather than read out of bounds.
 // The C data interface has no buffer sizes,
 // so the last offset gives the size of the data.
-// A value longer than SQLite's length limit fails with its size and row,
-// before its data is read;
-// sqlite3_bind_text64() and sqlite3_bind_blob64() would refuse it too.
+// sqlite3_bind_text64() and sqlite3_bind_blob64() refuse a value
+// beyond SQLite's length limit before they read its data,
+// which fails through check_bind() as for dbBind().
 struct ArrowBufferView SqliteArrowParamSource::value_bytes(
-  sqlite3_stmt* stmt,
   int pos,
   const struct ArrowArrayView* values,
   int64_t row
@@ -455,16 +454,6 @@ struct ArrowBufferView SqliteArrowParamSource::value_bytes(
     throw std::runtime_error(
       "Invalid Arrow parameters: the offsets" + where(pos) +
       " point outside its data."
-    );
-  }
-
-  const int64_t limit =
-    sqlite3_limit(sqlite3_db_handle(stmt), SQLITE_LIMIT_LENGTH, -1);
-  if (end - start > limit) {
-    throw std::runtime_error(
-      "Can't bind the value of " + std::to_string(end - start) + " bytes" +
-      where(pos) + ", beyond SQLite's length limit of " +
-      std::to_string(limit) + " bytes."
     );
   }
 

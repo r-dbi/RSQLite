@@ -1,5 +1,6 @@
 # bind_arrow_stream() binds dictionaries by their values,
-# checks the indices of dictionaries and the offsets and lengths of values,
+# checks the indices of dictionaries and the offsets of values,
+# fails for values beyond SQLite's length limit as dbBind() does,
 # and refuses a stream that reads the rows of the result it binds.
 
 test_that("dictionaries bind their values, with indices of every integer type", {
@@ -75,8 +76,22 @@ test_that("a dictionary index out of range fails at its row", {
   stream <- arrow_params(arrow_dictionary(c(0, 99), nulls, nanoarrow::na_int32()))
   expect_snapshot(error = TRUE, bind_arrow_stream(res, stream))
   expect_equal(dbGetRowsAffected(res), 1)
+  # The row counts over the arrays of the stream
+  struct_array <- function(indices) {
+    arrow_params(arrow_dictionary(indices, values, nanoarrow::na_int32()))$get_next()
+  }
+  stream <- nanoarrow::basic_array_stream(list(struct_array(c(0, 1)), struct_array(2)))
+  expect_error(
+    bind_arrow_stream(res, stream),
+    "Can't bind the dictionary index 2 of parameter 1 in row 3, out of range for 2 values.",
+    fixed = TRUE
+  )
+  expect_equal(dbGetRowsAffected(res), 2)
   dbClearResult(res)
-  expect_equal(dbGetQuery(con, "SELECT x FROM t")$x, c("x", "y", "x", "y", "x", NA))
+  expect_equal(
+    dbGetQuery(con, "SELECT x FROM t")$x,
+    c("x", "y", "x", "y", "x", NA, "x", "y")
+  )
 })
 
 test_that("values beyond SQLite's length limit fail with their parameter and row", {
@@ -107,7 +122,8 @@ test_that("values beyond SQLite's length limit fail with their parameter and row
   y <- arrow_offsets_array(c(0, 3e9), "x", nanoarrow::na_large_binary())
   expect_error(
     bind_arrow_stream(res, arrow_params(as_array(1L), y)),
-    "value of 3000000000 bytes of parameter 2 in row 1, beyond SQLite's length limit"
+    "Can't bind parameter 2 in row 1: string or blob too big.",
+    fixed = TRUE
   )
   expect_equal(dbGetRowsAffected(res), 0)
 })

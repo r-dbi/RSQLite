@@ -52,7 +52,7 @@
       bind_arrow_stream(res, stream)
     Condition
       Error:
-      ! Can't bind the value of 31 bytes of parameter 2 in row 2, beyond SQLite's length limit of 30 bytes.
+      ! Can't bind parameter 2 in row 2: string or blob too big.
 
 ---
 
@@ -60,7 +60,7 @@
       bind_arrow_stream(res, stream)
     Condition
       Error:
-      ! Can't bind the value of 31 bytes of parameter 2 in row 2, beyond SQLite's length limit of 30 bytes.
+      ! Can't bind parameter 2 in row 2: string or blob too big.
 
 ---
 
@@ -68,7 +68,7 @@
       bind_arrow_stream(res, stream)
     Condition
       Error:
-      ! Can't bind the value of 31 bytes of parameter 2 in row 2, beyond SQLite's length limit of 30 bytes.
+      ! Can't bind parameter 2 in row 2: string or blob too big.
 
 ---
 
@@ -76,7 +76,7 @@
       bind_arrow_stream(res, stream)
     Condition
       Error:
-      ! Can't bind the value of 31 bytes of parameter 2 in row 2, beyond SQLite's length limit of 30 bytes.
+      ! Can't bind parameter 2 in row 2: string or blob too big.
 
 ---
 
@@ -84,7 +84,7 @@
       bind_arrow_stream(res, stream)
     Condition
       Error:
-      ! Can't bind the value of 31 bytes of parameter 2 in row 2, beyond SQLite's length limit of 30 bytes.
+      ! Can't bind parameter 2 in row 2: string or blob too big.
 
 # a stream that reads the rows of the result itself fails up front
 

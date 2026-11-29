@@ -6,6 +6,26 @@
 
 SqliteParamSource::~SqliteParamSource() {}
 
+void SqliteParamSource::check_bind(
+  sqlite3_stmt* stmt,
+  int pos,
+  R_xlen_t row,
+  int rc
+) {
+  if (rc == SQLITE_OK) {
+    return;
+  }
+
+  std::string message = "Can't bind parameter " + std::to_string(pos);
+  const char* name = sqlite3_bind_parameter_name(stmt, pos);
+  if (name != NULL) {
+    message += std::string(" (") + name + ")";
+  }
+  message += " in row " + std::to_string(row + 1) + ": " +
+             sqlite3_errmsg(sqlite3_db_handle(stmt)) + ".";
+  throw SqliteBindError(message, rc);
+}
+
 // SqliteListParamSource ///////////////////////////////////////////////////////
 
 SqliteListParamSource::SqliteListParamSource(const cpp11::list& params_)
@@ -37,47 +57,48 @@ void SqliteListParamSource::bind_parameter(
   int pos,
   SEXP value_
 ) const {
+  int rc = SQLITE_OK;
   if (TYPEOF(value_) == LGLSXP) {
     int value = LOGICAL(value_)[i];
     if (value == NA_LOGICAL) {
-      sqlite3_bind_null(stmt, pos);
+      rc = sqlite3_bind_null(stmt, pos);
     } else {
-      sqlite3_bind_int(stmt, pos, value);
+      rc = sqlite3_bind_int(stmt, pos, value);
     }
   } else if (TYPEOF(value_) == INT64SXP && Rf_inherits(value_, "integer64")) {
     int64_t value = INTEGER64(value_)[i];
     if (value == NA_INTEGER64) {
-      sqlite3_bind_null(stmt, pos);
+      rc = sqlite3_bind_null(stmt, pos);
     } else {
-      sqlite3_bind_int64(stmt, pos, value);
+      rc = sqlite3_bind_int64(stmt, pos, value);
     }
   } else if (TYPEOF(value_) == INTSXP) {
     int value = INTEGER(value_)[i];
     if (value == NA_INTEGER) {
-      sqlite3_bind_null(stmt, pos);
+      rc = sqlite3_bind_null(stmt, pos);
     } else {
-      sqlite3_bind_int(stmt, pos, value);
+      rc = sqlite3_bind_int(stmt, pos, value);
     }
   } else if (TYPEOF(value_) == REALSXP) {
     double value = REAL(value_)[i];
     if (value == NA_REAL) {
-      sqlite3_bind_null(stmt, pos);
+      rc = sqlite3_bind_null(stmt, pos);
     } else {
-      sqlite3_bind_double(stmt, pos, value);
+      rc = sqlite3_bind_double(stmt, pos, value);
     }
   } else if (TYPEOF(value_) == STRSXP) {
     SEXP value = STRING_ELT(value_, i);
     if (value == NA_STRING) {
-      sqlite3_bind_null(stmt, pos);
+      rc = sqlite3_bind_null(stmt, pos);
     } else {
-      sqlite3_bind_text(stmt, pos, CHAR(value), -1, SQLITE_TRANSIENT);
+      rc = sqlite3_bind_text(stmt, pos, CHAR(value), -1, SQLITE_TRANSIENT);
     }
   } else if (TYPEOF(value_) == VECSXP) {
     SEXP value = VECTOR_ELT(value_, i);
     if (TYPEOF(value) == NILSXP) {
-      sqlite3_bind_null(stmt, pos);
+      rc = sqlite3_bind_null(stmt, pos);
     } else if (TYPEOF(value) == RAWSXP) {
-      sqlite3_bind_blob(
+      rc = sqlite3_bind_blob(
         stmt,
         pos,
         RAW(value),
@@ -93,6 +114,8 @@ void SqliteListParamSource::bind_parameter(
       Rf_type2char(TYPEOF(value_)) + "."
     );
   }
+
+  check_bind(stmt, pos, i, rc);
 }
 
 // SqliteArrowParamSource //////////////////////////////////////////////////////
@@ -373,5 +396,5 @@ void SqliteArrowParamSource::bind_parameter(
     rc = sqlite3_bind_int64(stmt, pos, ArrowArrayViewGetIntUnsafe(values, row));
     break;
   }
-  check_bind(rc, pos);
+  ::check_bind(rc, pos);
 }

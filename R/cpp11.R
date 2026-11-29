@@ -4,8 +4,8 @@ result_create_arrow_stream <- function(res, n) {
   .Call(`_RSQLite_result_create_arrow_stream`, res, n)
 }
 
-connection_connect <- function(path, allow_ext, flags, vfs, with_alt_types) {
-  .Call(`_RSQLite_connection_connect`, path, allow_ext, flags, vfs, with_alt_types)
+connection_connect <- function(path, allow_ext, flags, vfs, with_alt_types, check_utf8) {
+  .Call(`_RSQLite_connection_connect`, path, allow_ext, flags, vfs, with_alt_types, check_utf8)
 }
 
 connection_valid <- function(con_) {
@@ -18,6 +18,10 @@ connection_release <- function(con_) {
 
 connection_in_transaction <- function(con_) {
   .Call(`_RSQLite_connection_in_transaction`, con_)
+}
+
+connection_limit_length <- function(con, n) {
+  .Call(`_RSQLite_connection_limit_length`, con, n)
 }
 
 connection_copy_database <- function(from, to) {
@@ -114,6 +118,14 @@ result_set_rows_affected <- function(res, n) {
 
 rsqliteVersion <- function() {
   .Call(`_RSQLite_rsqliteVersion`)
+}
+
+sqlite_heap_limits <- function(hard, soft) {
+  .Call(`_RSQLite_sqlite_heap_limits`, hard, soft)
+}
+
+sqlite_memory_used <- function() {
+  .Call(`_RSQLite_sqlite_memory_used`)
 }
 
 utf8_valid <- function(x) {

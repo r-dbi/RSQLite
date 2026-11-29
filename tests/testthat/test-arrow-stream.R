@@ -159,6 +159,80 @@ test_that("an error of SQLite fails the stream and completes the result", {
   }
 })
 
+test_that("a stream raises a refused parameter of its read-ahead with the next chunk", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_con()
+  connection_limit_length(con@ptr, 30L)
+  res <- local_result(con, "SELECT ? AS s")
+  dbBind(res, list(c("aaa", "bbb", strrep("c", 31))))
+  stream <- read_arrow_stream(res, 2)
+
+  expect_identical(arrow_values(stream$get_next())$s, c("aaa", "bbb"))
+  expect_false(dbHasCompleted(res))
+  expect_error(
+    stream$get_next(),
+    "Can't bind parameter 1 in row 3: string or blob too big",
+    fixed = TRUE
+  )
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 2)
+  # The failure is final, not the end of a complete stream
+  expect_error(stream$get_next(), "string or blob too big", fixed = TRUE)
+})
+
+test_that("a stream starts its next chunk with a row held back for the byte limit", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_con()
+  res <- local_result(con, "SELECT ? AS s")
+  result_set_arrow_max_bytes(res@ptr, 6)
+  dbBind(res, list(c("aaa", "bbb", "ccc", "ddd", "e")))
+  stream <- read_arrow_stream(res, 10)
+
+  values <- list()
+  while (!is.null(chunk <- stream$get_next())) {
+    values <- c(values, list(arrow_values(chunk)$s))
+  }
+  expect_identical(values, list(c("aaa", "bbb"), c("ccc", "ddd"), "e"))
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 5)
+})
+
+test_that("a stream fails with out of memory and completes the result", {
+  skip_on_cran()
+  skip_if_not_installed("nanoarrow")
+
+  # The large value in the first chunk, and in a later one
+  for (n in c(-1L, 1L)) {
+    local({
+      con <- local_utf16_large_text_con()
+      res <- local_result(con, "SELECT id, s FROM t")
+      stream <- read_arrow_stream(res, n)
+      if (n == 1L) {
+        expect_identical(arrow_values(stream$get_next())$id, 1)
+      }
+
+      # An error of the stream, not an R error from inside its callback
+      local({
+        local_sqlite_heap_limit(16e6)
+        expect_error(
+          nanoarrow::convert_array_stream(stream),
+          "Column `s`: out of memory while reading a value.",
+          fixed = TRUE,
+          info = paste("n =", n)
+        )
+      })
+      expect_true(dbHasCompleted(res), info = paste("n =", n))
+      # The failure is final
+      expect_error(
+        stream$get_next(),
+        "out of memory",
+        fixed = TRUE,
+        info = paste("n =", n)
+      )
+    })
+  }
+})
+
 test_that("a stream can be released from a handler of its own warning", {
   skip_if_not_installed("nanoarrow")
   con <- local_con()

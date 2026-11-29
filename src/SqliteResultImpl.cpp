@@ -10,7 +10,10 @@
 namespace {
 
 // An error of a step, from SQLite or from a parameter that cannot be bound,
-// with SQLite's result code; SQLITE_ERROR for a parameter.
+// with SQLite's result code:
+// the code of SQLite's refusal for a value it does not accept,
+// such as SQLITE_TOOBIG,
+// and SQLITE_ERROR for a parameter of a type that cannot be bound.
 // It leaves the C++ code only through cpp11's entry points,
 // which turn it into an R error with its message,
 // so that read_ahead() can keep it for the next fetch instead.
@@ -45,7 +48,9 @@ SqliteResultImpl::SqliteResultImpl(
       total_changes_start_(sqlite3_total_changes64(conn)),
       types_(get_initial_field_types(cache.ncols_)),
       with_alt_types_(conn_->with_alt_types()),
+      check_utf8_(conn_->check_utf8()),
       error_kept_(false),
+      kept_error_completes_(false),
       kept_error_code_(SQLITE_OK) {
   try {
     if (cache.nparams_ == 0) {
@@ -175,8 +180,15 @@ void SqliteResultImpl::bind(const cpp11::list& params) {
   total_changes_start_ = sqlite3_total_changes64(conn);
   bind_started_ = true;
 
+  // Until the first row is bound, the result counts as unbound,
+  // so that a failed bind doesn't leave the previous binding's state behind.
+  ready_ = false;
+  complete_ = true;
+  nrows_ = 0;
+
   // A new execution starts: the error kept from the previous one is dropped
   error_kept_ = false;
+  kept_error_completes_ = false;
   kept_error_.clear();
   kept_error_code_ = SQLITE_OK;
 
@@ -267,7 +279,9 @@ cpp11::strings SqliteResultImpl::get_placeholder_names() const {
 // Privates ////////////////////////////////////////////////////////////////////
 
 // Binds the next parameter set, if any.
-// A value that can't be bound fails like a step, with SQLITE_ERROR:
+// A value that can't be bound fails like a step,
+// with SQLite's result code for a value SQLite refuses
+// and SQLITE_ERROR for a value of a type that can't be bound:
 // the error of a later set stays for the next fetch, see read_ahead().
 bool SqliteResultImpl::bind_row() {
   if (!params_) {
@@ -276,6 +290,13 @@ bool SqliteResultImpl::bind_row() {
 
   try {
     return params_->bind_next_row(stmt);
+  } catch (const SqliteBindError& e) {
+    // A value SQLite refuses to bind, such as one over its length limit,
+    // would otherwise be bound as NULL.
+    // The result is marked complete, so that no fetch reads the reset
+    // statement; the next dbBind() resets the statement and binds afresh.
+    complete_ = true;
+    throw step_error(e.what(), e.code());
   } catch (const std::runtime_error& e) {
     throw step_error(e.what(), SQLITE_ERROR);
   }
@@ -291,7 +312,8 @@ void SqliteResultImpl::after_bind(bool params_have_rows) {
 cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
   n = (n_max < 0) ? 100 : n_max;
 
-  SqliteDataFrame data(stmt, cache.names_, n_max, types_, with_alt_types_);
+  SqliteDataFrame
+    data(stmt, cache.names_, n_max, types_, with_alt_types_, check_utf8_);
 
   if (complete_ && data.get_ncols() == 0) {
     // Through cpp11, so that an error made of it unwinds the C++ frames
@@ -380,6 +402,11 @@ void SqliteResultImpl::read_ahead() {
     error_kept_ = true;
     kept_error_ = e.what();
     kept_error_code_ = e.code();
+    // A value SQLite refused to bind completes the result,
+    // but only once the next fetch has raised the error:
+    // until then, dbHasCompleted() stays FALSE.
+    kept_error_completes_ = complete_;
+    complete_ = false;
   }
 }
 
@@ -407,7 +434,8 @@ bool SqliteResultImpl::step_done() {
 }
 
 cpp11::list SqliteResultImpl::peek_first_row() {
-  SqliteDataFrame data(stmt, cache.names_, 1, types_, with_alt_types_);
+  SqliteDataFrame
+    data(stmt, cache.names_, 1, types_, with_alt_types_, check_utf8_);
 
   // After a failed step, the statement is on no row:
   // the kept error is left for the next fetch that reads rows.
@@ -423,7 +451,11 @@ cpp11::list SqliteResultImpl::peek_first_row() {
 
 void SqliteResultImpl::raise_kept_error() {
   step_error error(kept_error_, kept_error_code_);
+  if (kept_error_completes_) {
+    complete_ = true;
+  }
   error_kept_ = false;
+  kept_error_completes_ = false;
   kept_error_.clear();
   kept_error_code_ = SQLITE_OK;
   throw error;

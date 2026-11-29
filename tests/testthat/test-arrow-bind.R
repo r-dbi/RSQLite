@@ -290,6 +290,76 @@ test_that("a value that can't be bound fails like a later parameter set", {
   expect_error(dbFetch(res), "needs to be bound")
 })
 
+test_that("a value SQLite refuses fails with the message and state of dbBind()", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_con()
+  dbExecute(con, "CREATE TABLE t (x)")
+  connection_limit_length(con@ptr, 30L)
+  # The values of placeholder `name` as parameters of dbBind(),
+  # or as a stream of two arrays, so that the third row starts the second one
+  list_params <- function(x, name) {
+    if (name == "") list(x) else setNames(list(x), name)
+  }
+  stream_params <- function(x, name) {
+    arrays <- list(head(x, 2), tail(x, -2))
+    nanoarrow::basic_array_stream(lapply(arrays, function(x) {
+      nanoarrow::as_nanoarrow_array(setNames(data.frame(x = x), name))
+    }))
+  }
+  # The outcome of each step, for dbBind() and for bind_arrow_stream() alike
+  outcome <- function(sql, x, name, bind, fetch) {
+    res <- dbSendQuery(con, sql)
+    on.exit(dbClearResult(res))
+    error <- function(expr) {
+      tryCatch(
+        {
+          expr
+          NULL
+        },
+        error = conditionMessage
+      )
+    }
+    list(
+      bind = error(bind(res, x, name)),
+      fetched = if (fetch) error(dbFetch(res, 2)$x),
+      next_fetch = error(dbFetch(res)),
+      completed = dbHasCompleted(res),
+      rows = dbGetRowCount(res),
+      affected = dbGetRowsAffected(res),
+      rebound = error(bind(res, x[1], name))
+    )
+  }
+  compare <- function(sql, x, name, fetch, message) {
+    list_bind <- function(res, x, name) dbBind(res, list_params(x, name))
+    arrow_bind <- function(res, x, name) {
+      bind_arrow_stream(res, stream_params(x, name))
+    }
+    expected <- outcome(sql, x, name, list_bind, fetch)
+    actual <- outcome(sql, x, name, arrow_bind, fetch)
+    expect_identical(actual, expected)
+    expect_match(paste(unlist(actual), collapse = "\n"), message, fixed = TRUE)
+  }
+
+  long <- strrep("a", 31)
+  text <- c("a", "b", long, "d")
+  blobs <- blob::blob(as.raw(1), as.raw(2), as.raw(seq_len(31)), as.raw(4))
+  message <- "Can't bind parameter 1 (:x) in row 3: string or blob too big."
+
+  # Kept for the next fetch after a full one
+  compare("SELECT :x AS x", text, "x", TRUE, message)
+  compare("SELECT :x AS x", blobs, "x", TRUE, message)
+
+  # Raised by the bind of a statement without rows, after the earlier rows
+  compare("INSERT INTO t VALUES (:x)", text, "x", FALSE, message)
+  expect_identical(
+    dbGetQuery(con, "SELECT x FROM t")$x,
+    c("a", "b", "a", "a", "b", "a")
+  )
+
+  # Raised by the bind of the first row
+  compare("SELECT ? AS x", c(long, "a", "b"), "", FALSE, "1 in row 1: string")
+})
+
 test_that("an error of the stream fails the bind, also by a jump out of R", {
   skip_if_not_installed("nanoarrow")
   con <- local_con()

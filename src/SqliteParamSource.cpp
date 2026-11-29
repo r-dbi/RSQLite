@@ -9,7 +9,7 @@ SqliteParamSource::~SqliteParamSource() {}
 void SqliteParamSource::check_bind(
   sqlite3_stmt* stmt,
   int pos,
-  R_xlen_t row,
+  int64_t row,
   int rc
 ) {
   if (rc == SQLITE_OK) {
@@ -196,22 +196,13 @@ double units_per_second(enum ArrowTimeUnit unit) {
   }
 }
 
-void check_bind(int rc, int pos) {
-  if (rc != SQLITE_OK) {
-    throw std::runtime_error(
-      "Can't bind parameter " + std::to_string(pos) + ": " +
-      sqlite3_errstr(rc) + "."
-    );
-  }
-}
-
 }  // namespace
 
 SqliteArrowParamSource::SqliteArrowParamSource(
   struct ArrowArrayStream* stream_,
   const std::vector<int>& indexes_
 )
-    : indexes(indexes_), i(0) {
+    : indexes(indexes_), i(0), sets(0) {
   call_stream(
     stream_,
     [&] { return stream_->get_schema(stream_, schema.get()); },
@@ -274,6 +265,7 @@ bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
   }
 
   ++i;
+  ++sets;
   return true;
 }
 
@@ -302,7 +294,8 @@ bool SqliteArrowParamSource::next_array() {
 }
 
 // Binds the value of `row` of the child of placeholder `pos`;
-// a null leaves the NULL of sqlite3_clear_bindings()
+// a null leaves the NULL of sqlite3_clear_bindings().
+// A value SQLite refuses fails as for SqliteListParamSource
 void SqliteArrowParamSource::bind_parameter(
   sqlite3_stmt* stmt,
   int pos,
@@ -396,5 +389,5 @@ void SqliteArrowParamSource::bind_parameter(
     rc = sqlite3_bind_int64(stmt, pos, ArrowArrayViewGetIntUnsafe(values, row));
     break;
   }
-  ::check_bind(rc, pos);
+  check_bind(stmt, pos, sets, rc);
 }

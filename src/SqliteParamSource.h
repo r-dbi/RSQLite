@@ -53,7 +53,7 @@ protected:
   // Checks SQLite's result code for binding a value,
   // the one at the 1-based position pos of the 0-based parameter set row:
   // the error names the parameter and the row.
-  static void check_bind(sqlite3_stmt* stmt, int pos, R_xlen_t row, int rc);
+  static void check_bind(sqlite3_stmt* stmt, int pos, int64_t row, int rc);
 };
 
 // Parameters given as a list of R vectors of equal length,
@@ -95,7 +95,11 @@ class SqliteArrowParamSource : public SqliteParamSource {
   std::vector<int> indexes;
   nanoarrow::UniqueArray array;
   nanoarrow::UniqueArrayView view;
+  // The row of the current array to bind next
   int64_t i;
+  // The parameter sets bound so far, over all arrays,
+  // for the row that an error names
+  int64_t sets;
 
 public:
   SqliteArrowParamSource(

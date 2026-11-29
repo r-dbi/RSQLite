@@ -6,9 +6,13 @@ DbConnection::DbConnection(
   const bool allow_ext,
   const int flags,
   const std::string& vfs,
-  bool with_alt_types
+  bool with_alt_types,
+  bool check_utf8
 )
-    : pConn_(NULL), with_alt_types_(with_alt_types), busy_callback_(NULL) {
+    : pConn_(NULL),
+      with_alt_types_(with_alt_types),
+      check_utf8_(check_utf8),
+      busy_callback_(NULL) {
   // Get the underlying database connection
   // Always ensure URI filenames are enabled so that parameters like vfs= and
   // immutable= work.
@@ -19,7 +23,14 @@ DbConnection::DbConnection(
     vfs.empty() ? NULL : vfs.c_str()
   );
   if (rc != SQLITE_OK) {
-    cpp11::stop("Could not connect to database:\n%s", getException().c_str());
+    // SQLite usually allocates a handle even when opening fails,
+    // and the destructor does not run when the constructor throws,
+    // so close the handle here.
+    // The message comes from the handle and must be read first.
+    std::string msg = getException();
+    sqlite3_close_v2(pConn_);
+    pConn_ = NULL;
+    cpp11::stop("Could not connect to database:\n%s", msg.c_str());
   }
   if (allow_ext) {
     sqlite3_enable_load_extension(pConn_, 1);
@@ -89,6 +100,10 @@ void DbConnection::disconnect() {
 
 bool DbConnection::with_alt_types() const {
   return with_alt_types_;
+}
+
+bool DbConnection::check_utf8() const {
+  return check_utf8_;
 }
 
 void DbConnection::set_busy_handler(SEXP r_callback) {

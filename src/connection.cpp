@@ -35,10 +35,11 @@ cpp11::external_pointer<DbConnectionPtr> connection_connect(
   const bool allow_ext,
   const int flags,
   const std::string& vfs = "",
-  bool with_alt_types = false
+  bool with_alt_types = false,
+  bool check_utf8 = false
 ) {
   DbConnectionPtr* pConn = new DbConnectionPtr(
-    new DbConnection(path, allow_ext, flags, vfs, with_alt_types)
+    new DbConnection(path, allow_ext, flags, vfs, with_alt_types, check_utf8)
   );
 
   return cpp11::external_pointer<DbConnectionPtr>(pConn, true);
@@ -75,6 +76,16 @@ void connection_release(cpp11::external_pointer<DbConnectionPtr> con_) {
 bool connection_in_transaction(cpp11::external_pointer<DbConnectionPtr> con_) {
   DbConnectionPtr* con = con_.get();
   return (con->get()->in_transaction() != 0);
+}
+
+// Sets SQLite's length limit for strings and blobs of `con` to `n` bytes,
+// unless negative, and returns the previous limit; for tests
+[[cpp11::register]]
+int connection_limit_length(
+  const cpp11::external_pointer<DbConnectionPtr>& con,
+  const int n
+) {
+  return sqlite3_limit(con->get()->conn(), SQLITE_LIMIT_LENGTH, n);
 }
 
 // Quoting

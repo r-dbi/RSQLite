@@ -33,12 +33,7 @@
 
 \S4method{dbColumnInfo}{SQLiteResult}(res, ...)
 
-\S4method{dbFetch}{SQLiteResult}(
-  res,
-  n = -1,
-  ...,
-  row.names = pkgconfig::get_config("RSQLite::row.names.query", FALSE)
-)
+\S4method{dbFetch}{SQLiteResult}(res, n = -1, ..., row.names = FALSE)
 
 \S4method{dbGetRowCount}{SQLiteResult}(res, ...)
 
@@ -49,6 +44,14 @@
 \S4method{dbHasCompleted}{SQLiteResult}(res, ...)
 
 \S4method{dbIsValid}{SQLiteResult}(dbObj, ...)
+}
+\value{
+\code{dbBind()} returns the result object, invisibly.
+\code{dbClearResult()} returns \code{TRUE}, invisibly.
+\code{dbColumnInfo()} and \code{dbFetch()} return a data frame.
+\code{dbGetRowCount()} and \code{dbGetRowsAffected()} return a numeric scalar.
+\code{dbGetStatement()} returns a character string.
+\code{dbHasCompleted()} and \code{dbIsValid()} return a logical scalar.
 }
 \description{
 SQLiteDriver objects are created by \code{\link[DBI:dbSendQuery]{dbSendQuery()}} or \code{\link[DBI:dbSendStatement]{dbSendStatement()}},

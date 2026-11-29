@@ -177,10 +177,10 @@ test_that("a stream reads on after R frees a connection never disconnected", {
   # Without the finalizer of dbConnect(), which warns about the disconnect
   con <- new(
     "SQLiteConnection",
-    ptr = connection_connect(":memory:", FALSE, SQLITE_RWC, "", FALSE),
+    ptr = connection_connect(":memory:", FALSE, SQLITE_RWC, "", FALSE, FALSE),
     dbname = ":memory:", flags = SQLITE_RWC, vfs = "",
     loadable.extensions = FALSE, ref = new.env(parent = emptyenv()),
-    bigint = "integer64", extended_types = FALSE
+    bigint = "integer64", extended_types = FALSE, check_utf8 = FALSE
   )
   dbWriteTable(con, "t", data.frame(a = 1:3))
   res <- dbSendQuery(con, "SELECT a FROM t")

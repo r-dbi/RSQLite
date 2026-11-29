@@ -6,6 +6,26 @@
 
 SqliteParamSource::~SqliteParamSource() {}
 
+void SqliteParamSource::check_bind(
+  sqlite3_stmt* stmt,
+  int pos,
+  int64_t row,
+  int rc
+) {
+  if (rc == SQLITE_OK) {
+    return;
+  }
+
+  std::string message = "Can't bind parameter " + std::to_string(pos);
+  const char* name = sqlite3_bind_parameter_name(stmt, pos);
+  if (name != NULL) {
+    message += std::string(" (") + name + ")";
+  }
+  message += " in row " + std::to_string(row + 1) + ": " +
+             sqlite3_errmsg(sqlite3_db_handle(stmt)) + ".";
+  throw SqliteBindError(message, rc);
+}
+
 // SqliteListParamSource ///////////////////////////////////////////////////////
 
 SqliteListParamSource::SqliteListParamSource(const cpp11::list& params_)
@@ -37,47 +57,48 @@ void SqliteListParamSource::bind_parameter(
   int pos,
   SEXP value_
 ) const {
+  int rc = SQLITE_OK;
   if (TYPEOF(value_) == LGLSXP) {
     int value = LOGICAL(value_)[i];
     if (value == NA_LOGICAL) {
-      sqlite3_bind_null(stmt, pos);
+      rc = sqlite3_bind_null(stmt, pos);
     } else {
-      sqlite3_bind_int(stmt, pos, value);
+      rc = sqlite3_bind_int(stmt, pos, value);
     }
   } else if (TYPEOF(value_) == INT64SXP && Rf_inherits(value_, "integer64")) {
     int64_t value = INTEGER64(value_)[i];
     if (value == NA_INTEGER64) {
-      sqlite3_bind_null(stmt, pos);
+      rc = sqlite3_bind_null(stmt, pos);
     } else {
-      sqlite3_bind_int64(stmt, pos, value);
+      rc = sqlite3_bind_int64(stmt, pos, value);
     }
   } else if (TYPEOF(value_) == INTSXP) {
     int value = INTEGER(value_)[i];
     if (value == NA_INTEGER) {
-      sqlite3_bind_null(stmt, pos);
+      rc = sqlite3_bind_null(stmt, pos);
     } else {
-      sqlite3_bind_int(stmt, pos, value);
+      rc = sqlite3_bind_int(stmt, pos, value);
     }
   } else if (TYPEOF(value_) == REALSXP) {
     double value = REAL(value_)[i];
     if (value == NA_REAL) {
-      sqlite3_bind_null(stmt, pos);
+      rc = sqlite3_bind_null(stmt, pos);
     } else {
-      sqlite3_bind_double(stmt, pos, value);
+      rc = sqlite3_bind_double(stmt, pos, value);
     }
   } else if (TYPEOF(value_) == STRSXP) {
     SEXP value = STRING_ELT(value_, i);
     if (value == NA_STRING) {
-      sqlite3_bind_null(stmt, pos);
+      rc = sqlite3_bind_null(stmt, pos);
     } else {
-      sqlite3_bind_text(stmt, pos, CHAR(value), -1, SQLITE_TRANSIENT);
+      rc = sqlite3_bind_text(stmt, pos, CHAR(value), -1, SQLITE_TRANSIENT);
     }
   } else if (TYPEOF(value_) == VECSXP) {
     SEXP value = VECTOR_ELT(value_, i);
     if (TYPEOF(value) == NILSXP) {
-      sqlite3_bind_null(stmt, pos);
+      rc = sqlite3_bind_null(stmt, pos);
     } else if (TYPEOF(value) == RAWSXP) {
-      sqlite3_bind_blob(
+      rc = sqlite3_bind_blob(
         stmt,
         pos,
         RAW(value),
@@ -93,6 +114,8 @@ void SqliteListParamSource::bind_parameter(
       Rf_type2char(TYPEOF(value_)) + "."
     );
   }
+
+  check_bind(stmt, pos, i, rc);
 }
 
 // SqliteArrowParamSource //////////////////////////////////////////////////////
@@ -173,22 +196,13 @@ double units_per_second(enum ArrowTimeUnit unit) {
   }
 }
 
-void check_bind(int rc, int pos) {
-  if (rc != SQLITE_OK) {
-    throw std::runtime_error(
-      "Can't bind parameter " + std::to_string(pos) + ": " +
-      sqlite3_errstr(rc) + "."
-    );
-  }
-}
-
 }  // namespace
 
 SqliteArrowParamSource::SqliteArrowParamSource(
   struct ArrowArrayStream* stream_,
   const std::vector<int>& indexes_
 )
-    : indexes(indexes_), i(0), rows(0) {
+    : indexes(indexes_), i(0), sets(0) {
   call_stream(
     stream_,
     [&] { return stream_->get_schema(stream_, schema.get()); },
@@ -246,7 +260,6 @@ bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
 
   sqlite3_reset(stmt);
   sqlite3_clear_bindings(stmt);
-  ++rows;
 
   // A null struct row binds NULL to every placeholder,
   // as sqlite3_clear_bindings() left them
@@ -261,6 +274,7 @@ bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
   }
 
   ++i;
+  ++sets;
   return true;
 }
 
@@ -293,7 +307,8 @@ bool SqliteArrowParamSource::next_array() {
 }
 
 // Binds the value of `row` of the child of placeholder `pos`;
-// a null leaves the NULL of sqlite3_clear_bindings()
+// a null leaves the NULL of sqlite3_clear_bindings().
+// A value SQLite refuses fails as for SqliteListParamSource
 void SqliteArrowParamSource::bind_parameter(
   sqlite3_stmt* stmt,
   int pos,
@@ -409,7 +424,7 @@ void SqliteArrowParamSource::bind_parameter(
     rc = sqlite3_bind_int64(stmt, pos, ArrowArrayViewGetIntUnsafe(values, row));
     break;
   }
-  check_bind(rc, pos);
+  check_bind(stmt, pos, sets, rc);
 }
 
 // The bytes of value `row` of a string or binary array.
@@ -459,8 +474,9 @@ struct ArrowBufferView SqliteArrowParamSource::value_bytes(
   return out;
 }
 
-// Names the parameter and the row being bound, for messages
+// Names the parameter and the 1-based row being bound, for messages,
+// counted over all arrays as for check_bind()
 std::string SqliteArrowParamSource::where(int pos) const {
   return " of parameter " + std::to_string(pos) + " in row " +
-         std::to_string(rows);
+         std::to_string(sets + 1);
 }

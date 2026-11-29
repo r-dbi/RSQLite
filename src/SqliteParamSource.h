@@ -7,6 +7,23 @@
 #include <vector>
 #include "sqlite3-cpp.h"
 #include "DbArrow.h"
+#include <stdexcept>
+#include <string>
+
+// A value SQLite refuses to bind, such as one over its length limit,
+// with SQLite's result code, such as SQLITE_TOOBIG
+class SqliteBindError : public std::runtime_error {
+public:
+  SqliteBindError(const std::string& message, int code)
+      : std::runtime_error(message), code_(code) {}
+
+  int code() const {
+    return code_;
+  }
+
+private:
+  int code_;
+};
 
 // The parameter sets bound to a prepared statement, one at a time:
 // the statement runs once for each set.
@@ -28,9 +45,16 @@ public:
 public:
   // Resets the statement and binds the next set to it, and returns true,
   // or returns false once all sets are bound.
-  // A value that can't be bound throws a std::runtime_error,
+  // A value SQLite refuses to bind throws a SqliteBindError,
+  // and a value of a type that can't be bound a std::runtime_error,
   // which the result raises as an error of the statement.
   virtual bool bind_next_row(sqlite3_stmt* stmt) = 0;
+
+protected:
+  // Checks SQLite's result code for binding a value,
+  // the one at the 1-based position pos of the 0-based parameter set row:
+  // the error names the parameter and the row.
+  static void check_bind(sqlite3_stmt* stmt, int pos, int64_t row, int rc);
 };
 
 // Parameters given as a list of R vectors of equal length,
@@ -74,9 +98,11 @@ class SqliteArrowParamSource : public SqliteParamSource {
   std::vector<int> indexes;
   nanoarrow::UniqueArray array;
   nanoarrow::UniqueArrayView view;
+  // The row of the current array to bind next
   int64_t i;
-  // The rows of the stream bound so far, for messages
-  int64_t rows;
+  // The parameter sets bound so far, over all arrays,
+  // for the row that an error names
+  int64_t sets;
 
 public:
   SqliteArrowParamSource(

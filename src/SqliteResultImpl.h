@@ -49,9 +49,12 @@ private:
   boost::scoped_ptr<SqliteParamSource> params_;
   std::vector<DATA_TYPE> types_;
   bool with_alt_types_;
+  bool check_utf8_;
   // The error of the step past the last row of a full fetch,
   // kept for the next fetch with SQLite's result code: see read_ahead()
   bool error_kept_;
+  // Whether raising the kept error completes the result
+  bool kept_error_completes_;
   std::string kept_error_;
   int kept_error_code_;
   // The Arrow column types, decided by the first Arrow fetch of an execution,

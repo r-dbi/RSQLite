@@ -124,6 +124,35 @@ test_that("a chunk full by its rows reads ahead, one ended by the limit doesn't"
   expect_identical(arrow_values(chunk)$s, "b")
 })
 
+test_that("a chunk full by its rows keeps a refused parameter for the next one", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_con()
+  connection_limit_length(con@ptr, 30L)
+  res <- local_result(con, "SELECT ? AS s")
+  result_set_arrow_max_bytes(res@ptr, 6)
+
+  # The limit ends the first chunk before the third parameter set.
+  # The second chunk is full with it: its step past it only reads ahead,
+  # and keeps SQLite's refusal of the fourth set for the next fetch.
+  dbBind(res, list(c("aaa", "bbb", "ccc", strrep("d", 31))))
+  expect_identical(arrow_values(fetch_arrow_chunk(res))$s, c("aaa", "bbb"))
+  expect_identical(arrow_values(fetch_arrow_chunk(res, 1))$s, "ccc")
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 3)
+  expect_error(
+    fetch_arrow_chunk(res),
+    "Can't bind parameter 1 in row 4: string or blob too big",
+    fixed = TRUE
+  )
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 3)
+  expect_equal(fetch_arrow_chunk(res)$length, 0)
+
+  dbBind(res, list("e"))
+  expect_identical(arrow_values(fetch_arrow_chunk(res))$s, "e")
+  expect_true(dbHasCompleted(res))
+})
+
 test_that("a row held back reports its conversions with the chunk of its own", {
   skip_if_not_installed("nanoarrow")
   con <- local_con()

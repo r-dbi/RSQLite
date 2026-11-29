@@ -24,7 +24,8 @@ public:
     bool allow_ext,
     int flags,
     const std::string& vfs = "",
-    bool with_alt_types = false
+    bool with_alt_types = false,
+    bool check_utf8 = false
   );
   ~DbConnection();
 
@@ -70,6 +71,7 @@ public:
   long n_cleared_results() const;
 
   bool with_alt_types() const;
+  bool check_utf8() const;
 
   void set_busy_handler(SEXP r_callback);
 
@@ -83,6 +85,7 @@ private:
   int n_streams_;
   long n_cleared_results_;
   const bool with_alt_types_;
+  const bool check_utf8_;
   SEXP busy_callback_;
   void release_callback_data();
   void close_handle(sqlite3* conn);

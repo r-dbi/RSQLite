@@ -61,7 +61,15 @@ test_that("a fetch after out of memory does not blame an empty blob", {
         )
       })
 
-      # The same row is read again, with SQLITE_NOMEM still on the connection
+      # The same row is read again, with SQLITE_NOMEM still on the connection.
+      # The step past it fails, and the next fetch raises that error.
+      out <- suppressWarnings(dbFetch(res, n = 1))
+      expect_identical(out$b, "", info = paste("check_utf8 =", check_utf8))
+      expect_identical(
+        nchar(out$s),
+        4000000L,
+        info = paste("check_utf8 =", check_utf8)
+      )
       err <- expect_error(suppressWarnings(dbFetch(res, n = 1)))
       expect_identical(
         conditionMessage(err),

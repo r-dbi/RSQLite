@@ -38,10 +38,19 @@ public:
 
 public:
   void close();
+  // Frees the statement and drops the connection for dbClearResult(),
+  // also while an Arrow stream shares the result, which fails from then on
+  void clear();
+  bool cleared() const;
+  // Whether an Arrow chunk is kept for the next Arrow fetch,
+  // as when its warning exited
+  bool arrow_chunk_kept() const;
 
   bool complete() const;
   bool is_active() const;
   bool busy() const;
+  bool connection_valid() const;
+  int executions() const;
   int64_t n_rows_fetched();
   int64_t n_rows_affected();
 
@@ -52,6 +61,7 @@ public:
     struct ArrowSchema* schema,
     int n_max
   );
+  void arrow_schema(struct ArrowSchema* schema, int n_max);
   // Claims the result for `kind` of fetch, "a data frame" or "Arrow arrays",
   // and fails if the other kind has claimed it
   void claim_fetch_kind(const std::string& kind);

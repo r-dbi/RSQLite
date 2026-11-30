@@ -5,6 +5,13 @@
 #include "cpp11/declarations.hpp"
 #include <R_ext/Visibility.h>
 
+// SqliteArrowStream.cpp
+SEXP result_create_arrow_stream(cpp11::external_pointer<DbResultPtr> res, const int n);
+extern "C" SEXP _RSQLite_result_create_arrow_stream(SEXP res, SEXP n) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(result_create_arrow_stream(cpp11::as_cpp<cpp11::decay_t<cpp11::external_pointer<DbResultPtr>>>(res), cpp11::as_cpp<cpp11::decay_t<const int>>(n)));
+  END_CPP11
+}
 // connection.cpp
 cpp11::external_pointer<DbConnectionPtr> connection_connect(const std::string& path, const bool allow_ext, const int flags, const std::string& vfs, bool with_alt_types, bool check_utf8);
 extern "C" SEXP _RSQLite_connection_connect(SEXP path, SEXP allow_ext, SEXP flags, SEXP vfs, SEXP with_alt_types, SEXP check_utf8) {
@@ -238,6 +245,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_result_bind",                  (DL_FUNC) &_RSQLite_result_bind,                  2},
     {"_RSQLite_result_column_info",           (DL_FUNC) &_RSQLite_result_column_info,           1},
     {"_RSQLite_result_create",                (DL_FUNC) &_RSQLite_result_create,                2},
+    {"_RSQLite_result_create_arrow_stream",   (DL_FUNC) &_RSQLite_result_create_arrow_stream,   2},
     {"_RSQLite_result_fetch",                 (DL_FUNC) &_RSQLite_result_fetch,                 2},
     {"_RSQLite_result_fetch_arrow_chunk",     (DL_FUNC) &_RSQLite_result_fetch_arrow_chunk,     2},
     {"_RSQLite_result_get_placeholder_names", (DL_FUNC) &_RSQLite_result_get_placeholder_names, 1},

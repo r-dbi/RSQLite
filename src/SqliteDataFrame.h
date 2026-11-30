@@ -15,6 +15,11 @@ public:
     bool check_utf8
   );
   virtual ~SqliteDataFrame();
+
+  // A data frame takes every row, see SqliteResultImpl::fetch_loop()
+  bool takes_row() const {
+    return true;
+  }
 };
 
 #endif  // RSQLITE_SQLITEDATAFRAME_H

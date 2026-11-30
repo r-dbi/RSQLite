@@ -145,18 +145,31 @@ static size_t curl_write_cb(void *contents, size_t sz, size_t nmemb, void *userp
   return realsize;
 }
 
+/* If the header line of `n` bytes is the header `name` (colon included),
+   copies its value into `out` and returns 1, else returns 0.
+   libcurl does not NUL-terminate the line, but `out` is, so that it can be parsed;
+   a value too long for `out` is cut short. */
+static int http_header_value(const char *line, size_t n, const char *name, char *out, size_t outsz){
+  size_t k = strlen(name);
+  if(n < k || strncasecmp(line, name, k) != 0) return 0;
+  line += k; n -= k;
+  while(n > 0 && (*line==' ' || *line=='\t')){ ++line; --n; }
+  if(n >= outsz) n = outsz - 1;
+  memcpy(out, line, n);
+  out[n] = 0;
+  return 1;
+}
+
 /* Content-Range header parsing (for ranged responses) */
 struct CR { sqlite3_int64 total; };
 static size_t content_range_cb(char *buffer, size_t size, size_t nitems, void *userdata){
   size_t realsize = size * nitems;
-  if(realsize >= 14 && strncasecmp(buffer, "Content-Range:", 14)==0){
-    char *p = buffer + 14; while(*p==' '||*p=='\t') ++p;
-    if(strncasecmp(p, "bytes", 5)==0){
-      char *slash = strchr(p, '/');
-      if(slash){
-        long long tot = atoll(slash+1);
-        if(tot>0){ ((struct CR*)userdata)->total = (sqlite3_int64)tot; }
-      }
+  char v[128];
+  if(http_header_value(buffer, realsize, "Content-Range:", v, sizeof(v)) && strncasecmp(v, "bytes", 5)==0){
+    char *slash = strchr(v, '/');
+    if(slash){
+      long long tot = atoll(slash+1);
+      if(tot>0){ ((struct CR*)userdata)->total = (sqlite3_int64)tot; }
     }
   }
   return realsize;
@@ -196,16 +209,13 @@ typedef struct HeaderProbe {
 static size_t curl_header_cb(char *buffer, size_t size, size_t nitems, void *userdata){
   size_t realsize = size * nitems;
   HeaderProbe *hp = (HeaderProbe*)userdata;
+  char v[128];
   /* Normalize: header names are case-insensitive */
-  if(realsize >= 16 && strncasecmp(buffer, "Content-Length:", 15)==0){
-    const char *p = buffer + 15;
-    while(*p==' '||*p=='\t') ++p;
-    long long v = atoll(p);
-    if(v > 0) hp->content_length = (sqlite3_int64)v;
-  } else if(realsize >= 16 && strncasecmp(buffer, "Accept-Ranges:", 15)==0){
-    const char *p = buffer + 15;
-    while(*p==' '||*p=='\t') ++p;
-    if(strncasecmp(p, "bytes", 5)==0) hp->accept_ranges = 1;
+  if(http_header_value(buffer, realsize, "Content-Length:", v, sizeof(v))){
+    long long len = atoll(v);
+    if(len > 0) hp->content_length = (sqlite3_int64)len;
+  } else if(http_header_value(buffer, realsize, "Accept-Ranges:", v, sizeof(v))){
+    if(strncasecmp(v, "bytes", 5)==0) hp->accept_ranges = 1;
   }
   return realsize;
 }
@@ -343,6 +353,12 @@ static int http_fetch_range(HttpFile *hf, sqlite3_int64 off, int len, unsigned c
   }
   if(have < 0) have = 0;
   if(have > len) have = len;
+  /* Within the file, a short response is a truncated transfer.
+     Zero-filling it would pass it off as a corrupt database. */
+  if(code == 206 && have < len && hf->content_length > 0 && off + have < hf->content_length){
+    if(b.data) sqlite3_free(b.data);
+    return SQLITE_IOERR;
+  }
   unsigned char *page = (unsigned char*)sqlite3_malloc(len);
   if(!page){ if(b.data) sqlite3_free(b.data); return SQLITE_NOMEM; }
   if(have > 0) memcpy(page, src, (size_t)have);
@@ -488,24 +504,27 @@ static int httpClose(sqlite3_file *pFile){
   return SQLITE_OK;
 }
 
+/* Reads from the full download, zero-filling past its end as SQLite requires of a short read */
+static int http_read_full(HttpFile *hf, void *zBuf, int iAmt, sqlite3_int64 iOfst){
+  if(iOfst + (sqlite3_int64)iAmt <= hf->size){
+    memcpy(zBuf, hf->data + iOfst, (size_t)iAmt);
+    return SQLITE_OK;
+  }
+  if(iOfst < hf->size){
+    sqlite3_int64 avail = hf->size - iOfst;
+    memcpy(zBuf, hf->data + iOfst, (size_t)avail);
+    memset(((unsigned char*)zBuf)+avail, 0, (size_t)(iAmt - avail));
+  } else {
+    memset(zBuf, 0, (size_t)iAmt);
+  }
+  return SQLITE_IOERR_SHORT_READ;
+}
+
 static int httpRead(sqlite3_file *pFile, void *zBuf, int iAmt, sqlite3_int64 iOfst){
   sqlite3_int64 pn;
   HttpFile *hf = (HttpFile*)pFile;
   /* Full-download path */
-  if(hf->data){
-    if(iOfst + (sqlite3_int64)iAmt <= hf->size){
-      memcpy(zBuf, hf->data + iOfst, (size_t)iAmt);
-      return SQLITE_OK;
-    }
-    if(iOfst < hf->size){
-      sqlite3_int64 avail = hf->size - iOfst;
-      memcpy(zBuf, hf->data + iOfst, (size_t)avail);
-      memset(((unsigned char*)zBuf)+avail, 0, (size_t)(iAmt - avail));
-    } else {
-      memset(zBuf, 0, (size_t)iAmt);
-    }
-    return SQLITE_IOERR_SHORT_READ;
-  }
+  if(hf->data) return http_read_full(hf, zBuf, iAmt, iOfst);
 
   /* Range-based path: fetch required pages */
   int rc = http_probe_meta(hf);
@@ -519,6 +538,9 @@ static int httpRead(sqlite3_file *pFile, void *zBuf, int iAmt, sqlite3_int64 iOf
   sqlite3_int64 pos = start;
   for(pn = pageStart; pn <= pageEnd; pn++){
     unsigned char *pPage = 0;
+    /* A fetch can fall back to a full download,
+       which then serves the whole read. */
+    if(hf->data) return http_read_full(hf, zBuf, iAmt, iOfst);
     rc = http_get_page(hf, pn, &pPage);
     if(rc!=SQLITE_OK) return rc;
     sqlite3_int64 pOff = (pn - 1) * (sqlite3_int64)ps;

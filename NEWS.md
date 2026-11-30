@@ -2,6 +2,10 @@
 
 Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 
+## Chore
+
+- Require DBI >= 1.4.0.
+
 # RSQLite 3.54.1 (2026-11-28)
 
 ## Breaking changes

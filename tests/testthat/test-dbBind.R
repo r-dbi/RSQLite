@@ -140,3 +140,35 @@ test_that("an unsupported parameter type leaves a completed, unbound result", {
   dbBind(res, list("c"))
   expect_identical(dbFetch(res)$x, "c")
 })
+
+test_that("dbBind() binds a list whose names are all empty by position", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  res <- dbSendQuery(con, "SELECT ? AS a, ? AS b")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+  dbBind(res, setNames(list(1L, 2L), c("", "")))
+  expect_identical(dbFetch(res), data.frame(a = 1L, b = 2L))
+})
+
+test_that("dbBind() binds a list whose names are all empty to numbered placeholders", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  res <- dbSendQuery(con, "SELECT ?2 AS a, ?1 AS b")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+  dbBind(res, setNames(list(1L, 2L), c("", "")))
+  expect_identical(dbFetch(res), data.frame(a = 2L, b = 1L))
+})
+
+test_that("dbBind() refuses names for anonymous placeholders if any is set", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  res <- dbSendQuery(con, "SELECT ? AS a, ? AS b")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+  msg <- "Cannot use named parameters for anonymous/numbered placeholders"
+  expect_error(dbBind(res, list(x = 1L, y = 2L)), msg, fixed = TRUE)
+  expect_error(dbBind(res, setNames(list(1L, 2L), c("x", ""))), msg, fixed = TRUE)
+  expect_error(dbBind(res, setNames(list(1L, 2L), c(NA, ""))), msg, fixed = TRUE)
+})

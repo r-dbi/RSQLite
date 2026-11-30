@@ -1,5 +1,12 @@
 <!-- NEWS.md is maintained by https://fledge.cynkra.com, contributors should not edit this file -->
 
+# RSQLite (development version)
+
+## Bug fixes
+
+- `dbBind()` binds a list whose names are all empty by position, as an unnamed list, instead of refusing it as named (#927).
+
+
 # RSQLite 3.53.3.9022 (2026-11-11)
 
 ## Chore

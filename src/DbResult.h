@@ -4,11 +4,14 @@
 #include <boost/noncopyable.hpp>
 #include <boost/shared_ptr.hpp>
 #include <boost/scoped_ptr.hpp>
+#include <string>
 
 #include "DbResultImplDecl.h"
 
 class DbConnection;
 typedef boost::shared_ptr<DbConnection> DbConnectionPtr;
+struct ArrowArray;
+struct ArrowSchema;
 
 // Owned by the external pointer of a result, see result_create()
 class DbResult;
@@ -20,6 +23,8 @@ class DbResult : boost::noncopyable {
   DbConnectionPtr pConn_;
   // Set while a fetch or a bind runs, see run_guarded() in DbResult.cpp
   bool busy_;
+  // How the rows of the result are fetched, see claim_fetch_kind()
+  std::string fetch_kind_;
 
 protected:
   boost::scoped_ptr<DbResultImpl> impl;
@@ -42,6 +47,14 @@ public:
 
   void bind(const cpp11::list& params);
   cpp11::list fetch(int n_max = -1);
+  void fetch_arrow_chunk(
+    struct ArrowArray* array,
+    struct ArrowSchema* schema,
+    int n_max
+  );
+  // Claims the result for `kind` of fetch, "a data frame" or "Arrow arrays",
+  // and fails if the other kind has claimed it
+  void claim_fetch_kind(const std::string& kind);
 
   cpp11::list get_column_info();
 

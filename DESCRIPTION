@@ -56,6 +56,7 @@ Suggests:
     httpuv,
     knitr,
     magrittr,
+    nanoarrow (>= 0.4.0),
     pkgconfig,
     rmarkdown,
     rvest,
@@ -63,7 +64,8 @@ Suggests:
     withr,
     xml2
 LinkingTo: 
-    cpp11 (>= 0.4.0)
+    cpp11 (>= 0.4.0),
+    nanoarrow (>= 0.4.0)
 VignetteBuilder: 
     knitr,
     rmarkdown
@@ -130,6 +132,7 @@ Collate:
     'db_bind.R'
     'deprecated.R'
     'export.R'
+    'fetch-kind.R'
     'fetch_SQLiteResult.R'
     'httpvfs.R'
     'httpvfs_config.R'

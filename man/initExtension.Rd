@@ -76,8 +76,9 @@ upper_quartile}
 \section{csv}{
 
 The \code{csv} extension returns every column as text, even if the \code{schema} argument declares another type.
-Virtual tables have no column affinity, so the declared types are not applied.
+The declared types are not applied to the returned values.
 Use \code{CAST()} in the query to convert the values.
+Empty fields are returned as empty strings, which \code{CAST()} turns into \code{0} rather than \code{NA}.
 }
 
 \examples{

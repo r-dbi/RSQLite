@@ -57,8 +57,9 @@
 #'
 #' @section csv:
 #' The `csv` extension returns every column as text, even if the `schema` argument declares another type.
-#' Virtual tables have no column affinity, so the declared types are not applied.
+#' The declared types are not applied to the returned values.
 #' Use `CAST()` in the query to convert the values.
+#' Empty fields are returned as empty strings, which `CAST()` turns into `0` rather than `NA`.
 #'
 #' @return `TRUE`, invisibly.
 #' @export

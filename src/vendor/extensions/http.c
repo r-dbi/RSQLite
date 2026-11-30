@@ -149,8 +149,8 @@ static size_t curl_write_cb(void *contents, size_t sz, size_t nmemb, void *userp
 struct CR { sqlite3_int64 total; };
 static size_t content_range_cb(char *buffer, size_t size, size_t nitems, void *userdata){
   size_t realsize = size * nitems;
-  if(realsize >= 13 && strncasecmp(buffer, "Content-Range:", 13)==0){
-    char *p = buffer + 13; while(*p==' '||*p=='\t') ++p;
+  if(realsize >= 14 && strncasecmp(buffer, "Content-Range:", 14)==0){
+    char *p = buffer + 14; while(*p==' '||*p=='\t') ++p;
     if(strncasecmp(p, "bytes", 5)==0){
       char *slash = strchr(p, '/');
       if(slash){
@@ -244,8 +244,13 @@ static int http_probe_meta(HttpFile *hf){
   curl_easy_setopt(hf->curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
   curl_easy_setopt(hf->curl, CURLOPT_WRITEDATA, &b);
   curl_easy_setopt(hf->curl, CURLOPT_RANGE, "0-31");
+  struct CR cr; cr.total = -1;
+  curl_easy_setopt(hf->curl, CURLOPT_HEADERFUNCTION, content_range_cb);
+  curl_easy_setopt(hf->curl, CURLOPT_HEADERDATA, &cr);
   rc = curl_easy_perform(hf->curl);
   long code2 = 0; curl_easy_getinfo(hf->curl, CURLINFO_RESPONSE_CODE, &code2);
+  curl_easy_setopt(hf->curl, CURLOPT_HEADERFUNCTION, NULL);
+  curl_easy_setopt(hf->curl, CURLOPT_HEADERDATA, NULL);
   curl_easy_setopt(hf->curl, CURLOPT_RANGE, NULL);
   if(rc != CURLE_OK || code2 >= 400){ if(b.data) sqlite3_free(b.data); return SQLITE_CANTOPEN; }
   if(code2 == 206) hf->accept_ranges = 1; /* 206 Partial Content indicates range support */
@@ -257,9 +262,18 @@ static int http_probe_meta(HttpFile *hf){
     else if(psh >= 512 && psh <= 65536 && (psh & (psh-1))==0) ps = psh;
   }
   hf->page_size = ps;
+  /* Without a size from HEAD, SQLite would see an empty file.
+     A presigned URL, for one, is valid for GET only.
+     Take the size from the Content-Range of a ranged response,
+     or from the body of a response that ignored the Range. */
+  if(hf->content_length < 0){
+    if(code2 == 206){
+      if(cr.total > 0) hf->content_length = cr.total;
+    } else {
+      hf->content_length = b.sz;
+    }
+  }
   if(b.data) sqlite3_free(b.data);
-  /* If content length still unknown, try to infer via a ranged request response header "Content-Range: bytes start-end/size" */
-  /* Simpler approach omitted for brevity; leave content_length as-is if HEAD didn't give it. */
 
   /* Configure cache capacity after knowing page size */
   sqlite3_int64 cache_mb = http_env_int64("RSQLITE_HTTP_CACHE_MB", 4);
@@ -317,7 +331,24 @@ static int http_fetch_range(HttpFile *hf, sqlite3_int64 off, int len, unsigned c
     g_http_range_requests++;
     g_http_bytes_fetched += b.sz;
   }
-  *out = b.data;
+  /* Callers read len bytes from the buffer,
+     but a response can be shorter, or empty past the end of the file.
+     After a full download, the response starts at offset 0 instead of off,
+     so take the range from the download. */
+  const unsigned char *src = b.data;
+  sqlite3_int64 have = b.sz;
+  if(code != 206){
+    have = hf->data ? hf->size - off : 0;
+    src = have > 0 ? hf->data + off : 0;
+  }
+  if(have < 0) have = 0;
+  if(have > len) have = len;
+  unsigned char *page = (unsigned char*)sqlite3_malloc(len);
+  if(!page){ if(b.data) sqlite3_free(b.data); return SQLITE_NOMEM; }
+  if(have > 0) memcpy(page, src, (size_t)have);
+  memset(page + have, 0, (size_t)(len - have));
+  if(b.data) sqlite3_free(b.data);
+  *out = page;
   return SQLITE_OK;
 }
 
@@ -519,7 +550,7 @@ static int httpFileSize(sqlite3_file *pFile, sqlite3_int64 *pSize){
 static sqlite3_vfs http_vfs = {
   3,                           /* iVersion */
   sizeof(HttpFile),            /* szOsFile */
-  1024,                        /* mxPathname */
+  8192,                        /* mxPathname, presigned URLs can be long */
   0,                           /* pNext */
   HTTP_VFS_NAME,               /* zName */
   0,                           /* pAppData */

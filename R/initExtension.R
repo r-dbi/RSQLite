@@ -55,6 +55,11 @@
 #' @param db A \code{\linkS4class{SQLiteConnection}} object to load these extensions into.
 #' @param extension The extension to load.
 #'
+#' @section csv:
+#' The `csv` extension returns every column as text, even if the `schema` argument declares another type.
+#' Virtual tables have no column affinity, so the declared types are not applied.
+#' Use `CAST()` in the query to convert the values.
+#'
 #' @return `TRUE`, invisibly.
 #' @export
 #' @examples
@@ -85,7 +90,10 @@
 #'   "csv(data='1,2', schema='CREATE TABLE x(a INT, b INT)')"
 #' )
 #' dbExecute(db, sql)
+#' # values are returned as text, whatever types the schema declares
 #' dbGetQuery(db, "SELECT * FROM tbl")
+#' # cast in the query (or in a view) to get other types
+#' dbGetQuery(db, "SELECT CAST(a AS INTEGER) AS a, CAST(b AS INTEGER) AS b FROM tbl")
 #'
 #' # uuid
 #' db <- dbConnect(RSQLite::SQLite())

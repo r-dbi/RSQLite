@@ -272,6 +272,8 @@ SEXP result_create_arrow_stream(
   if (n == 0 || n < -1) {
     cpp11::stop("`n` must be positive, or -1 for all rows.");
   }
+  // Now, so that a data frame fetch fails before the stream reads a row
+  (*result)->claim_fetch_kind("Arrow arrays");
   cpp11::sexp stream_xptr(cpp11::safe[nanoarrow_array_stream_owning_xptr]());
   struct ArrowArrayStream* stream =
     nanoarrow_output_array_stream_from_xptr(stream_xptr);

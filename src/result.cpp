@@ -80,12 +80,6 @@ SEXP result_fetch_arrow_chunk(DbResult* res, const int n) {
   return array_xptr;
 }
 
-// See claim_fetch_kind() in R
-[[cpp11::register]]
-std::string result_claim_fetch_kind(DbResult* res, std::string kind) {
-  return res->claim_fetch_kind(kind);
-}
-
 [[cpp11::register]]
 void result_bind(DbResult* res, cpp11::list params) {
   res->bind(params);

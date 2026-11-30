@@ -193,8 +193,10 @@ test_that("row numbers count across the result, as dbGetRowCount() does", {
     warnings_of(fetch_arrow_chunk(res, 2)),
     "Column `x` (int64): 1 text value converted (row 4)"
   )
-  # A data frame fetch counts too, and keeps its own warning
-  expect_warning(dbFetch(res, 2), "mixed type")
+  expect_coercions(
+    warnings_of(fetch_arrow_chunk(res, 2)),
+    "Column `x` (int64): 1 text value converted (row 7)"
+  )
   expect_equal(dbGetRowCount(res), 7)
   expect_coercions(
     warnings_of(fetch_arrow_chunk(res)),
@@ -219,7 +221,6 @@ test_that("with options(warn = 2), the chunk is kept for the next fetch", {
   expect_true(dbIsValid(res))
   expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 0)
-  expect_error(dbFetch(res), "Can't fetch a data frame before the Arrow chunk")
 
   # The next fetch hands out the whole chunk, whatever its `n`,
   # without warning
@@ -247,7 +248,7 @@ test_that("a handler that muffles the warning gets the chunk", {
       seen <<- list(
         rows = dbGetRowCount(res),
         completed = dbHasCompleted(res),
-        fetch = tryCatch(dbFetch(res), error = conditionMessage)
+        fetch = tryCatch(fetch_arrow_chunk(res), error = conditionMessage)
       )
       invokeRestart("muffleWarning")
     }

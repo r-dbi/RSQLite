@@ -62,9 +62,9 @@ public:
     int n_max
   );
   void arrow_schema(struct ArrowSchema* schema, int n_max);
-  // Claims the result for `kind` of fetch, unless another kind has claimed it;
-  // returns the kind that holds the claim, see claim_fetch_kind() in R
-  std::string claim_fetch_kind(const std::string& kind);
+  // Claims the result for `kind` of fetch, "a data frame" or "Arrow arrays",
+  // and fails if the other kind has claimed it
+  void claim_fetch_kind(const std::string& kind);
 
   cpp11::list get_column_info();
 

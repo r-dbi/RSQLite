@@ -7,36 +7,14 @@
 # Once `res` is cleared, its connection closed,
 # or `res` bound to new parameters,
 # the stream fails with an error that says so.
+# The stream claims `res` for Arrow arrays, so that dbFetch() fails on it,
+# see DbResult::claim_fetch_kind().
 # Internal for now: no DBI method calls it yet.
 read_arrow_stream <- function(res, n = 65536L) {
   if (!is.numeric(n) || length(n) != 1 || is.na(n) ||
     !(n == -1 || (n >= 1 && n <= .Machine$integer.max && n == trunc(n)))) {
     rlang::abort("`n` must be a positive whole number, or -1 for all rows.")
   }
-  claim_fetch_kind(res, "an Arrow stream")
   result_create_arrow_stream(res@ptr, as.integer(n))
 }
 
-# A result is fetched either as data frames or as an Arrow stream,
-# whichever comes first, not both,
-# until DBI says whether a backend must allow mixing (r-dbi/DBI#773).
-# This is the one place of the rule: dropping the error allows mixing,
-# which the result itself supports.
-# `kind` reads "a data frame" or "an Arrow stream".
-claim_fetch_kind <- function(res, kind) {
-  claimed <- result_claim_fetch_kind(res@ptr, kind)
-  if (claimed != kind) {
-    rlang::abort(
-      c(
-        paste0(
-          "Can't fetch a result as ", kind,
-          " after fetching it as ", claimed, "."
-        ),
-        i = "Fetch each result in one way only, or send the query again."
-      ),
-      class = "RSQLite_error_fetch_kind",
-      call = NULL
-    )
-  }
-  invisible()
-}

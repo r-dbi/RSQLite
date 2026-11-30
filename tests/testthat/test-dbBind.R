@@ -376,8 +376,8 @@ test_that("a failed dbBind() leaves a fetched result unbound", {
   expect_equal(dbGetRowCount(res), 1L)
 
   expect_error(dbBind(res, list(strrep("a", 31))), "too big")
-  expect_true(dbHasCompleted(res))
-  expect_true(is.na(dbGetRowsAffected(res)))
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowsAffected(res), 0L)
   expect_error(dbFetch(res), "needs to be bound")
   expect_equal(dbGetRowCount(res), 0L)
 
@@ -398,14 +398,14 @@ test_that("a failed dbBind() leaves a statement unbound", {
   expect_equal(dbGetRowsAffected(res), 2L)
 
   expect_error(dbBind(res, list(strrep("a", 31))), "too big")
-  expect_true(dbHasCompleted(res))
-  expect_true(is.na(dbGetRowsAffected(res)))
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowsAffected(res), 0L)
 
   dbBind(res, list("c"))
   expect_equal(dbGetRowsAffected(res), 1L)
 })
 
-test_that("an unsupported parameter type leaves a completed, unbound result", {
+test_that("an unsupported parameter type leaves an unbound result", {
   con <- dbConnect(SQLite(), ":memory:")
   on.exit(dbDisconnect(con), add = TRUE)
 
@@ -417,7 +417,7 @@ test_that("an unsupported parameter type leaves a completed, unbound result", {
   expect_false(dbHasCompleted(res))
 
   expect_error(dbBind(res, list(list(1))), "raw vectors")
-  expect_true(dbHasCompleted(res))
+  expect_false(dbHasCompleted(res))
   expect_error(dbFetch(res), "needs to be bound")
 
   dbBind(res, list("c"))

@@ -215,6 +215,72 @@ test_that("works within transaction", {
   expect_false(dbExistsTable(con, "tbl"))
 })
 
+test_that("accepts Id and SQL names (#457)", {
+  con <- dbConnect(SQLite())
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  tmp_file <- tempfile(fileext = ".csv")
+  cat("a,b\n1,2\n3,4\n", file = tmp_file)
+  on.exit(file.remove(tmp_file), add = TRUE)
+
+  expected <- data.frame(a = c(1L, 3L), b = c(2L, 4L))
+
+  dbWriteTable(con, Id(table = "t1"), tmp_file)
+  expect_equal(dbReadTable(con, "t1"), expected)
+
+  dbWriteTable(con, Id(schema = "main", table = "t2"), tmp_file)
+  expect_equal(dbReadTable(con, "t2"), expected)
+
+  dbWriteTable(con, SQL("`t3`"), tmp_file)
+  expect_equal(dbReadTable(con, "t3"), expected)
+
+  dbWriteTable(con, Id(table = "t1"), tmp_file, append = TRUE)
+  expect_equal(dbReadTable(con, "t1"), rbind(expected, expected))
+
+  dbWriteTable(con, Id(table = "t1"), tmp_file, overwrite = TRUE)
+  expect_equal(dbReadTable(con, "t1"), expected)
+})
+
+test_that("writes to an attached schema given as Id (#457)", {
+  con <- dbConnect(SQLite())
+  on.exit(dbDisconnect(con), add = TRUE)
+  dbExecute(con, "ATTACH DATABASE ':memory:' AS aux")
+
+  tmp_file <- tempfile(fileext = ".csv")
+  cat("a,b\n1,2\n3,4\n", file = tmp_file)
+  on.exit(file.remove(tmp_file), add = TRUE)
+
+  dbWriteTable(con, Id(schema = "aux", table = "t1"), tmp_file)
+  expect_equal(
+    dbReadTable(con, Id(schema = "aux", table = "t1")),
+    data.frame(a = c(1L, 3L), b = c(2L, 4L))
+  )
+  expect_false(dbExistsTable(con, "t1"))
+})
+
+test_that("quotes names that need quoting (#457)", {
+  con <- dbConnect(SQLite())
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  tmp_file <- tempfile(fileext = ".csv")
+  cat("a,b\n1,2\n3,4\n", file = tmp_file)
+  on.exit(file.remove(tmp_file), add = TRUE)
+
+  expected <- data.frame(a = c(1L, 3L), b = c(2L, 4L))
+  dbWriteTable(con, "keep", expected)
+
+  names <- c("with space", "it's", "back`tick", "x' VALUES (1, 2); DROP TABLE keep; --")
+  for (name in names) {
+    dbWriteTable(con, name, tmp_file)
+    expect_equal(dbReadTable(con, name), expected)
+    dbWriteTable(con, Id(table = name), tmp_file, append = TRUE)
+    expect_equal(dbReadTable(con, name), rbind(expected, expected))
+  }
+
+  expect_setequal(dbListTables(con), c("keep", names))
+  expect_equal(dbReadTable(con, "keep"), expected)
+})
+
 
 # Append ------------------------------------------------------------------
 

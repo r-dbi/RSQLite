@@ -2,10 +2,6 @@
 
 Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 
-## Bug fixes
-
-- `dbWriteTable()` imports a file into a table named by `Id()` or `SQL()`, also in an attached schema (#457).
-
 # RSQLite 3.54.1 (2026-11-28)
 
 ## Breaking changes

@@ -137,13 +137,6 @@ extern "C" SEXP _RSQLite_result_fetch_arrow_chunk(SEXP res, SEXP n) {
   END_CPP11
 }
 // result.cpp
-std::string result_claim_fetch_kind(DbResult* res, std::string kind);
-extern "C" SEXP _RSQLite_result_claim_fetch_kind(SEXP res, SEXP kind) {
-  BEGIN_CPP11
-    return cpp11::as_sexp(result_claim_fetch_kind(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res), cpp11::as_cpp<cpp11::decay_t<std::string>>(kind)));
-  END_CPP11
-}
-// result.cpp
 void result_bind(DbResult* res, cpp11::list params);
 extern "C" SEXP _RSQLite_result_bind(SEXP res, SEXP params) {
   BEGIN_CPP11
@@ -268,7 +261,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_result_bind",                  (DL_FUNC) &_RSQLite_result_bind,                  2},
     {"_RSQLite_result_bind_arrow_stream",     (DL_FUNC) &_RSQLite_result_bind_arrow_stream,     3},
     {"_RSQLite_result_check_arrow_params",    (DL_FUNC) &_RSQLite_result_check_arrow_params,    2},
-    {"_RSQLite_result_claim_fetch_kind",      (DL_FUNC) &_RSQLite_result_claim_fetch_kind,      2},
     {"_RSQLite_result_column_info",           (DL_FUNC) &_RSQLite_result_column_info,           1},
     {"_RSQLite_result_create",                (DL_FUNC) &_RSQLite_result_create,                2},
     {"_RSQLite_result_create_arrow_stream",   (DL_FUNC) &_RSQLite_result_create_arrow_stream,   2},

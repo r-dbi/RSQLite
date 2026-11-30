@@ -34,10 +34,11 @@ all: $(SHLIB)
 $(SHLIB): vendor/sqlite3/sqlite3.o
 
 # This file is available only during development.
-# For the tarball, we create an empty file.
+# For the tarball, configure creates an empty file,
+# because BSD make does not build an included file from a rule (#634).
+# The rule below is a fallback for GNU make when configure did not run.
 #
-# The fragment is named "Makevars.deps" (not "deps.mk") on purpose: R CMD build
-# can regenerate this empty file during cleanup and pack it into the tarball, and
+# The fragment is named "Makevars.deps" (not "deps.mk") on purpose:
 # R CMD check only accepts src/ file names matching "^Makevars" (among others) --
 # a "*.mk" name is reported as an "unlikely file name" WARNING.
 # Use a plain (portable) "include"; "-include" is a GNU make extension that CRAN

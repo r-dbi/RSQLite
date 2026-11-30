@@ -140,8 +140,55 @@ test_that("sqliteRemote() accepts a URL longer than 1024 characters", {
     ranges = TRUE
   )
 
-  con <- sqliteRemote(paste0(server$url, "?pad=", strrep("a", 2000)))
+  # The test server serves the database at any path.
+  con <- sqliteRemote(paste0(server$url, "/", strrep("a", 2000)))
   withr::defer(dbDisconnect(con))
 
   expect_equal(dbListTables(con), "t")
+})
+
+test_that("http VFS reports a truncated response as an I/O error", {
+  skip_if_no_http_vfs()
+
+  # Zero-filling the missing bytes would make the database look corrupt.
+  server <- local_http_handler(
+    function(req, body) {
+      headers <- list("Accept-Ranges" = "bytes")
+      if (req$REQUEST_METHOD == "HEAD") {
+        return(list(status = 200L, headers = headers, body = body))
+      }
+      m <- regmatches(
+        req$HTTP_RANGE,
+        regexec("^bytes=([0-9]+)-([0-9]+)$", req$HTTP_RANGE)
+      )[[1]]
+      from <- as.numeric(m[[2]])
+      to <- min(as.numeric(m[[3]]), length(body) - 1)
+      # Cuts the response for the first page short,
+      # but not the one for the header that gives the page size.
+      if (from == 0 && to > 299) {
+        to <- 299
+      }
+      headers[["Content-Range"]] <- sprintf(
+        "bytes %.0f-%.0f/%d",
+        from,
+        to,
+        length(body)
+      )
+      list(status = 206L, headers = headers, body = body[seq(from + 1, to + 1)])
+    },
+    http_test_db(c(
+      "CREATE TABLE t(x INTEGER);",
+      "INSERT INTO t VALUES (1), (2), (3);"
+    ))
+  )
+
+  # Connecting reads the schema, so it fails already.
+  expect_error(
+    {
+      con <- sqliteRemote(server$url)
+      withr::defer(dbDisconnect(con))
+      dbListTables(con)
+    },
+    "disk I/O error"
+  )
 })

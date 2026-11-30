@@ -78,7 +78,8 @@ public:
       row_read_ = true;
     }
     // The bytes are read anew in each chunk:
-    // reading the row as a data frame meanwhile may have moved them
+    // dbColumnInfo() or dbFetch() of no rows meanwhile reads the row
+    // as a data frame, which may have moved them
     for (size_t j = 0; j < columns_.size(); ++j) {
       if (!columns_[j].read_bytes(max_bytes_)) {
         if (i_ == 0) {
@@ -606,7 +607,8 @@ void SqliteResultImpl::step() {
 // before later calls overwrite them.
 // The Arrow columns read the storage classes of the row read ahead at once,
 // and keep them for the next Arrow fetch, as for a row that a chunk held back:
-// reading the row as a data frame meanwhile can convert its values.
+// dbColumnInfo() or dbFetch() of no rows meanwhile reads the row
+// as a data frame, which can convert its values.
 void SqliteResultImpl::read_ahead() {
   try {
     while (step_run())

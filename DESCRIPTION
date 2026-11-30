@@ -132,6 +132,7 @@ Collate:
     'db_bind.R'
     'deprecated.R'
     'export.R'
+    'fetch-kind.R'
     'fetch_SQLiteResult.R'
     'httpvfs.R'
     'httpvfs_config.R'

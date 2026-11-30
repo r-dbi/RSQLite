@@ -333,3 +333,49 @@ test_that("an Arrow chunk needs a bound query and a valid number of rows", {
   expect_false(dbHasCompleted(res))
   expect_equal(arrow_values(fetch_arrow_chunk(res, 1))$x, 1)
 })
+
+test_that("a result fetched as Arrow arrays can't be fetched as a data frame", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_con()
+  res <- local_result(con, "SELECT ? AS x")
+  dbBind(res, list(1:3))
+  # A fetch of no rows reads no row, and doesn't claim the result
+  expect_equal(dbFetch(res, 0), data.frame(x = integer()))
+  expect_equal(arrow_values(fetch_arrow_chunk(res, 1))$x, 1)
+
+  expect_error(dbFetch(res), class = "RSQLite_error_fetch_kind")
+  expect_snapshot(dbFetch(res), error = TRUE)
+  # Neither is the column info or the state of the result,
+  # and the refused fetch leaves the result as it was
+  expect_equal(dbFetch(res, 0), data.frame(x = integer()))
+  expect_equal(dbColumnInfo(res)$type, "integer")
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 1)
+  expect_equal(dbGetRowsAffected(res), 0)
+  expect_equal(arrow_values(fetch_arrow_chunk(res))$x, c(2, 3))
+
+  # A new execution keeps the claim
+  dbBind(res, list(4L))
+  expect_error(dbFetch(res, 1), class = "RSQLite_error_fetch_kind")
+  expect_equal(arrow_values(fetch_arrow_chunk(res))$x, 4)
+})
+
+test_that("a result fetched as a data frame can't be fetched as Arrow arrays", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_con()
+  res <- local_result(con, "SELECT ? AS x")
+  dbBind(res, list(1:3))
+  expect_equal(dbFetch(res, 1)$x, 1L)
+
+  expect_error(fetch_arrow_chunk(res), class = "RSQLite_error_fetch_kind")
+  expect_snapshot(fetch_arrow_chunk(res), error = TRUE)
+  # The refused fetch leaves the result as it was
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 1)
+  expect_equal(dbFetch(res)$x, 2:3)
+
+  # A new execution keeps the claim
+  dbBind(res, list(4L))
+  expect_error(fetch_arrow_chunk(res), class = "RSQLite_error_fetch_kind")
+  expect_equal(dbFetch(res)$x, 4L)
+})

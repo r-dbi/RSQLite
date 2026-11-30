@@ -355,13 +355,6 @@ cpp11::list SqliteResultImpl::fetch(const int n_max) {
   if (!ready_) {
     cpp11::stop("Query needs to be bound before fetching");
   }
-  if (arrow_chunk_kept()) {
-    // Its rows would come after those of this fetch
-    cpp11::stop(
-      "Can't fetch a data frame before the Arrow chunk that was kept "
-      "when the warning about its values exited."
-    );
-  }
 
   int n = 0;
   cpp11::list out;

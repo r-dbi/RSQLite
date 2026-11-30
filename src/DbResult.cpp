@@ -115,6 +115,10 @@ cpp11::list DbResult::fetch(const int n_max) {
     if (!is_active()) {
       cpp11::stop("Inactive result set");
     }
+    // A fetch of no rows reads no row, as dbColumnInfo()
+    if (n_max != 0) {
+      claim_fetch_kind("a data frame");
+    }
     out = impl->fetch(n_max);
   });
   return out;
@@ -129,8 +133,24 @@ void DbResult::fetch_arrow_chunk(
     if (!is_active()) {
       cpp11::stop("Inactive result set");
     }
+    claim_fetch_kind("Arrow arrays");
     impl->fetch_arrow_chunk(array, schema, n_max);
   });
+}
+
+// A result is fetched either as data frames or as Arrow arrays,
+// whichever comes first, not both,
+// until DBI says whether a backend must allow mixing (r-dbi/DBI#773).
+// The claim holds for the life of the result, also across dbBind().
+// The error comes from abort_fetch_kind() in R, for its condition class.
+void DbResult::claim_fetch_kind(const std::string& kind) {
+  if (fetch_kind_.empty()) {
+    fetch_kind_ = kind;
+  } else if (fetch_kind_ != kind) {
+    cpp11::function abort_fetch_kind =
+      cpp11::package("RSQLite")["abort_fetch_kind"];
+    abort_fetch_kind(kind, fetch_kind_);
+  }
 }
 
 cpp11::list DbResult::get_column_info() {

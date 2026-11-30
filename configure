@@ -3,6 +3,15 @@
 
 set -e
 
+# src/Makevars includes src/Makevars.deps with a plain, portable "include".
+# The development copy is excluded from the tarball via .Rbuildignore.
+# GNU make builds an empty one just in time from the rule in src/Makevars,
+# but BSD make (bmake) fails on a missing include file (#634).
+# Create the empty file here and leave an existing one alone.
+if [ ! -f src/Makevars.deps ]; then
+  : > src/Makevars.deps
+fi
+
 CURL_CFLAGS=""
 CURL_LIBS=""
 

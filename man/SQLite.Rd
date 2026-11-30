@@ -83,7 +83,8 @@ Raise an error if the file does not already exist.}
 
 \item{vfs}{Select the SQLite3 OS interface.
 See https://www.sqlite.org/vfs.html for details.
-Allowed values are \code{"unix-posix"}, \code{"unix-unix-afp"}, \code{"unix-unix-flock"}, \code{"unix-dotfile"}, and \code{"unix-none"}.}
+Allowed values are \code{"unix-posix"}, \code{"unix-unix-afp"}, \code{"unix-unix-flock"}, \code{"unix-dotfile"}, and \code{"unix-none"}.
+\code{"http"} selects the optional read-only HTTP VFS, see \code{\link[=sqliteRemote]{sqliteRemote()}} and \code{\link[=sqliteHasHttpVFS]{sqliteHasHttpVFS()}}.}
 
 \item{bigint}{The R type that 64-bit integer types should be mapped to,
 default is \link[bit64:integer64]{bit64::integer64}, which allows the full range of 64 bit integers.}

@@ -44,6 +44,14 @@ check_vfs <- function(vfs) {
     return("")
   }
 
+  # The HTTP VFS is optional and registered on demand, also on Windows.
+  if (identical(vfs, "http")) {
+    if (!sqliteHasHttpVFS()) {
+      stopc("HTTP VFS not available in this build")
+    }
+    return(vfs)
+  }
+
   if (.Platform[["OS.type"]] == "windows") {
     warning(
       "vfs customization not available on this platform.",

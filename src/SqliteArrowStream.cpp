@@ -283,6 +283,8 @@ SEXP result_create_arrow_stream(
       "has been closed."
     );
   }
+  // Now, so that a data frame fetch fails before the stream reads a row
+  (*result)->claim_fetch_kind("Arrow arrays");
   cpp11::sexp stream_xptr(cpp11::safe[nanoarrow_array_stream_owning_xptr]());
   struct ArrowArrayStream* stream =
     nanoarrow_output_array_stream_from_xptr(stream_xptr);

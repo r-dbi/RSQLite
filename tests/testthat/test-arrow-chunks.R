@@ -162,13 +162,13 @@ test_that("a row held back reports its conversions with the chunk of its own", {
     "(4, 4), (5, 'eeeeeeeee'), (6, 6)"
   ))
   res <- local_result(con, "SELECT s FROM t ORDER BY i")
-  # Fixes `s` as character for the data frames
-  expect_identical(dbFetch(res, 1)$s, "a")
+  # Fixes `s` as character for the data frames that dbColumnInfo() reads
+  expect_identical(dbColumnInfo(res)$type, "character")
   result_set_arrow_max_bytes(res@ptr, 10)
 
-  # The blob of row 3 would take `s` to 12 bytes
+  # The blob of row 3 would take `s` to 13 bytes
   expect_length(warnings_of(chunk <- fetch_arrow_chunk(res)), 0)
-  expect_identical(arrow_values(chunk)$s, "bbbbbbbbb")
+  expect_identical(arrow_values(chunk)$s, c("a", "bbbbbbbbb"))
   # Reading row 3 as a data frame converts its blob to text,
   # the next chunk keeps the storage class read before
   expect_warning(dbColumnInfo(res), "mixed type")
@@ -191,33 +191,23 @@ test_that("a row read ahead keeps its storage classes for the next chunk", {
   con <- local_con()
   dbExecute(con, "CREATE TABLE t (i INTEGER, s)")
   dbExecute(con, paste(
-    "INSERT INTO t VALUES (1, 'a'), (2, 'bb'), (3, x'636363'), (4, 'd'),",
-    "(5, 'e'), (6, x'666666'), (7, 'g')"
+    "INSERT INTO t VALUES (1, 'a'), (2, 'bb'), (3, x'636363'), (4, 'd')"
   ))
   res <- local_result(con, "SELECT s FROM t ORDER BY i")
-  # Fixes `s` as character for the data frames
-  expect_identical(dbFetch(res, 1)$s, "a")
+  # Fixes `s` as character for the data frames that dbColumnInfo() reads
+  expect_identical(dbColumnInfo(res)$type, "character")
 
   # A full chunk reads row 3 ahead; reading it as a data frame converts its
   # blob to text, the next chunk keeps the storage class read before
-  expect_identical(arrow_values(fetch_arrow_chunk(res, 1))$s, "bb")
+  expect_identical(arrow_values(fetch_arrow_chunk(res, 2))$s, c("a", "bb"))
   expect_warning(dbColumnInfo(res), "mixed type")
   expect_coercions(
     warnings_of(chunk <- fetch_arrow_chunk(res, 2)),
     "Column `s` (utf8): 1 blob value converted (row 3)"
   )
   expect_identical(arrow_values(chunk)$s, c("ccc", "d"))
-
-  # Also when a data frame fetch between the chunks reads row 6 ahead
-  expect_identical(dbFetch(res, 1)$s, "e")
-  expect_warning(dbColumnInfo(res), "mixed type")
-  expect_coercions(
-    warnings_of(chunk <- fetch_arrow_chunk(res)),
-    "Column `s` (utf8): 1 blob value converted (row 6)"
-  )
-  expect_identical(arrow_values(chunk)$s, c("fff", "g"))
   expect_true(dbHasCompleted(res))
-  expect_equal(dbGetRowCount(res), 7)
+  expect_equal(dbGetRowCount(res), 4)
 })
 
 test_that("a value beyond the limit on its own fails after the rows before it", {
@@ -253,7 +243,7 @@ test_that("a value beyond the limit on its own fails after the rows before it", 
   expect_equal(dbGetRowCount(res), 0)
 })
 
-test_that("dbFetch() and dbBind() go on from a row held back", {
+test_that("dbBind() starts anew after a row held back", {
   skip_if_not_installed("nanoarrow")
   con <- local_con()
   dbExecute(con, "CREATE TABLE t (g INTEGER, i INTEGER, s)")
@@ -264,18 +254,11 @@ test_that("dbFetch() and dbBind() go on from a row held back", {
   res <- local_result(con, "SELECT s FROM t WHERE g = ? ORDER BY i")
   result_set_arrow_max_bytes(res@ptr, 10)
 
-  # The integer of row 2 would take `s` to 11 bytes as text.
-  # A data frame reads the row with its storage class,
-  # which SQLite keeps when it renders a number as text.
+  # The integer of row 2 would take `s` to 11 bytes as text
   dbBind(res, list(1))
   expect_equal(fetch_arrow_chunk(res)$length, 1)
-  expect_identical(dbFetch(res)$s, c(123L, 456L))
-  expect_true(dbHasCompleted(res))
-  expect_equal(dbGetRowCount(res), 3)
 
   # A new execution starts with its own first row
-  dbBind(res, list(1))
-  expect_equal(fetch_arrow_chunk(res)$length, 1)
   dbBind(res, list(2))
   expect_equal(dbGetRowCount(res), 0)
   chunks <- fetch_arrow_chunks(res, converted = TRUE)

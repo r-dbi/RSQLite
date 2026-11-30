@@ -72,10 +72,6 @@ result_fetch_arrow_chunk <- function(res, n) {
   .Call(`_RSQLite_result_fetch_arrow_chunk`, res, n)
 }
 
-result_claim_fetch_kind <- function(res, kind) {
-  .Call(`_RSQLite_result_claim_fetch_kind`, res, kind)
-}
-
 result_bind <- function(res, params) {
   invisible(.Call(`_RSQLite_result_bind`, res, params))
 }

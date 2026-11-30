@@ -292,7 +292,7 @@ test_that("a stream can be released from a handler while nanoarrow converts it",
   )
 })
 
-test_that("a result is fetched either as data frames or as an Arrow stream", {
+test_that("a result is fetched either as data frames or as Arrow arrays", {
   skip_if_not_installed("nanoarrow")
   con <- local_con()
 
@@ -304,11 +304,11 @@ test_that("a result is fetched either as data frames or as an Arrow stream", {
   expect_equal(nanoarrow::convert_array_stream(read_arrow_stream(res))$x, 1)
   dbClearResult(res)
 
-  res <- local_result(con, "SELECT 1 AS x")
-  dbFetch(res, 0)
+  res <- local_result(con, "SELECT 1 AS x UNION ALL SELECT 2")
+  expect_equal(dbFetch(res, 1)$x, 1)
   expect_error(read_arrow_stream(res), class = "RSQLite_error_fetch_kind")
   expect_snapshot(read_arrow_stream(res), error = TRUE)
-  expect_equal(dbFetch(res)$x, 1)
+  expect_equal(dbFetch(res)$x, 2)
 })
 
 test_that("read_arrow_stream() checks `n`", {

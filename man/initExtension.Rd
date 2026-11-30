@@ -110,7 +110,7 @@ sql <- paste0(
 dbExecute(db, sql)
 # values are returned as text, whatever types the schema declares
 dbGetQuery(db, "SELECT * FROM tbl")
-# cast in the query (or in a view) to get other types
+# cast in the query to get other types
 dbGetQuery(db, "SELECT CAST(a AS INTEGER) AS a, CAST(b AS INTEGER) AS b FROM tbl")
 
 # uuid

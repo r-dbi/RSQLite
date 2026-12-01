@@ -91,11 +91,13 @@ cpp11::list result_fetch(DbResult* res, const int n) {
   }
 
   using namespace cpp11::literals;
-  cpp11::writable::list out({
-    "message"_nm = message,
-    "extended_code"_nm = extended_code,
-    "rows"_nm = static_cast<SEXP>(*rows),
-  });
+  cpp11::writable::list out(
+    {
+      "message"_nm = message,
+      "extended_code"_nm = extended_code,
+      "rows"_nm = static_cast<SEXP>(*rows),
+    }
+  );
   out.attr("class") = "RSQLite_fetch_error";
   return out;
 }

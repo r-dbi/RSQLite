@@ -21,11 +21,7 @@ public:
 
   // Takes over `rows` without calling R's API,
   // so that the error can be made outside of cpp11::unwind_protect()
-  SqliteError(
-    const std::string& message,
-    int extended_code,
-    cpp11::sexp&& rows
-  )
+  SqliteError(const std::string& message, int extended_code, cpp11::sexp&& rows)
       : std::runtime_error(message),
         extended_code_(extended_code),
         rows_(std::move(rows)) {}

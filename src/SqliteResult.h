@@ -27,6 +27,7 @@ public:
   void set_rows_fetched(int64_t n);
   void set_rows_affected(int64_t n);
   void set_arrow_max_bytes(int64_t max_bytes);
+  void set_interrupt_after_rows(int64_t n);
 };
 
 #endif

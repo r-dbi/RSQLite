@@ -83,6 +83,12 @@ private:
   // The most bytes of text or blobs in a utf8 or binary column of a chunk,
   // the 2^31 - 1 that their 32-bit offsets address unless a test lowers them
   int64_t arrow_max_bytes_;
+  // Set when an interrupt ends an execution claimed for Arrow fetches,
+  // see check_interrupt(): its later Arrow fetches fail
+  bool arrow_interrupted_;
+  // For the tests: the row of the next fetch after which an interrupt is
+  // simulated, none if 0, see check_interrupt()
+  int64_t interrupt_after_rows_;
 
 public:
   SqliteResultImpl(
@@ -106,6 +112,7 @@ public:
   void set_rows_fetched(int64_t n);
   void set_rows_affected(int64_t n);
   void set_arrow_max_bytes(int64_t max_bytes);
+  void set_interrupt_after_rows(int64_t n);
   void bind(const cpp11::list& params);
   // Binds the rows of an Arrow array stream of struct arrays,
   // taking child `indexes[k]` for placeholder k + 1,
@@ -141,6 +148,8 @@ public:
     int64_t execution
   );
   int64_t executions() const;
+  // Whether an interrupt has ended the execution, see check_interrupt()
+  bool arrow_interrupted() const;
   // Claims the result for Arrow fetches before any is made,
   // as an Arrow stream does when it is created, see SqliteArrowStream.cpp
   void claim_arrow_fetch();
@@ -167,6 +176,7 @@ private:
   void read_ahead();
   bool step_run();
   bool step_done();
+  void check_interrupt(bool simulate = false);
   cpp11::list peek_first_row();
 
 private:

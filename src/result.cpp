@@ -95,8 +95,8 @@ void result_release(cpp11::external_pointer<DbResultPtr> res) {
       "as from a warning or busy handler."
     );
   }
-  // An Arrow stream that holds the result fails from now on,
-  // and frees the statement once it drops the result
+  // Finalizes the statement also while an Arrow stream holds the result:
+  // the stream fails from now on
   if (*ptr) {
     (*ptr)->drop_r_share(true);
   }
@@ -479,6 +479,17 @@ void result_set_arrow_max_bytes(SqliteResult* res, double max_bytes) {
     cpp11::stop("`max_bytes` must be a whole number from 0 to 2^31 - 1.");
   }
   res->set_arrow_max_bytes(static_cast<int64_t>(max_bytes));
+}
+
+// For the tests: simulates an interrupt after the `n`-th row of the next fetch
+// of `res` that reads that many, see SqliteResultImpl::check_interrupt().
+// The interrupt jumps to the top level: only an Arrow stream ends the jump.
+[[cpp11::register]]
+void result_set_interrupt_after_rows(SqliteResult* res, int n) {
+  if (n < 1) {
+    cpp11::stop("`n` must be positive.");
+  }
+  res->set_interrupt_after_rows(n);
 }
 
 namespace {

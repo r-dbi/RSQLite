@@ -5,6 +5,7 @@
 #include "SqliteDataFrame.h"
 #include "DbColumnStorage.h"
 #include "DbConnection.h"
+#include "DbResult.h"
 #include "SqliteError.h"
 #include "SqliteParamSource.h"
 #include <cstdint>
@@ -45,7 +46,9 @@ SqliteResultImpl::SqliteResultImpl(
       kept_error_code_(SQLITE_OK),
       fetch_kind_(FK_NONE),
       executions_(0),
-      arrow_max_bytes_(INT32_MAX) {
+      arrow_max_bytes_(INT32_MAX),
+      arrow_interrupted_(false),
+      interrupt_after_rows_(0) {
   try {
     if (cache.nparams_ == 0) {
       after_bind(true);
@@ -132,9 +135,11 @@ void SqliteResultImpl::init(bool params_have_rows) {
 void SqliteResultImpl::close() {}
 
 // The rows of a kept Arrow chunk count once it is handed out,
-// see fetch_arrow_chunk()
+// see fetch_arrow_chunk().
+// An execution that an interrupt ended during an Arrow fetch
+// isn't complete: its remaining rows can't be read, see check_interrupt()
 bool SqliteResultImpl::complete() const {
-  return complete_ && arrow_chunks_.empty();
+  return complete_ && arrow_chunks_.empty() && !arrow_interrupted_;
 }
 
 int64_t SqliteResultImpl::n_rows_fetched() {
@@ -165,6 +170,10 @@ void SqliteResultImpl::set_rows_affected(int64_t n) {
 
 void SqliteResultImpl::set_arrow_max_bytes(int64_t max_bytes) {
   arrow_max_bytes_ = max_bytes;
+}
+
+void SqliteResultImpl::set_interrupt_after_rows(int64_t n) {
+  interrupt_after_rows_ = n;
 }
 
 void SqliteResultImpl::bind(const cpp11::list& params) {
@@ -218,6 +227,7 @@ void SqliteResultImpl::start_bind(SqliteParamSource* params) {
   kept_error_code_ = SQLITE_OK;
   arrow_kinds_.clear();
   arrow_chunks_.clear();
+  arrow_interrupted_ = false;
   ++executions_;
 
   try {
@@ -261,6 +271,9 @@ void SqliteResultImpl::fetch_arrow_chunk(const int64_t n_max) {
   claim_fetch_kind(FK_ARROW);
   if (!arrow_chunks_.empty()) {
     return;
+  }
+  if (arrow_interrupted_) {
+    throw ArrowFetchInterrupted();
   }
 
   // Allocated before rows are read, so that a failed allocation loses none
@@ -315,6 +328,16 @@ void SqliteResultImpl::keep_arrow_chunk(
 int64_t SqliteResultImpl::executions() const {
   return executions_;
 }
+
+bool SqliteResultImpl::arrow_interrupted() const {
+  return arrow_interrupted_;
+}
+
+ArrowFetchInterrupted::ArrowFetchInterrupted()
+    : std::runtime_error(
+        "Can't fetch more Arrow chunks of a result "
+        "after an interrupt has ended its fetch."
+      ) {}
 
 void SqliteResultImpl::claim_arrow_fetch() {
   check_ready();
@@ -493,8 +516,11 @@ void SqliteResultImpl::read_into(SqliteRowSink& sink) {
                sink.takes_row()) {
           sink.append();
           ++n_fetched;
-          if (n_fetched % 1024 == 0) {
-            cpp11::check_user_interrupt();
+          if (n_fetched == interrupt_after_rows_) {
+            interrupt_after_rows_ = 0;
+            check_interrupt(true);
+          } else if (n_fetched % 1024 == 0) {
+            check_interrupt();
           }
           try {
             // The step past the last row of a full fetch only reads ahead
@@ -579,12 +605,34 @@ void SqliteResultImpl::step() {
         rows_dropped_ = true;
       }
       if (n % 1000 == 0) {
-        cpp11::check_user_interrupt();
+        check_interrupt();
       }
     }
   } catch (...) {
     complete_ = true;
     sqlite3_reset(stmt);
+    throw;
+  }
+}
+
+// cpp11::check_user_interrupt(), whose interrupt ends the execution,
+// see read_into().
+// The rows that an Arrow fetch read before are lost with it:
+// so that no Arrow fetch of the execution ends as if the rows were complete,
+// they all fail from then on, see fetch_arrow_chunk(),
+// until a bind starts a new execution.
+// `simulate` makes the tests' interrupt, see set_interrupt_after_rows(),
+// as a jump to the top level without a condition.
+void SqliteResultImpl::check_interrupt(bool simulate) {
+  try {
+    if (simulate) {
+      cpp11::package("base")["invokeRestart"]("abort");
+    }
+    cpp11::check_user_interrupt();
+  } catch (const cpp11::unwind_exception&) {
+    if (fetch_kind_ == FK_ARROW) {
+      arrow_interrupted_ = true;
+    }
     throw;
   }
 }
@@ -605,7 +653,7 @@ void SqliteResultImpl::read_ahead() {
   try {
     for (unsigned int n = 1; step_run(); ++n) {
       if (n % 1000 == 0) {
-        cpp11::check_user_interrupt();
+        check_interrupt();
       }
     }
   } catch (const SqliteError& e) {

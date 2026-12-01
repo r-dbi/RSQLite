@@ -50,7 +50,7 @@ public:
   // Copies a database
   void copy_to(const DbConnectionPtr& pDest);
 
-  // Disconnects from a database,
+  // Disconnects from a database, releasing an R busy handler at once,
   // and closes it once no Arrow stream reads from it, see add_stream()
   void disconnect();
 

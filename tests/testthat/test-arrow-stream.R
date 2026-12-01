@@ -317,8 +317,10 @@ test_that("a handler that clears or rebinds the result and exits fails the strea
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
   sql <- "SELECT column1 AS x FROM (VALUES (1), ('a'), (3)) WHERE ? = 1"
-  for (action in c("clear", "bind")) {
+  # Each pass clears its result when it exits
+  check <- function(action) {
     res <- dbSendQuery(con, sql, params = list(1))
+    withr::defer(if (dbIsValid(res)) dbClearResult(res))
     stream <- read_arrow_stream(res, 2)
     expected <- if (action == "clear") {
       "Can't read an Arrow stream after its result has been cleared."
@@ -343,10 +345,75 @@ test_that("a handler that clears or rebinds the result and exits fails the strea
         info = action
       )
     }
-    if (dbIsValid(res)) {
-      dbClearResult(res)
-    }
   }
+  check("clear")
+  check("bind")
+})
+
+test_that("an interrupt of a fetch fails every later Arrow fetch of the execution", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbWriteTable(con, "t", data.frame(a = 1:10))
+  res <- dbSendQuery(con, "SELECT a FROM t WHERE a <= ? ORDER BY a", params = list(10L))
+  withr::defer(if (dbIsValid(res)) dbClearResult(res))
+  message <- "Can't fetch more Arrow chunks of a result after an interrupt has ended its fetch."
+  interrupted <- stream_error("EINTR", message)
+
+  stream <- read_arrow_stream(res, 4)
+  other <- read_arrow_stream(res, 4)
+  expect_identical(arrow_values(stream$get_next())$a, c(1, 2, 3, 4))
+  # The interrupt after the second row of the next fetch loses its rows
+  result_set_interrupt_after_rows(res@ptr, 2)
+  for (i in 1:2) {
+    expect_error(stream$get_next(), interrupted, fixed = TRUE)
+  }
+  # The rows left can't be read: the result isn't complete
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 4L)
+
+  # The other stream, a new stream and a chunk fetch fail too,
+  # rather than end as if the rows were complete
+  expect_error(other$get_next(), interrupted, fixed = TRUE)
+  expect_error(read_arrow_stream(res)$get_next(), interrupted, fixed = TRUE)
+  expect_error(fetch_arrow_chunk(res), message, fixed = TRUE)
+  expect_false(dbHasCompleted(res))
+
+  # Until a bind starts a new execution
+  dbBind(res, list(3L))
+  values <- nanoarrow::convert_array_stream(
+    read_arrow_stream(res, 2),
+    data.frame(a = double())
+  )
+  expect_identical(values$a, c(1, 2, 3))
+  expect_true(dbHasCompleted(res))
+})
+
+test_that("an interrupt of a fetch from a warning handler fails the stream that warned", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(
+    con,
+    "SELECT column1 AS x FROM (VALUES (1), ('a'), (3), (4), (5))"
+  )
+  message <- "Can't fetch more Arrow chunks of a result after an interrupt has ended its fetch."
+  first <- read_arrow_stream(res, 2)
+  second <- read_arrow_stream(res, 2)
+
+  # The handler of the first stream's warning reads the second one,
+  # whose fetch is interrupted
+  inner <- NULL
+  chunk <- withCallingHandlers(
+    first$get_next(),
+    warning = function(w) {
+      result_set_interrupt_after_rows(res@ptr, 1)
+      inner <<- tryCatch(second$get_next(), error = conditionMessage)
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_match(inner, stream_error("EINTR", message), fixed = TRUE)
+  expect_identical(arrow_values(chunk)$x, c(1, 0))
+  expect_error(first$get_next(), stream_error("EINTR", message), fixed = TRUE)
+  expect_false(dbHasCompleted(res))
 })
 
 test_that("a stream can be released from a handler of its own warning", {

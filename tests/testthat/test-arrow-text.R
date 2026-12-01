@@ -630,3 +630,70 @@ test_that("running out of memory while reading a real fails the chunk at once", 
   expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 2L)
 })
+
+# The sizes depend on how SQLite allocates, so CRAN skips this test
+test_that("an earlier failure on the connection neither fails nor hides reading a real", {
+  skip_on_cran()
+  skip_if_not_installed("nanoarrow")
+  # A copy into the connection that runs out of memory between two fetches
+  # leaves SQLITE_NOMEM as its error code,
+  # and the first row of the next chunk was stepped before that
+  for (encoding in c("UTF-8", "UTF-16le")) {
+    for (value in c("'2.5'", "CAST('2.5' AS BLOB)")) {
+      info <- paste(encoding, value)
+      con <- local_arrow_con()
+      dbExecute(con, paste0("PRAGMA encoding = '", encoding, "'"))
+      dbExecute(con, "CREATE TABLE t (id INTEGER PRIMARY KEY, s)")
+      dbExecute(con, paste0(
+        "INSERT INTO t (s) VALUES (1.5), (", value, "), (", value, ")"
+      ))
+      src <- local_arrow_con()
+      dbExecute(src, "CREATE TABLE z (a)")
+
+      res <- local_arrow_result(con, "SELECT s AS x FROM t ORDER BY id")
+      expect_identical(arrow_values(fetch_arrow_chunk(res, 1))$x, 1.5)
+      local({
+        local_sqlite_heap_limit(10)
+        expect_error(sqliteCopyDatabase(src, con), "out of memory", info = info)
+      })
+      expect_identical(
+        arrow_values(fetch_arrow_chunk(res))$x,
+        c(2.5, 2.5),
+        info = info
+      )
+      expect_true(dbHasCompleted(res))
+      expect_equal(dbGetRowCount(res), 3L)
+      dbClearResult(res)
+    }
+
+    # With that code left and the heap limit kept,
+    # copying a blob of 200 kB to read it as a real runs out of memory,
+    # and a chunk of one row fails at once rather than giving 0
+    info <- paste(encoding, "large blob")
+    con <- local_arrow_con()
+    dbExecute(con, paste0("PRAGMA encoding = '", encoding, "'"))
+    dbExecute(con, "CREATE TABLE t (id INTEGER PRIMARY KEY, s)")
+    dbExecute(con, paste(
+      "INSERT INTO t (s) VALUES (1.5),",
+      "(CAST('2.5' || printf('%.*c', 200000, ' ') AS BLOB)), (3.5)"
+    ))
+    src <- local_arrow_con()
+    dbExecute(src, "CREATE TABLE z (a)")
+
+    res <- local_arrow_result(con, "SELECT s AS x FROM t ORDER BY id")
+    expect_identical(arrow_values(fetch_arrow_chunk(res, 1))$x, 1.5)
+    local({
+      local_sqlite_heap_limit(10)
+      expect_error(sqliteCopyDatabase(src, con), "out of memory", info = info)
+      expect_error(
+        fetch_arrow_chunk(res, 1),
+        "Column `x`: out of memory while reading a value.",
+        fixed = TRUE,
+        info = info
+      )
+    })
+    expect_true(dbHasCompleted(res))
+    expect_equal(dbGetRowCount(res), 1L)
+    dbClearResult(res)
+  }
+})

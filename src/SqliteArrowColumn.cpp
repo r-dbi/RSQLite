@@ -516,12 +516,22 @@ const char* SqliteArrowColumn::value_text() const {
 // It gives 0 if that copy runs out of memory,
 // and only the error code of the connection tells,
 // as for check_out_of_memory() in the data-frame path.
-// Every step resets that code, and every earlier failure on this row
-// stops the chunk, so the code can't be left from an earlier call.
+// Every step resets that code, but the first row of a chunk was stepped
+// by the previous fetch, and a call on the connection in between
+// may have left SQLITE_NOMEM there.
+// That code is cleared first: sqlite3_exec() with empty SQL resets it to SQLITE_OK
+// without allocating or touching the statement.
 double SqliteArrowColumn::value_real(const int column_type) const {
+  if (column_type != SQLITE_TEXT && column_type != SQLITE_BLOB) {
+    return sqlite3_column_double(stmt, j);
+  }
+
+  sqlite3* conn = sqlite3_db_handle(stmt);
+  if (sqlite3_errcode(conn) == SQLITE_NOMEM) {
+    sqlite3_exec(conn, "", NULL, NULL, NULL);
+  }
   const double real = sqlite3_column_double(stmt, j);
-  if ((column_type == SQLITE_TEXT || column_type == SQLITE_BLOB) &&
-      sqlite3_errcode(sqlite3_db_handle(stmt)) == SQLITE_NOMEM) {
+  if (sqlite3_errcode(conn) == SQLITE_NOMEM) {
     stop_out_of_memory();
   }
   return real;

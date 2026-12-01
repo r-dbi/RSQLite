@@ -53,15 +53,78 @@ static enum ArrowType arrow_type(const ARROW_KIND kind) {
     return NANOARROW_TYPE_STRING;
   case AK_BINARY:
     return NANOARROW_TYPE_BINARY;
+  case AK_LARGE_STRING:
+    return NANOARROW_TYPE_LARGE_STRING;
+  case AK_LARGE_BINARY:
+    return NANOARROW_TYPE_LARGE_BINARY;
   case AK_DATE32:
     return NANOARROW_TYPE_DATE32;
+  case AK_DATE64:
+    return NANOARROW_TYPE_DATE64;
+  case AK_TIME32:
+    return NANOARROW_TYPE_TIME32;
   case AK_TIME64:
     return NANOARROW_TYPE_TIME64;
   case AK_TIMESTAMP:
     return NANOARROW_TYPE_TIMESTAMP;
+  case AK_DURATION:
+    return NANOARROW_TYPE_DURATION;
   case AK_UNDECIDED:
   default:
     throw std::runtime_error("Internal error: Arrow type not decided.");
+  }
+}
+
+// The kinds whose arrays hold UTF-8 text
+static bool is_utf8_kind(const ARROW_KIND kind) {
+  return kind == AK_STRING || kind == AK_LARGE_STRING;
+}
+
+// The kinds of times of day
+static bool is_time_of_day_kind(const ARROW_KIND kind) {
+  return kind == AK_TIME32 || kind == AK_TIME64;
+}
+
+// The units of a time, timestamp or duration in a second
+static int64_t units_per_second(const ARROW_UNIT unit) {
+  switch (unit) {
+  case AU_SECOND:
+    return 1;
+  case AU_MILLI:
+    return 1000;
+  case AU_MICRO:
+    return 1000000;
+  case AU_NANO:
+  default:
+    return 1000000000;
+  }
+}
+
+static enum ArrowTimeUnit arrow_time_unit(const ARROW_UNIT unit) {
+  switch (unit) {
+  case AU_SECOND:
+    return NANOARROW_TIME_UNIT_SECOND;
+  case AU_MILLI:
+    return NANOARROW_TIME_UNIT_MILLI;
+  case AU_MICRO:
+    return NANOARROW_TIME_UNIT_MICRO;
+  case AU_NANO:
+  default:
+    return NANOARROW_TIME_UNIT_NANO;
+  }
+}
+
+static const char* unit_name(const ARROW_UNIT unit) {
+  switch (unit) {
+  case AU_SECOND:
+    return "s";
+  case AU_MILLI:
+    return "ms";
+  case AU_MICRO:
+    return "us";
+  case AU_NANO:
+  default:
+    return "ns";
   }
 }
 
@@ -69,13 +132,14 @@ SqliteArrowColumn::SqliteArrowColumn(
   sqlite3_stmt* stmt_,
   const int j_,
   const std::string& name_,
-  const ARROW_KIND fixed_kind,
+  const ArrowColumnType& fixed_type,
   const bool with_alt_types
 )
     : stmt(stmt_),
       j(j_),
       name(name_),
       kind(AK_UNDECIDED),
+      unit(AU_MICRO),
       fixed(false),
       pending_nulls(0),
       bytes_read(false),
@@ -83,19 +147,19 @@ SqliteArrowColumn::SqliteArrowColumn(
       value_size(0) {
   bytes.data.data = NULL;
   bytes.size_bytes = 0;
-  if (fixed_kind != AK_UNDECIDED) {
-    start(fixed_kind);
+  if (fixed_type.kind != AK_UNDECIDED) {
+    start(fixed_type);
     fixed = true;
   } else if (with_alt_types) {
-    const ARROW_KIND declared = temporal_kind_from_decltype();
-    if (declared != AK_UNDECIDED) {
+    const ArrowColumnType declared = temporal_type_from_decltype();
+    if (declared.kind != AK_UNDECIDED) {
       start(declared);
     }
   }
 }
 
-ARROW_KIND SqliteArrowColumn::get_kind() const {
-  return kind;
+ArrowColumnType SqliteArrowColumn::get_type() const {
+  return ArrowColumnType(kind, unit, timezone);
 }
 
 void SqliteArrowColumn::append() {
@@ -144,13 +208,14 @@ void SqliteArrowColumn::finish() {
 
 void SqliteArrowColumn::set_schema(struct ArrowSchema* schema) const {
   const enum ArrowType type = arrow_type(kind);
-  if (kind == AK_TIME64 || kind == AK_TIMESTAMP) {
+  if (is_time_of_day_kind(kind) || kind == AK_TIMESTAMP ||
+      kind == AK_DURATION) {
     check_arrow(
       ArrowSchemaSetTypeDateTime(
         schema,
         type,
-        NANOARROW_TIME_UNIT_MICRO,
-        kind == AK_TIMESTAMP ? "UTC" : NULL
+        arrow_time_unit(unit),
+        timezone.empty() ? NULL : timezone.c_str()
       ),
       "Can't set Arrow type"
     );
@@ -167,7 +232,7 @@ void SqliteArrowColumn::move_to(struct ArrowArray* out) {
 void SqliteArrowColumn::append_coercions(
   std::vector<ArrowCoercion>& out
 ) const {
-  coercions.append_to(out, name, type_name());
+  coercions.append_to(out, name, type_name().c_str());
 }
 
 // Privates ////////////////////////////////////////////////////////////////////
@@ -191,10 +256,11 @@ ARROW_KIND SqliteArrowColumn::kind_from_decltype() const {
   }
 }
 
-// The kind of a column declared DATE, TIME, DATETIME or TIMESTAMP
-// as get_data_type() decides it for dbFetch() with `extended_types`,
-// AK_UNDECIDED for any other column
-ARROW_KIND SqliteArrowColumn::temporal_kind_from_decltype() const {
+// The type of a column declared DATE, TIME, DATETIME or TIMESTAMP
+// as get_data_type() decides it for dbFetch() with `extended_types`:
+// date32, time64[us] or timestamp[us, UTC];
+// of the kind AK_UNDECIDED for any other column
+ArrowColumnType SqliteArrowColumn::temporal_type_from_decltype() const {
   switch (SqliteColumnDataSource::datatype_from_decltype(
     sqlite3_column_decltype(stmt, j),
     true
@@ -202,19 +268,22 @@ ARROW_KIND SqliteArrowColumn::temporal_kind_from_decltype() const {
   case DT_DATE:
     return AK_DATE32;
   case DT_TIME:
-    return AK_TIME64;
+    return ArrowColumnType(AK_TIME64, AU_MICRO);
   case DT_DATETIME:
-    return AK_TIMESTAMP;
+    return ArrowColumnType(AK_TIMESTAMP, AU_MICRO, "UTC");
   default:
     return AK_UNDECIDED;
   }
 }
 
-// Starts the array of the decided kind with the NULL values seen before,
+// Starts the array of the decided type with the NULL values seen before,
 // in the storage type of the Arrow type that set_schema() gives
-void SqliteArrowColumn::start(const ARROW_KIND kind_) {
-  const enum ArrowType type = kind_ == AK_DATE32 ? NANOARROW_TYPE_INT32
-                              : (kind_ == AK_TIME64 || kind_ == AK_TIMESTAMP)
+void SqliteArrowColumn::start(const ArrowColumnType& type_) {
+  const ARROW_KIND kind_ = type_.kind;
+  const enum ArrowType type = (kind_ == AK_DATE32 || kind_ == AK_TIME32)
+                                ? NANOARROW_TYPE_INT32
+                              : (kind_ == AK_DATE64 || kind_ == AK_TIME64 ||
+                                 kind_ == AK_TIMESTAMP || kind_ == AK_DURATION)
                                 ? NANOARROW_TYPE_INT64
                                 : arrow_type(kind_);
   check_arrow(
@@ -231,6 +300,8 @@ void SqliteArrowColumn::start(const ARROW_KIND kind_) {
   );
   pending_nulls = 0;
   kind = kind_;
+  unit = type_.unit;
+  timezone = type_.timezone;
 }
 
 // Appends a value that is not NULL to the array of the decided kind,
@@ -278,15 +349,20 @@ void SqliteArrowColumn::append_value(const int column_type) {
 
   case AK_STRING:
   case AK_BINARY:
+  case AK_LARGE_STRING:
+  case AK_LARGE_BINARY:
     append_bytes(column_type);
     break;
 
   case AK_DATE32:
+  case AK_DATE64:
     append_date(column_type);
     break;
 
+  case AK_TIME32:
   case AK_TIME64:
   case AK_TIMESTAMP:
+  case AK_DURATION:
     append_time(column_type);
     break;
 
@@ -376,6 +452,7 @@ bool SqliteArrowColumn::fits(const int64_t max_bytes) {
                                 : column_type == SQLITE_TEXT ? AK_STRING
                                 : column_type == SQLITE_BLOB ? AK_BINARY
                                                              : AK_UNDECIDED;
+  // Also large_utf8 and large_binary, which append() reads
   if (bytes_kind != AK_STRING && bytes_kind != AK_BINARY) {
     return true;
   }
@@ -429,7 +506,7 @@ void SqliteArrowColumn::read_bytes(
     bytes.size_bytes = sqlite3_column_bytes(stmt, j);
   }
 
-  bytes_valid = bytes_kind != AK_STRING ||
+  bytes_valid = !is_utf8_kind(bytes_kind) ||
                 (column_type != SQLITE_TEXT && column_type != SQLITE_BLOB) ||
                 rsqlite_is_utf8_string(
                   bytes.data.as_char,
@@ -450,7 +527,7 @@ void SqliteArrowColumn::append_bytes(const int column_type) {
     append_null();
     return;
   }
-  if (column_type != (kind == AK_STRING ? SQLITE_TEXT : SQLITE_BLOB)) {
+  if (column_type != (is_utf8_kind(kind) ? SQLITE_TEXT : SQLITE_BLOB)) {
     coercions.record(CK_CONVERTED, column_type);
   }
   check_arrow(
@@ -463,18 +540,26 @@ void SqliteArrowColumn::append_bytes(const int column_type) {
 // text as SqliteColumnDataSource::parse_date() parses it,
 // and a number as a count of days, truncated toward zero.
 // dbFetch() reads that count in 32 bits, which wraps beyond them,
-// so here it is read in full and NULL beyond the range of date32.
+// so here it is read in full and NULL beyond the range of the type:
+// the days of date32, or the whole days whose milliseconds date64 holds.
 // A blob is NULL, as dbFetch() doesn't convert it.
 void SqliteArrowColumn::append_date(const int column_type) {
+  static const int64_t day_millis = 86400000;
+  // Exact as doubles
+  const int64_t max_days =
+    kind == AK_DATE64 ? INT64_MAX / day_millis : INT32_MAX;
+  const int64_t min_days = kind == AK_DATE64 ? -max_days : INT32_MIN;
+
   int64_t days = 0;
   bool ok = false;
   if (column_type == SQLITE_INTEGER) {
     days = sqlite3_column_int64(stmt, j);
-    ok = days >= INT32_MIN && days <= INT32_MAX;
+    ok = days >= min_days && days <= max_days;
   } else if (column_type == SQLITE_FLOAT) {
     const double real = std::trunc(sqlite3_column_double(stmt, j));
     // False for an infinity
-    ok = real >= INT32_MIN && real <= INT32_MAX;
+    ok = real >= static_cast<double>(min_days) &&
+         real <= static_cast<double>(max_days);
     if (ok) {
       days = static_cast<int64_t>(real);
     }
@@ -495,80 +580,203 @@ void SqliteArrowColumn::append_date(const int column_type) {
     return;
   }
   check_arrow(
-    ArrowArrayAppendInt(array.get(), days),
+    ArrowArrayAppendInt(
+      array.get(),
+      kind == AK_DATE64 ? days * day_millis : days
+    ),
     "Can't append to Arrow array"
   );
 }
 
-// The microseconds of `seconds`, rounded to the one nearest to the value
-// that the double holds, halves to even.
-// False beyond the range of int64 microseconds, and for its smallest value,
+// The units of `seconds`, `per_second` of them in a second,
+// rounded to the one nearest to the value that the double holds,
+// halves to even, and in `inexact` whether that rounding changed the value.
+// False beyond the range of int64 in these units, and for its smallest value,
 // which bit64 reads as NA, as for an integer.
-static bool seconds_to_micros(const double seconds, int64_t& micros) {
+static bool seconds_to_units(
+  const double seconds,
+  const int64_t per_second,
+  int64_t& units,
+  bool& inexact
+) {
   // The whole seconds and their fraction, both exact
   double whole;
   const double fraction = std::modf(seconds, &whole);
   // False for an infinity, whose cast would be undefined
-  if (!(whole >= -INT64_MAX / 1000000 && whole <= INT64_MAX / 1000000)) {
+  if (!(whole > -9223372036854775808.0 && whole < 9223372036854775808.0)) {
     return false;
   }
-  const int64_t base = static_cast<int64_t>(whole) * 1000000;
+  const int64_t whole_seconds = static_cast<int64_t>(whole);
+  if (whole_seconds < -(INT64_MAX / per_second) ||
+      whole_seconds > INT64_MAX / per_second) {
+    return false;
+  }
+  const int64_t base = whole_seconds * per_second;
 
-  // The fraction in microseconds is rounded to a double first,
-  // and the fused multiply-add gives the error of that rounding exactly.
-  // That rounding misleads only where it gives a half that the value isn't:
-  // 2.5e-6 holds a little more than 2.5 microseconds and becomes 3,
-  // where CPython's datetime.fromtimestamp() takes the half and gives 2.
-  // Rounding the seconds times 1e6 would round twice too,
-  // and miss the nearest microsecond of one present-day timestamp in eight.
-  const double scaled = fraction * 1e6;
-  const double error = std::fma(fraction, 1e6, -scaled);
-  double rounded = std::nearbyint(scaled);
-  if (std::fabs(scaled - rounded) == 0.5 && error != 0) {
-    rounded = std::floor(scaled) + (error > 0 ? 1 : 0);
+  double rounded;
+  if (per_second == 1) {
+    // Halves to even need the parity of the whole seconds,
+    // and the fraction is exact
+    rounded = std::nearbyint(seconds) - whole;
+    inexact = fraction != 0;
+  } else {
+    // The other units are an even number in a second,
+    // so rounding the fraction to even rounds the sum to even.
+    // The fraction in units is rounded to a double first,
+    // and the fused multiply-add gives the error of that rounding exactly.
+    // That rounding misleads only where it gives a half that the value isn't:
+    // 2.5e-6 holds a little more than 2.5 microseconds and becomes 3,
+    // where CPython's datetime.fromtimestamp() takes the half and gives 2.
+    // Rounding the seconds times 1e6 would round twice too,
+    // and miss the nearest microsecond of one present-day timestamp in eight.
+    const double unit_fraction = static_cast<double>(per_second);
+    const double scaled = fraction * unit_fraction;
+    const double error = std::fma(fraction, unit_fraction, -scaled);
+    rounded = std::nearbyint(scaled);
+    if (std::fabs(scaled - rounded) == 0.5 && error != 0) {
+      rounded = std::floor(scaled) + (error > 0 ? 1 : 0);
+    }
+    inexact = rounded != scaled || error != 0;
   }
   // At most a second, with the sign of the seconds
   const int64_t part = static_cast<int64_t>(rounded);
   if (part >= 0 ? base > INT64_MAX - part : base < -INT64_MAX - part) {
     return false;
   }
-  micros = base + part;
+  units = base + part;
   return true;
 }
 
-// Appends the microseconds of a time since midnight, or of a timestamp
-// since 1970-01-01 00:00:00 UTC, as dbFetch() reads their seconds:
-// text as SqliteColumnDataSource::parse_time() or parse_datetime_local()
-// parses it, with its UTC offset applied in whole microseconds,
-// and a number as seconds, rounded to the nearest microsecond.
-// A time with an offset is a time of day in UTC, as in SQLite's `time()`.
-// A blob is NULL, as dbFetch() doesn't convert it,
-// and so is a number beyond the range of int64 microseconds,
-// and a time outside the day that time64 holds,
-// which dbFetch() keeps as a duration.
-void SqliteArrowColumn::append_time(const int column_type) {
-  static const int64_t day = INT64_C(86400000000);
+static bool is_digit(const char c) {
+  return c >= '0' && c <= '9';
+}
 
-  int64_t micros = 0;
+// The nanoseconds that the digits of the seconds of `text` give
+// beyond its microseconds, which the parsers drop:
+// its seventh to ninth digit after the decimal point, 0 without them.
+// The fraction follows the seconds, digits after a colon,
+// as the parsers read it.
+static int64_t nanos_beyond_micros(const char* text) {
+  for (const char* p = text; *p != '\0'; ++p) {
+    if (*p != '.') {
+      continue;
+    }
+    const char* seconds = p;
+    while (seconds > text && is_digit(seconds[-1])) {
+      --seconds;
+    }
+    if (seconds == p || seconds == text || seconds[-1] != ':') {
+      continue;
+    }
+    int64_t nanos = 0;
+    int digits = 0;
+    for (const char* d = p + 1; digits < 9 && is_digit(*d); ++d) {
+      if (digits++ >= 6) {
+        nanos = nanos * 10 + (*d - '0');
+      }
+    }
+    for (; digits < 9; ++digits) {
+      nanos *= 10;
+    }
+    return nanos;
+  }
+  return 0;
+}
+
+// `scaled` times `factor` plus `extra`, of a smaller magnitude than `factor`,
+// in `out`.
+// False beyond the range of int64, and for its smallest value,
+// which bit64 reads as NA.
+static bool scale_add(
+  int64_t scaled,
+  const int64_t factor,
+  int64_t extra,
+  int64_t& out
+) {
+  // With the same signs, the product overflows only where the sum does,
+  // as for the nanoseconds of a timestamp shortly after the smallest one
+  if (scaled < 0 && extra > 0) {
+    ++scaled;
+    extra -= factor;
+  } else if (scaled > 0 && extra < 0) {
+    --scaled;
+    extra += factor;
+  }
+  if (scaled < -(INT64_MAX / factor) || scaled > INT64_MAX / factor) {
+    return false;
+  }
+  const int64_t product = scaled * factor;
+  if (extra >= 0 ? product > INT64_MAX - extra : product < -INT64_MAX - extra) {
+    return false;
+  }
+  out = product + extra;
+  return true;
+}
+
+// Whether `text` starts with a minus sign after spaces,
+// as a negative duration does
+static bool starts_negative(const char* text) {
+  while (*text == ' ' || (*text >= '\t' && *text <= '\r')) {
+    ++text;
+  }
+  return *text == '-';
+}
+
+// Appends a time of day since midnight, a timestamp since
+// 1970-01-01 00:00:00 UTC, or a duration, in the unit of the column,
+// as dbFetch() reads the seconds of a TIME or a DATETIME column:
+// text as SqliteColumnDataSource::parse_time() or parse_datetime_local()
+// parses it, with its UTC offset applied in whole seconds,
+// and a number as seconds.
+// A time or a duration with an offset is a time of day in UTC,
+// as in SQLite's `time()` and dbFetch();
+// without one, a duration is signed and may exceed a day, as written.
+// A timestamp without a time zone holds the wall-clock time in UTC,
+// as SQLite's `datetime()` renders it; the time zone of a timestamp
+// is only its metadata, and doesn't change its value.
+// The fraction of a real is rounded to the nearest unit,
+// see seconds_to_units(); digits of text that the unit doesn't hold
+// are dropped as written: a timestamp or a time of day keeps the whole
+// units before them, a duration is truncated toward zero.
+// Text keeps nine digits of the fraction for nanoseconds.
+// Seconds and milliseconds count the fractions that they round or drop,
+// as dbFetch() keeps them;
+// microseconds and nanoseconds don't count them, as dbFetch() keeps none
+// beyond microseconds.
+// A blob is NULL, as dbFetch() doesn't convert it,
+// and so is a value beyond the range of int64 in the unit,
+// and a time outside the day that a time of day holds,
+// which dbFetch() keeps as a duration.
+// A real time is checked against the day before rounding:
+// rounding neither takes a time out of the day nor brings one in,
+// so -1e-7 is NULL as -0.1 is,
+// and 86399.9999996 stops at the last unit of the day.
+void SqliteArrowColumn::append_time(const int column_type) {
+  static const int64_t day_micros = INT64_C(86400000000);
+  const int64_t per_second = units_per_second(unit);
+  const int64_t day = 86400 * per_second;
+  const bool time_of_day = is_time_of_day_kind(kind);
+
+  int64_t value = 0;
   bool ok = false;
   // False for text that doesn't parse and for a blob
   bool parsed = true;
+  // Whether a real lost a fraction to the unit, or text digits
+  bool rounded = false;
+  bool truncated = false;
   if (column_type == SQLITE_INTEGER) {
     const int64_t seconds = sqlite3_column_int64(stmt, j);
-    ok = seconds >= -INT64_MAX / 1000000 && seconds <= INT64_MAX / 1000000;
+    ok =
+      seconds >= -(INT64_MAX / per_second) && seconds <= INT64_MAX / per_second;
     if (ok) {
-      micros = seconds * 1000000;
+      value = seconds * per_second;
     }
   } else if (column_type == SQLITE_FLOAT) {
     const double seconds = sqlite3_column_double(stmt, j);
-    // A time is within the day when its seconds are, before rounding:
-    // rounding neither takes a time out of the day nor brings one in,
-    // so -1e-7 is NULL as -0.1 is,
-    // and 86399.9999996 stops at the last microsecond of the day
-    ok = (kind != AK_TIME64 || (seconds >= 0 && seconds < 86400)) &&
-         seconds_to_micros(seconds, micros);
-    if (kind == AK_TIME64 && micros == day) {
-      micros = day - 1;
+    ok = (!time_of_day || (seconds >= 0 && seconds < 86400)) &&
+         seconds_to_units(seconds, per_second, value, rounded);
+    if (time_of_day && value == day) {
+      value = day - 1;
     }
   } else if (column_type == SQLITE_TEXT) {
     const char* text = value_text();
@@ -579,33 +787,58 @@ void SqliteArrowColumn::append_time(const int column_type) {
     parsed = ok;
     if (ok) {
       // A timestamp of the years 1400 to 9999 and a time of day with an offset
-      // of at most 14 hours stay far from the limits of int64
-      micros = parsed_time.micros;
+      // of at most 14 hours stay far from the limits of int64 microseconds
+      int64_t micros = parsed_time.micros;
+      // The fraction of a timestamp counts up from its whole seconds,
+      // that of a negative duration down
+      int64_t nanos = nanos_beyond_micros(text);
+      if (kind != AK_TIMESTAMP && starts_negative(text)) {
+        nanos = -nanos;
+      }
       if (parsed_time.has_offset) {
         // A time east of UTC is ahead of it
         micros -= static_cast<int64_t>(parsed_time.offset_secs) * 1000000;
-        if (kind == AK_TIME64) {
-          micros %= day;
+        if (kind != AK_TIMESTAMP) {
+          micros %= day_micros;
           if (micros < 0) {
-            micros += day;
+            micros += day_micros;
           }
         }
+      }
+
+      if (unit == AU_NANO) {
+        ok = scale_add(micros, 1000, nanos, value);
+      } else {
+        const int64_t micros_per_unit = 1000000 / per_second;
+        value = micros / micros_per_unit;
+        const int64_t rest = micros % micros_per_unit;
+        if (rest < 0 && kind != AK_DURATION) {
+          --value;
+        }
+        truncated = rest != 0 || nanos != 0;
       }
     }
   } else {
     parsed = false;
   }
 
-  if (kind == AK_TIME64) {
-    ok = ok && micros >= 0 && micros < day;
+  if (time_of_day) {
+    ok = ok && value >= 0 && value < day;
   }
   if (!ok) {
     coercions.record(parsed ? CK_OUT_OF_RANGE : CK_UNPARSABLE, column_type);
     append_null();
     return;
   }
+  if (per_second < 1000000) {
+    if (rounded) {
+      coercions.record(CK_ROUNDED, column_type);
+    } else if (truncated) {
+      coercions.record(CK_TRUNCATED, column_type);
+    }
+  }
   check_arrow(
-    ArrowArrayAppendInt(array.get(), micros),
+    ArrowArrayAppendInt(array.get(), value),
     "Can't append to Arrow array"
   );
 }
@@ -910,8 +1143,9 @@ void SqliteArrowColumn::promote_to_double() {
   open_texts.clear();
 }
 
-// The Arrow type as the warnings about the values name it
-const char* SqliteArrowColumn::type_name() const {
+// The Arrow type as the warnings about the values name it,
+// with the unit and the time zone, if any, in brackets
+std::string SqliteArrowColumn::type_name() const {
   switch (kind) {
   case AK_NA:
     return "null";
@@ -941,12 +1175,23 @@ const char* SqliteArrowColumn::type_name() const {
     return "utf8";
   case AK_BINARY:
     return "binary";
+  case AK_LARGE_STRING:
+    return "large_utf8";
+  case AK_LARGE_BINARY:
+    return "large_binary";
   case AK_DATE32:
     return "date32";
+  case AK_DATE64:
+    return "date64";
+  case AK_TIME32:
+    return std::string("time32[") + unit_name(unit) + "]";
   case AK_TIME64:
-    return "time64[us]";
+    return std::string("time64[") + unit_name(unit) + "]";
   case AK_TIMESTAMP:
-    return "timestamp[us, UTC]";
+    return std::string("timestamp[") + unit_name(unit) +
+           (timezone.empty() ? "" : ", " + timezone) + "]";
+  case AK_DURATION:
+    return std::string("duration[") + unit_name(unit) + "]";
   case AK_UNDECIDED:
   default:
     throw std::runtime_error("Internal error: Arrow type not decided.");

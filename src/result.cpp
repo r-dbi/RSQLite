@@ -241,11 +241,31 @@ struct ArrowArrayStream* arrow_stream_from_xptr(SEXP xptr) {
   return stream;
 }
 
-// The kind of the Arrow type of `schema`, a child of a requested schema,
-// AK_UNDECIDED for a type that a column can't build:
-// the types that a first chunk decides, and int8 to int64, uint8 to uint64,
-// bool and float, see SqliteArrowColumn.h
-ARROW_KIND requested_arrow_kind(const struct ArrowSchema* schema) {
+// The unit of a time, timestamp or duration in `view`
+ARROW_UNIT requested_arrow_unit(const struct ArrowSchemaView& view) {
+  switch (view.time_unit) {
+  case NANOARROW_TIME_UNIT_SECOND:
+    return AU_SECOND;
+  case NANOARROW_TIME_UNIT_MILLI:
+    return AU_MILLI;
+  case NANOARROW_TIME_UNIT_MICRO:
+    return AU_MICRO;
+  case NANOARROW_TIME_UNIT_NANO:
+  default:
+    return AU_NANO;
+  }
+}
+
+// The Arrow type of `schema`, a child of a requested schema,
+// of the kind AK_UNDECIDED for a type that a column can't build:
+// the types that a first chunk decides, int8 to int64, uint8 to uint64,
+// bool, float, large_utf8, large_binary, date64,
+// and time, timestamp and duration in any unit, see SqliteArrowColumn.h.
+// nanoarrow has checked that time32 is in seconds or milliseconds
+// and time64 in microseconds or nanoseconds.
+// A timestamp keeps its time zone as it is, without checking it;
+// an empty one is none, as in Arrow's format.
+ArrowColumnType requested_arrow_type(const struct ArrowSchema* schema) {
   struct ArrowSchemaView view;
   struct ArrowError error;
   ArrowErrorInit(&error);
@@ -255,7 +275,7 @@ ARROW_KIND requested_arrow_kind(const struct ArrowSchema* schema) {
     &error
   );
   if (view.extension_name.size_bytes > 0) {
-    return AK_UNDECIDED;
+    return ArrowColumnType();
   }
   switch (view.type) {
   case NANOARROW_TYPE_NA:
@@ -286,18 +306,28 @@ ARROW_KIND requested_arrow_kind(const struct ArrowSchema* schema) {
     return AK_STRING;
   case NANOARROW_TYPE_BINARY:
     return AK_BINARY;
+  case NANOARROW_TYPE_LARGE_STRING:
+    return AK_LARGE_STRING;
+  case NANOARROW_TYPE_LARGE_BINARY:
+    return AK_LARGE_BINARY;
   case NANOARROW_TYPE_DATE32:
     return AK_DATE32;
+  case NANOARROW_TYPE_DATE64:
+    return AK_DATE64;
+  case NANOARROW_TYPE_TIME32:
+    return ArrowColumnType(AK_TIME32, requested_arrow_unit(view));
   case NANOARROW_TYPE_TIME64:
-    return view.time_unit == NANOARROW_TIME_UNIT_MICRO ? AK_TIME64
-                                                       : AK_UNDECIDED;
+    return ArrowColumnType(AK_TIME64, requested_arrow_unit(view));
+  case NANOARROW_TYPE_DURATION:
+    return ArrowColumnType(AK_DURATION, requested_arrow_unit(view));
   case NANOARROW_TYPE_TIMESTAMP:
-    return view.time_unit == NANOARROW_TIME_UNIT_MICRO &&
-               view.timezone != NULL && std::strcmp(view.timezone, "UTC") == 0
-             ? AK_TIMESTAMP
-             : AK_UNDECIDED;
+    return ArrowColumnType(
+      AK_TIMESTAMP,
+      requested_arrow_unit(view),
+      view.timezone == NULL ? "" : view.timezone
+    );
   default:
-    return AK_UNDECIDED;
+    return ArrowColumnType();
   }
 }
 
@@ -309,7 +339,10 @@ ARROW_KIND requested_arrow_kind(const struct ArrowSchema* schema) {
 // False for NULL, which requests none.
 // Fails for a type that a column can't build, before any row is read;
 // SqliteResultImpl::check_arrow_request() checks the number of columns.
-bool requested_arrow_kinds(SEXP schema_xptr, std::vector<ARROW_KIND>& kinds) {
+bool requested_arrow_kinds(
+  SEXP schema_xptr,
+  std::vector<ArrowColumnType>& kinds
+) {
   if (schema_xptr == R_NilValue) {
     return false;
   }
@@ -327,17 +360,17 @@ bool requested_arrow_kinds(SEXP schema_xptr, std::vector<ARROW_KIND>& kinds) {
   kinds.reserve(static_cast<size_t>(schema->n_children));
   for (int64_t i = 0; i < schema->n_children; ++i) {
     const struct ArrowSchema* child = schema->children[i];
-    const ARROW_KIND kind = requested_arrow_kind(child);
-    if (kind == AK_UNDECIDED) {
-      char type[128];
-      ArrowSchemaToString(child, type, sizeof(type), 0);
+    const ArrowColumnType type = requested_arrow_type(child);
+    if (type.kind == AK_UNDECIDED) {
+      char name[128];
+      ArrowSchemaToString(child, name, sizeof(name), 0);
       cpp11::stop(
         "Can't build Arrow arrays of type %s, requested for column %d.",
-        type,
+        name,
         static_cast<int>(i + 1)
       );
     }
-    kinds.push_back(kind);
+    kinds.push_back(type);
   }
   return true;
 }
@@ -440,7 +473,7 @@ SEXP result_fetch_arrow_chunk(SEXP res, const int n, SEXP requested_schema) {
   if (n == 0 || n < -1) {
     cpp11::stop("`n` must be positive, or -1 for all rows.");
   }
-  std::vector<ARROW_KIND> kinds;
+  std::vector<ArrowColumnType> kinds;
   const bool requested = requested_arrow_kinds(requested_schema, kinds);
   // A share of the result, which keeps it alive while R allocates below:
   // a finalizer that R runs then may clear it
@@ -566,7 +599,7 @@ SEXP result_create_arrow_stream(SEXP res, const int n, SEXP schema_xptr) {
   if (n == 0 || n < -1) {
     cpp11::stop("`n` must be positive, or -1 for all rows.");
   }
-  std::vector<ARROW_KIND> kinds;
+  std::vector<ArrowColumnType> kinds;
   const bool requested = requested_arrow_kinds(schema_xptr, kinds);
   cpp11::sexp stream_xptr(
     arrow_owning_xptr<struct ArrowArrayStream>("nanoarrow_array_stream")

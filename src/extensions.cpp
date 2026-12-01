@@ -16,11 +16,9 @@ void extension_load(
     if (rc != SQLITE_OK) {
       std::string err_msg = zErrMsg;
       sqlite3_free(zErrMsg);
-      throw SqliteError::from_connection(
-        "Failed to load extension: " + err_msg,
-        conn,
-        rc
-      );
+      // sqlite3_load_extension() doesn't set the error code on the connection,
+      // so the code comes from its return value.
+      throw SqliteError("Failed to load extension: " + err_msg, rc);
     }
   });
 }

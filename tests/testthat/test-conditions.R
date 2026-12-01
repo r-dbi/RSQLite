@@ -302,3 +302,21 @@ test_that("initExtension() raises SQLite's error for an extension it can't load"
   expect_identical(cnd$code, 1L)
   expect_identical(conditionCall(cnd), quote(initExtension(con)))
 })
+
+test_that("loading an extension doesn't report an earlier error's code", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+  expect_error(
+    dbExecute(con, "CREATE TABLE x (a TEXT COLLATE no_such_collation)"),
+    class = "RSQLite_error_error"
+  )
+
+  cnd <- expect_error(
+    extension_load(con@ptr, get_lib_path(), "no_such_init"),
+    "Failed to load extension: ",
+    fixed = TRUE,
+    class = "RSQLite_error_error"
+  )
+  expect_identical(cnd$extended_code, 1L)
+  expect_identical(cnd$extended_code_name, "SQLITE_ERROR")
+})

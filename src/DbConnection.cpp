@@ -97,22 +97,17 @@ void DbConnection::copy_to(const DbConnectionPtr& pDest) {
 
   int rc = sqlite3_backup_step(backup, -1);
   if (rc != SQLITE_DONE) {
-    SqliteError error = SqliteError::from_connection(
-      "Failed to copy all data:\n" + getException(),
-      pConn_,
-      rc
-    );
+    // sqlite3_backup_step() doesn't set the error code on the connection,
+    // so the code comes from its return value.
+    SqliteError error("Failed to copy all data:\n" + getException(), rc);
     // Releases the backup and its locks; the message was read above.
     sqlite3_backup_finish(backup);
     throw error;
   }
   rc = sqlite3_backup_finish(backup);
   if (rc != SQLITE_OK) {
-    throw SqliteError::from_connection(
-      "Could not finish copy:\n" + getException(),
-      pConn_,
-      rc
-    );
+    // sqlite3_backup_finish() sets the error code on the destination only.
+    throw SqliteError("Could not finish copy:\n" + getException(), rc);
   }
 }
 

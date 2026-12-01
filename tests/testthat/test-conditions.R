@@ -26,8 +26,8 @@ test_that("a constraint error is classed and carries the result codes", {
   expect_identical(cnd$code_name, "SQLITE_CONSTRAINT")
   expect_identical(cnd$extended_code_name, "SQLITE_CONSTRAINT_UNIQUE")
   expect_identical(conditionMessage(cnd), "UNIQUE constraint failed: t.a")
-  # dbExecute() sends the statement with dbSendQuery()
-  expect_identical(conditionCall(cnd)[[1]], quote(dbSendQuery))
+  # dbExecute() sends the statement with dbSendStatement()
+  expect_identical(conditionCall(cnd)[[1]], quote(dbSendStatement))
 })
 
 test_that("a syntax error is raised when the statement is prepared", {

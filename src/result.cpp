@@ -23,14 +23,17 @@ void signal_sqlite_error(const std::string& message, int extended_code) {
   throw std::runtime_error(message);  // # nocov
 }
 
+// `is_statement` is TRUE for dbSendStatement(), see SqliteResultImpl::step()
 [[cpp11::register]]
 cpp11::external_pointer<DbResult> result_create(
   DbConnectionPtr* con,
-  std::string sql
+  std::string sql,
+  bool is_statement
 ) {
   return with_sqlite_errors([&] {
     (*con)->check_connection();
-    DbResult* res = SqliteResult::create_and_send_query(*con, sql);
+    DbResult* res =
+      SqliteResult::create_and_send_query(*con, sql, is_statement);
     cpp11::external_pointer<DbResult> res_(res, true);
     R_SetExternalPtrTag(res_, result_tag());
     return res_;

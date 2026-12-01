@@ -49,8 +49,10 @@ const char* const cleared_error =
 const char* const rebound_error =
   "Can't read an Arrow stream after its result has been bound "
   "to new parameters.";
-// An interrupt of the fetch, or of the warnings, see warn_coercions_stream() in R
-const char* const interrupted_error = "Reading an Arrow stream was interrupted.";
+// An interrupt of the fetch, or of the warnings, see warn_coercions_stream() in
+// R
+const char* const interrupted_error =
+  "Reading an Arrow stream was interrupted.";
 
 // An error of the stream with its error code
 class StreamError : public std::runtime_error {

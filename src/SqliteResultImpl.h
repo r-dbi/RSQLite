@@ -17,6 +17,10 @@ class SqliteRowSink;
 struct ArrowArray;
 struct ArrowSchema;
 
+// How the rows of a result are fetched,
+// see SqliteResultImpl::claim_fetch_kind()
+enum FETCH_KIND { FK_NONE, FK_DATA_FRAME, FK_ARROW };
+
 class SqliteResultImpl : public boost::noncopyable {
 private:
   // Wrapped pointer
@@ -59,6 +63,8 @@ private:
   bool error_kept_;
   std::string kept_error_;
   int kept_error_code_;
+  // The kind of fetch that claimed the result, FK_NONE until one does
+  FETCH_KIND fetch_kind_;
 
 public:
   SqliteResultImpl(
@@ -96,9 +102,6 @@ public:
 
   cpp11::list get_column_info();
 
-  // Fails unless the result is bound, for a fetch
-  void check_ready() const;
-
 public:
   cpp11::strings get_placeholder_names() const;
 
@@ -106,6 +109,8 @@ private:
   bool bind_row();
   void after_bind(bool params_have_rows);
 
+  void check_ready() const;
+  void claim_fetch_kind(FETCH_KIND kind);
   cpp11::list fetch_rows(int n_max);
   void read_into(SqliteRowSink& sink);
   void step();

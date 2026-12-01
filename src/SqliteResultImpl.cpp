@@ -34,7 +34,8 @@ SqliteResultImpl::SqliteResultImpl(
       with_alt_types_(conn_->with_alt_types()),
       check_utf8_(conn_->check_utf8()),
       error_kept_(false),
-      kept_error_code_(SQLITE_OK) {
+      kept_error_code_(SQLITE_OK),
+      fetch_kind_(FK_NONE) {
   try {
     if (cache.nparams_ == 0) {
       after_bind(true);
@@ -196,7 +197,10 @@ void SqliteResultImpl::bind(const cpp11::list& params) {
 cpp11::list SqliteResultImpl::fetch(const int n_max) {
   check_ready();
 
+  // A fetch of no rows returns no row, as dbColumnInfo(),
+  // and doesn't claim the result
   if (n_max != 0) {
+    claim_fetch_kind(FK_DATA_FRAME);
     return fetch_rows(n_max);
   }
   return peek_first_row();
@@ -208,6 +212,7 @@ void SqliteResultImpl::fetch_arrow_chunk(
   const int64_t n_max
 ) {
   check_ready();
+  claim_fetch_kind(FK_ARROW);
   SqliteArrowChunkSink sink(stmt, n_max);
   read_into(sink);
   sink.move_to(array, schema);
@@ -282,6 +287,33 @@ void SqliteResultImpl::check_ready() const {
   if (!ready_) {
     cpp11::stop("Query needs to be bound before fetching");
   }
+}
+
+// A result is fetched either as data frames or as Arrow arrays,
+// whichever reads rows first, not both.
+// The claim holds for the life of the result, also across dbBind().
+// It is made after the checks that the result can be fetched,
+// and before the fetch reads a row,
+// so that a refused fetch leaves the result as it was.
+// A data-frame fetch claims the result also before its warnings,
+// and keeps the claim when options(warn = 2) makes one an error.
+// The error comes from abort_fetch_kind() in R, for its condition class.
+void SqliteResultImpl::claim_fetch_kind(const FETCH_KIND kind) {
+  if (fetch_kind_ == FK_NONE) {
+    fetch_kind_ = kind;
+    return;
+  }
+  if (fetch_kind_ == kind) {
+    return;
+  }
+  cpp11::function abort_fetch_kind =
+    cpp11::package("RSQLite")["abort_fetch_kind"];
+  abort_fetch_kind(
+    kind == FK_ARROW ? "Arrow arrays" : "a data frame",
+    fetch_kind_ == FK_ARROW ? "Arrow arrays" : "a data frame"
+  );
+  // abort_fetch_kind() always raises an error; an unreachable fallback
+  throw std::runtime_error("Can't mix kinds of fetches.");  // # nocov
 }
 
 void SqliteResultImpl::after_bind(bool params_have_rows) {

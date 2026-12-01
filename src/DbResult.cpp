@@ -67,8 +67,7 @@ void run_guarded(bool& busy, F&& body) {
 
 // Construction ////////////////////////////////////////////////////////////////
 
-DbResult::DbResult(const DbConnectionPtr& pConn)
-    : pConn_(pConn), busy_(false), fetch_kind_(FK_NONE) {
+DbResult::DbResult(const DbConnectionPtr& pConn) : pConn_(pConn), busy_(false) {
   pConn_->check_connection();
 
   // subclass constructor can throw, the destructor will remove the
@@ -119,11 +118,6 @@ cpp11::list DbResult::fetch(const int n_max) {
     if (!is_active()) {
       cpp11::stop("Inactive result set");
     }
-    // A fetch of no rows reads no row, as dbColumnInfo()
-    if (n_max != 0) {
-      impl->check_ready();
-      claim_fetch_kind(FK_DATA_FRAME);
-    }
     out = impl->fetch(n_max);
   });
   return out;
@@ -138,8 +132,6 @@ void DbResult::fetch_arrow_chunk(
     if (!is_active()) {
       cpp11::stop("Inactive result set");
     }
-    impl->check_ready();
-    claim_fetch_kind(FK_ARROW);
     impl->fetch_arrow_chunk(array, schema, n_max);
   });
 }
@@ -171,31 +163,6 @@ void DbResult::close() {
 }
 
 // Privates ///////////////////////////////////////////////////////////////////
-
-// A result is fetched either as data frames or as Arrow arrays,
-// whichever reads rows first, not both.
-// The claim holds for the life of the result, also across dbBind().
-// It is made after the checks that the result can be fetched,
-// and before the fetch reads a row,
-// so that a refused fetch leaves the result as it was.
-// The error comes from abort_fetch_kind() in R, for its condition class.
-void DbResult::claim_fetch_kind(const FETCH_KIND kind) {
-  if (fetch_kind_ == FK_NONE) {
-    fetch_kind_ = kind;
-    return;
-  }
-  if (fetch_kind_ == kind) {
-    return;
-  }
-  cpp11::function abort_fetch_kind =
-    cpp11::package("RSQLite")["abort_fetch_kind"];
-  abort_fetch_kind(
-    kind == FK_ARROW ? "Arrow arrays" : "a data frame",
-    fetch_kind_ == FK_ARROW ? "Arrow arrays" : "a data frame"
-  );
-  // abort_fetch_kind() always raises an error; an unreachable fallback
-  throw std::runtime_error("Can't mix kinds of fetches.");  // # nocov
-}
 
 void DbResult::validate_params(const cpp11::list& params) const {
   if (params.size() != 0) {

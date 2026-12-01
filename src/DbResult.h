@@ -14,9 +14,6 @@ class SqliteRowSink;
 struct ArrowArray;
 struct ArrowSchema;
 
-// How the rows of a result are fetched, see DbResult::claim_fetch_kind()
-enum FETCH_KIND { FK_NONE, FK_DATA_FRAME, FK_ARROW };
-
 // Owned by the external pointer of a result, see result_create()
 class DbResult;
 typedef boost::shared_ptr<DbResult> DbResultPtr;
@@ -28,8 +25,6 @@ class DbResult : boost::noncopyable {
   // Set while a fetch, a bind or reading the column info runs,
   // see run_guarded() in DbResult.cpp
   bool busy_;
-  // The kind of fetch that claimed the result, FK_NONE until one does
-  FETCH_KIND fetch_kind_;
 
 protected:
   boost::scoped_ptr<DbResultImpl> impl;
@@ -67,7 +62,6 @@ public:
 
 private:
   void validate_params(const cpp11::list& params) const;
-  void claim_fetch_kind(FETCH_KIND kind);
 };
 
 #endif  // __RDBI_DB_RESULT__

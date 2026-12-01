@@ -64,6 +64,44 @@ test_that("a fetch that runs out of memory completes the result", {
   }
 })
 
+test_that("a fetch that R cannot allocate for completes the result", {
+  skip_on_cran()
+
+  # R may grow its vector heap by 20 MB, the blob needs 40 MB more than that.
+  # With much free space, the blob would take too much memory.
+  vcells <- gc()[2, ]
+  free_mb <- vcells[[4]] - vcells[[2]]
+  skip_if(free_mb > 200, "R's vector heap has too much free space")
+  blob_size <- round((free_mb + 60) * 2^20)
+
+  con <- dbConnect(SQLite(), ":memory:")
+  withr::defer(dbDisconnect(con))
+  dbExecute(con, "CREATE TABLE t (id INTEGER, b BLOB)")
+  dbExecute(
+    con,
+    "INSERT INTO t VALUES (1, x'01'), (2, zeroblob(?)), (3, x'03')",
+    params = list(blob_size)
+  )
+  res <- dbSendQuery(con, "SELECT id, b FROM t")
+  withr::defer(dbClearResult(res))
+  expect_identical(dbFetch(res, n = 1)$id, 1L)
+
+  # R's allocation of the blob fails with an R error,
+  # not with an error from SQLite or RSQLite
+  local({
+    prior <- mem.maxVSize()
+    withr::defer(mem.maxVSize(prior))
+    mem.maxVSize(gc()[2, 4] + 20)
+    expect_error(dbFetch(res, n = 2), "vector memory limit")
+  })
+
+  expect_true(dbHasCompleted(res))
+  expect_identical(dbGetRowCount(res), 1L)
+  out <- dbFetch(res, n = 1)
+  expect_identical(nrow(out), 0L)
+  expect_named(out, c("id", "b"))
+})
+
 test_that("a fetch after out of memory does not blame an empty blob", {
   skip_on_cran()
 

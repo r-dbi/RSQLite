@@ -255,6 +255,10 @@ void SqliteResultImpl::fetch_arrow_chunk(const int64_t n_max) {
   arrow_chunks_.push_back(std::move(chunk));
 }
 
+const struct ArrowSchema* SqliteResultImpl::arrow_chunk_schema() const {
+  return arrow_chunks_.front()->schema.get();
+}
+
 void SqliteResultImpl::take_arrow_chunk(
   struct ArrowArray* array,
   struct ArrowSchema* schema,
@@ -291,6 +295,11 @@ void SqliteResultImpl::keep_arrow_chunk(
 
 int64_t SqliteResultImpl::executions() const {
   return executions_;
+}
+
+void SqliteResultImpl::claim_arrow_fetch() {
+  check_ready();
+  claim_fetch_kind(FK_ARROW);
 }
 
 cpp11::list SqliteResultImpl::get_column_info() {
@@ -365,7 +374,7 @@ void SqliteResultImpl::check_ready() const {
 }
 
 // A result is fetched either as data frames or as Arrow arrays,
-// whichever reads rows first, not both.
+// whichever reads rows first, or an Arrow stream is created on it, not both.
 // The claim holds for the life of the result, also across dbBind().
 // It is made after the checks that the result can be fetched,
 // and before the fetch reads a row,

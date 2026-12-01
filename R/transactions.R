@@ -73,7 +73,7 @@ savepoint_ids$n <- 0
 
 get_savepoint_id <- function(name) {
   savepoint_ids$n <- savepoint_ids$n + 1
-  paste0(name, "_", Sys.getpid(), "_", savepoint_ids$n)
+  paste0(name, "_", Sys.getpid(), "_", sprintf("%.0f", savepoint_ids$n))
 }
 
 #' @export
@@ -100,31 +100,61 @@ rollback_savepoint <- function(conn, name, in_transaction) {
 # After a failure, also of the release, no savepoint or transaction
 # that this call began remains open, see abandon_savepoint(),
 # and the error of the failure is raised.
+# If the rollback fails too, its error is attached to that error
+# as the field `rollback_error` and a line of its message,
+# rather than raised as a warning, which `options(warn = 2)` would make
+# the error that is raised.
+# An interrupt, also between the SAVEPOINT and the code, rolls back on exit.
 with_savepoint <- function(conn, method, code) {
   in_transaction <- connection_in_transaction(conn@ptr)
   name <- get_savepoint_id(method)
-  dbBegin(conn, name = name)
-  on.exit(abandon_savepoint(conn, name, in_transaction))
-  out <- code
-  dbCommit(conn, name = name)
-  on.exit(NULL)
+  pending <- TRUE
+  # A failure of this rollback, after an interrupt, can't replace the interrupt
+  on.exit(if (pending) abandon_savepoint(conn, name, in_transaction))
+  began <- FALSE
+  out <- tryCatch(
+    {
+      dbBegin(conn, name = name)
+      began <- TRUE
+      out <- code
+      dbCommit(conn, name = name)
+      out
+    },
+    error = function(e) {
+      pending <<- FALSE
+      if (began) {
+        failure <- abandon_savepoint(conn, name, in_transaction)
+        if (!is.null(failure)) {
+          e$rollback_error <- failure
+          e$message <- paste0(
+            conditionMessage(e),
+            "\nRolling back savepoint ", name, " failed too: ",
+            conditionMessage(failure)
+          )
+        }
+      }
+      stop(e)
+    }
+  )
+  pending <- FALSE
   out
 }
 
-# Rolls back the savepoint `name` after a failure, from on.exit(),
+# Rolls back the savepoint `name` after a failure
 # with rollback_savepoint(): a savepoint that began the transaction
 # with ROLLBACK, which also ends a transaction whose RELEASE failed.
 # SQLite may have rolled back the whole transaction itself,
 # as for ON CONFLICT ROLLBACK, RAISE(ROLLBACK) or some I/O errors,
 # and the savepoint with it: then nothing is left to roll back.
-# A failure here is a warning, so that the original error is the one raised.
+# Returns the error of a failure, or `NULL`.
 abandon_savepoint <- function(conn, name, in_transaction) {
   tryCatch(
-    if (connection_in_transaction(conn@ptr)) {
-      rollback_savepoint(conn, name, in_transaction)
+    {
+      if (dbIsValid(conn) && connection_in_transaction(conn@ptr)) {
+        rollback_savepoint(conn, name, in_transaction)
+      }
+      NULL
     },
-    error = function(e) {
-      warningc("Can't roll back savepoint ", name, ": ", conditionMessage(e))
-    }
+    error = function(e) e
   )
 }

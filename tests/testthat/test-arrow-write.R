@@ -568,3 +568,63 @@ test_that("the methods leave the random number generator alone", {
   dbAppendTableArrow(con, "t", data.frame(a = 2L))
   expect_identical(runif(1), expected)
 })
+
+test_that("a uint64 beyond int64 fails in the fallback as in the Arrow bind", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (d, u)")
+  # 2^63 + 4096 in the third row
+  u64 <- arrow_int_array(c(1, NA, 2^63 + 4096), nanoarrow::na_uint64(), 8)
+  decimal <- nanoarrow::as_nanoarrow_array(
+    c(1.5, 2, 3),
+    schema = nanoarrow::na_decimal128(10, 2)
+  )
+  message <- paste(
+    "Can't bind parameter 2 in row 3:",
+    "the value 9223372036854779904 is beyond the range of a signed 64-bit integer."
+  )
+  expect_error(
+    dbAppendTableArrow(con, "t", arrow_struct(d = decimal, u = u64)),
+    message,
+    fixed = TRUE,
+    class = "RSQLite_error_error"
+  )
+  # The bind path fails alike, without the decimal
+  expect_error(
+    dbAppendTableArrow(con, "t", arrow_struct(d = u64, u = u64)),
+    "Can't bind parameter 1 in row 3: the value 9223372036854779904",
+    fixed = TRUE,
+    class = "RSQLite_error_error"
+  )
+  expect_identical(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 0L)
+
+  # Rows count across chunks; the largest int64 still fits
+  stream <- nanoarrow::basic_array_stream(list(
+    arrow_struct(d = decimal, u = arrow_int_array(c(0, 2^63 - 1024, 5), nanoarrow::na_uint64(), 8)),
+    arrow_struct(d = decimal, u = arrow_int_array(c(2^64 - 2048, 1, 2), nanoarrow::na_uint64(), 8))
+  ))
+  expect_error(
+    dbAppendTableArrow(con, "t", stream),
+    "Can't bind parameter 2 in row 4: the value 18446744073709549568 is beyond",
+    fixed = TRUE
+  )
+  expect_identical(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 0L)
+  expect_false(sqliteIsTransacting(con))
+})
+
+test_that("a failed rollback is attached to the original error, also under warn = 2", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (a INTEGER UNIQUE)")
+  local_mocked_bindings(rollback_savepoint = function(...) stop("injected failure"))
+  withr::local_options(warn = 2)
+  dbBegin(con)
+  cnd <- expect_error(
+    dbAppendTableArrow(con, "t", data.frame(a = c(1L, 1L))),
+    class = "RSQLite_error_constraint"
+  )
+  expect_match(conditionMessage(cnd), "UNIQUE constraint failed: t.a")
+  expect_match(conditionMessage(cnd), "failed too: injected failure")
+  expect_identical(conditionMessage(cnd$rollback_error), "injected failure")
+  dbRollback(con)
+})

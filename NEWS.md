@@ -44,6 +44,9 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 
 ## Bug fixes
 
+- `dbWriteTable()` and `dbAppendTable()` no longer advance R's random number generator:
+  their savepoints are numbered rather than named at random (#982).
+
 - A condition that leaves the busy handler of `sqliteSetBusyHandler()` by a jump,
   such as a `message()` caught by a `tryCatch()` further out,
   reaches R once SQLite's call has returned, instead of jumping through SQLite's C code.

@@ -22,14 +22,17 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 - `dbFetch()` never restarts a statement after an error.
   An error that leaves a fetch completes the result and ends its statement, which releases its read lock:
   an error from SQLite, a parameter set that fails to bind, an error while converting values, a warning made an error, or an interrupt.
+  A warning caught by `tryCatch(warning = )` leaves the fetch the same way, and the remaining rows are dropped without an error.
   `dbHasCompleted()` then returns `TRUE`, and further fetches return zero rows until the next `dbBind()`.
   Before, the next fetch returned a row of `NA` and ran the statement again from its first row.
   It ran a parameter set that had failed to bind with `NULL`, and a write that had failed, also in `dbBind()`, once more.
   `dbGetRowCount()` counts the rows of a fetch only once they are returned (#935).
 
-- After a failed `dbBind()`, also when the first row fails to bind, `dbHasCompleted()` returns `FALSE`
+- After a `dbBind()` whose parameters fail to bind or to run, also in the first row,
+  `dbHasCompleted()` returns `FALSE`
   and `dbGetRowsAffected()` counts the rows changed since that bind.
   `dbFetch()` then asks for a new bind with "Query needs to be bound before fetching".
+  Input that `dbBind()` refuses before binding, such as the wrong number of parameters, keeps the previous binding.
   RSQLite 3.54.1 returned `TRUE` and `NA` when the first row failed to bind (#936).
 
 

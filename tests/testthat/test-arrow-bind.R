@@ -140,8 +140,9 @@ test_that("parameters that don't match fail as with dbBind(), and keep the previ
   stream <- nanoarrow::as_nanoarrow_array_stream(data.frame(a = Sys.Date()))
   expect_error(
     bind_arrow_stream(res, stream),
-    "Can't bind parameter 1 of Arrow type date32.",
-    fixed = TRUE
+    "Can't bind parameter 1 ($a) of Arrow type date32.",
+    fixed = TRUE,
+    class = "RSQLite_error"
   )
   expect_error(
     bind_arrow_stream(res, data.frame(b = 1:3)),
@@ -258,39 +259,48 @@ test_that("the arrays of a stream are read as the rows are fetched", {
   expect_true(dbHasCompleted(res))
 })
 
-test_that("a stream of RSQLite on the same connection is read to the end first", {
+test_that("a stream is read to the end first while a statement of the connection reads", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
   dbWriteTable(con, "t", data.frame(a = 1:3))
 
-  # A second result of the connection, which dbSendQuery() would clear,
-  # stands for any stream that reads a result on the connection.
-  # Read lazily, its query would see the rows the INSERT writes:
-  # without its LIMIT, the bind would never end
-  other <- new(
-    "SQLiteResult",
-    sql = "SELECT a FROM t LIMIT 100",
-    ptr = result_create(con@ptr, "SELECT a FROM t LIMIT 100", FALSE),
-    conn = con,
-    bigint = con@bigint
-  )
-  withr::defer(dbClearResult(other))
+  # Read lazily, the stream of a second result would see the rows the INSERT
+  # writes: without the LIMIT, the bind would never end
+  sql <- "SELECT a FROM t LIMIT 100"
+  other <- local_second_result(con, sql)
   res <- dbSendStatement(con, "INSERT INTO t VALUES ($a)")
   bind_arrow_stream(res, read_arrow_stream(other, 1))
   expect_equal(dbGetRowsAffected(res), 3)
   expect_equal(dbGetRowCount(other), 3)
   dbClearResult(res)
-  expect_identical(dbGetQuery(con, "SELECT a FROM t")$a, c(1:3, 1:3))
+  dbClearResult(other)
+  expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 6)
 
-  # A stream of the result itself binds the rows of its current execution
-  res <- dbSendQuery(con, "SELECT $a * 10 AS a")
-  dbBind(res, data.frame(a = 1:3))
-  bind_arrow_stream(res, read_arrow_stream(res, 1))
-  expect_identical(
-    nanoarrow::convert_array_stream(read_arrow_stream(res))$a,
-    c(100, 200, 300)
+  # Also when another producer wraps the stream
+  other <- local_second_result(con, sql)
+  stream <- nanoarrow::array_stream_set_finalizer(
+    read_arrow_stream(other, 1),
+    function() NULL
   )
+  res <- dbSendStatement(con, "INSERT INTO t VALUES ($a)")
+  bind_arrow_stream(res, stream)
+  expect_equal(dbGetRowsAffected(res), 6)
   dbClearResult(res)
+  dbClearResult(other)
+  expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 12)
+
+  # A stream of the result itself binds the rows of its current execution,
+  # also with all of them in the chunk that the schema has read
+  for (n in c(1, 3)) {
+    res <- dbSendQuery(con, "SELECT $a * 10 AS a")
+    dbBind(res, data.frame(a = 1:3))
+    bind_arrow_stream(res, read_arrow_stream(res, n))
+    expect_identical(
+      nanoarrow::convert_array_stream(read_arrow_stream(res))$a,
+      c(100, 200, 300)
+    )
+    dbClearResult(res)
+  }
 
   # A stream whose result was cleared fails before the bind
   source <- dbSendQuery(con, "SELECT a FROM t")
@@ -302,7 +312,104 @@ test_that("a stream of RSQLite on the same connection is read to the end first",
   expect_error(bind_arrow_stream(res, stream), "has been cleared")
   expect_false(dbHasCompleted(res))
   dbClearResult(res)
-  expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 6)
+  expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 12)
+})
+
+test_that("checks that need only the schema come before a stream is read to the end", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con(extended_types = TRUE)
+  dbWriteTable(con, "t", data.frame(a = 1:3, d = Sys.Date() + 0:2))
+
+  # A type that can't be bound
+  other <- local_second_result(con, "SELECT d FROM t")
+  stream <- read_arrow_stream(other, 1)
+  res <- dbSendStatement(con, "INSERT INTO t (d) VALUES ($d)")
+  expect_error(
+    bind_arrow_stream(res, stream),
+    "Can't bind parameter 1 ($d) of Arrow type date32.",
+    fixed = TRUE,
+    class = "RSQLite_error"
+  )
+  expect_equal(dbGetRowCount(other), 0)
+  expect_identical(
+    nanoarrow::convert_array_stream(stream)$d,
+    Sys.Date() + 0:2
+  )
+  dbClearResult(res)
+  dbClearResult(other)
+
+  # The number of parameters
+  other <- local_second_result(con, "SELECT a AS '', a AS '' FROM t")
+  stream <- read_arrow_stream(other, 1)
+  res <- dbSendStatement(con, "INSERT INTO t (a) VALUES (?)")
+  expect_error(
+    bind_arrow_stream(res, stream),
+    "Query requires 1 params; 2 supplied.",
+    fixed = TRUE
+  )
+  expect_equal(nrow(nanoarrow::convert_array_stream(stream)), 3)
+  dbClearResult(res)
+  dbClearResult(other)
+
+  # A stream of the result itself keeps the previous bind
+  res <- dbSendQuery(con, "SELECT ?1 * 10 AS '', ?1 AS ''")
+  dbBind(res, list(1:3))
+  expect_error(
+    bind_arrow_stream(res, read_arrow_stream(res, 1)),
+    "Query requires 1 params; 2 supplied.",
+    fixed = TRUE
+  )
+  expect_equal(nrow(nanoarrow::convert_array_stream(read_arrow_stream(res))), 3)
+  dbClearResult(res)
+  expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 3)
+})
+
+test_that("text that isn't valid UTF-8 or holds a NUL byte, and bad offsets, fail at their row", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(con, "SELECT $x AS x")
+
+  params <- arrow_struct(x = arrow_utf8_bytes(as.raw(c(0x61, 0x00, 0x62))))
+  expect_error(
+    bind_arrow_stream(res, params),
+    "Can't bind parameter 1 ($x) in row 1: the text contains a NUL byte.",
+    fixed = TRUE,
+    class = "RSQLite_error"
+  )
+  params <- arrow_struct(x = arrow_utf8_bytes(as.raw(c(0xff, 0xfe))))
+  expect_error(
+    bind_arrow_stream(res, params),
+    "Can't bind parameter 1 ($x) in row 1: the text isn't valid UTF-8.",
+    fixed = TRUE,
+    class = "RSQLite_error"
+  )
+
+  # A middle offset beyond the data, which the default validation misses
+  bad <- nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(nanoarrow::na_string()),
+    list(
+      length = 2,
+      null_count = 0,
+      buffers = list(NULL, c(0L, 200L, 2L), as.raw(c(0x61, 0x62)))
+    ),
+    validate = FALSE
+  )
+  params <- nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(
+      nanoarrow::na_struct(list(x = nanoarrow::na_string()))
+    ),
+    list(length = 2, children = list(x = bad)),
+    validate = FALSE
+  )
+  expect_error(
+    bind_arrow_stream(
+      res,
+      nanoarrow::basic_array_stream(list(params), validate = FALSE)
+    ),
+    "Invalid Arrow parameters",
+    class = "RSQLite_error"
+  )
+  expect_error(dbFetch(res), "Query needs to be bound before fetching")
 })
 
 test_that("a stream of RSQLite on another connection is read as the rows are bound", {

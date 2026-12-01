@@ -189,7 +189,26 @@ void SqliteResultImpl::bind_arrow(
   // The source checks the types of the parameters
   // before the previous bind is dropped,
   // so that a type that can't be bound leaves the result as it was
-  start_bind(new SqliteArrowParamSource(stream, indexes));
+  start_bind(new SqliteArrowParamSource(stmt, stream, indexes));
+}
+
+void SqliteResultImpl::check_arrow_params(
+  const struct ArrowSchema* schema,
+  const std::vector<int>& indexes
+) const {
+  check_param_count(static_cast<R_xlen_t>(indexes.size()));
+  SqliteArrowParamSource::check_types(stmt, schema, indexes);
+}
+
+// sqlite3_stmt_busy(): stepped, and neither done nor reset
+bool SqliteResultImpl::connection_reading() const {
+  for (sqlite3_stmt* s = sqlite3_next_stmt(conn, NULL); s != NULL;
+       s = sqlite3_next_stmt(conn, s)) {
+    if (sqlite3_stmt_busy(s)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void SqliteResultImpl::check_param_count(const R_xlen_t n) const {

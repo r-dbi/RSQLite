@@ -85,8 +85,15 @@ public:
     struct ArrowArrayStream* stream,
     const std::vector<int>& indexes
   );
-  // Whether `other` runs on the same connection
-  bool shares_connection(const DbResult& other) const;
+  // Checks the number and the types of the parameters from the schema
+  // of `stream`, without reading its arrays,
+  // and returns whether the stream must be read to its end before the bind,
+  // see must_read_arrow_params_first()
+  bool check_arrow_params(
+    const struct ArrowArrayStream* stream,
+    const struct ArrowSchema* schema,
+    const std::vector<int>& indexes
+  );
   cpp11::list fetch(int n_max = -1);
   // The next Arrow chunk of at most `n_max` rows, all of them if negative,
   // kept until it is handed out, see SqliteResultImpl::fetch_arrow_chunk()
@@ -115,6 +122,9 @@ public:
   cpp11::list get_column_info();
 
 private:
+  bool must_read_arrow_params_first(
+    const struct ArrowArrayStream* stream
+  ) const;
   void validate_params(const cpp11::list& params) const;
 };
 

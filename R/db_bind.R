@@ -33,10 +33,10 @@ db_bind <- function(res, params, ..., allow_named_superset,
 # Named placeholders take the columns of the same name,
 # anonymous and numbered ones take the columns by position,
 # with the rules and errors of dbBind().
-# Errors before the first row, such as a type that can't be bound,
-# keep the previous bind and leave `stream` with its owner,
-# unless read_connection_stream() has read it;
-# otherwise the result takes the stream over and reads its arrays as it runs,
+# The checks that the schema allows come before any array is read:
+# a failure keeps the previous bind and leaves `stream` with its owner.
+# Otherwise the result takes the stream over and reads its arrays as it runs,
+# or reads it to the end first, see read_stream_first(),
 # and a failure leaves the result unbound, as for dbBind().
 # Internal for now: no DBI method calls it yet.
 bind_arrow_stream <- function(res, stream, call = dbi_call(parent.frame())) {
@@ -64,27 +64,25 @@ bind_arrow_stream <- function(res, stream, call = dbi_call(parent.frame())) {
     )
   }
 
-  stream <- read_connection_stream(res, stream, schema)
-  rethrow(
-    result_bind_arrow_stream(res@ptr, stream, param_indexes - 1L),
+  indexes <- param_indexes - 1L
+  read_first <- rethrow(
+    result_check_arrow_params(res@ptr, stream, schema, indexes),
     call = call
   )
+  if (read_first) {
+    stream <- read_stream_first(stream, schema)
+  }
+  rethrow(result_bind_arrow_stream(res@ptr, stream, indexes), call = call)
   invisible(res)
 }
 
-# An Arrow stream of RSQLite that reads a result on the connection of `res`,
-# also `res` itself, as a stream that is read to the end now, before `res` runs.
-# Read as the rows are bound, its query would see the rows that `res` writes:
-# an INSERT into the table that the stream reads could read its own rows
-# and never end.
-# Its arrays are held in memory until the bind has read them,
-# and an error of the stream is raised here, which keeps the previous bind.
-# Any other stream is returned as it is and read as the rows are bound,
-# also one that wraps a stream of RSQLite, which can't be recognized.
-read_connection_stream <- function(res, stream, schema) {
-  if (!result_stream_on_connection(res@ptr, stream)) {
-    return(stream)
-  }
+# `stream` read to its end, as a stream of the arrays read,
+# for a bind that DbResult::must_read_arrow_params_first() decides must not
+# read it lazily, as it may read the connection that the bind writes to.
+# The arrays are held in memory until the bind has read them.
+# An error of the stream is raised here, before the bind,
+# which keeps the previous bind.
+read_stream_first <- function(stream, schema) {
   arrays <- nanoarrow::collect_array_stream(
     stream,
     schema = schema,

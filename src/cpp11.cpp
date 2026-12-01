@@ -168,10 +168,10 @@ extern "C" SEXP _RSQLite_result_bind_arrow_stream(SEXP res, SEXP stream, SEXP in
   END_CPP11
 }
 // result.cpp
-bool result_stream_on_connection(DbResult* res, SEXP stream);
-extern "C" SEXP _RSQLite_result_stream_on_connection(SEXP res, SEXP stream) {
+bool result_check_arrow_params(DbResult* res, SEXP stream_xptr, SEXP schema_xptr, cpp11::integers indexes);
+extern "C" SEXP _RSQLite_result_check_arrow_params(SEXP res, SEXP stream_xptr, SEXP schema_xptr, SEXP indexes) {
   BEGIN_CPP11
-    return cpp11::as_sexp(result_stream_on_connection(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res), cpp11::as_cpp<cpp11::decay_t<SEXP>>(stream)));
+    return cpp11::as_sexp(result_check_arrow_params(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res), cpp11::as_cpp<cpp11::decay_t<SEXP>>(stream_xptr), cpp11::as_cpp<cpp11::decay_t<SEXP>>(schema_xptr), cpp11::as_cpp<cpp11::decay_t<cpp11::integers>>(indexes)));
   END_CPP11
 }
 // result.cpp
@@ -290,6 +290,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_extension_load",                  (DL_FUNC) &_RSQLite_extension_load,                  3},
     {"_RSQLite_result_bind",                     (DL_FUNC) &_RSQLite_result_bind,                     2},
     {"_RSQLite_result_bind_arrow_stream",        (DL_FUNC) &_RSQLite_result_bind_arrow_stream,        3},
+    {"_RSQLite_result_check_arrow_params",       (DL_FUNC) &_RSQLite_result_check_arrow_params,       4},
     {"_RSQLite_result_column_info",              (DL_FUNC) &_RSQLite_result_column_info,              1},
     {"_RSQLite_result_create",                   (DL_FUNC) &_RSQLite_result_create,                   3},
     {"_RSQLite_result_create_arrow_stream",      (DL_FUNC) &_RSQLite_result_create_arrow_stream,      2},
@@ -306,7 +307,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_result_set_interrupt_after_rows", (DL_FUNC) &_RSQLite_result_set_interrupt_after_rows, 2},
     {"_RSQLite_result_set_rows_affected",        (DL_FUNC) &_RSQLite_result_set_rows_affected,        2},
     {"_RSQLite_result_set_rows_fetched",         (DL_FUNC) &_RSQLite_result_set_rows_fetched,         2},
-    {"_RSQLite_result_stream_on_connection",     (DL_FUNC) &_RSQLite_result_stream_on_connection,     2},
     {"_RSQLite_result_valid",                    (DL_FUNC) &_RSQLite_result_valid,                    1},
     {"_RSQLite_rsqliteVersion",                  (DL_FUNC) &_RSQLite_rsqliteVersion,                  0},
     {"_RSQLite_set_busy_handler",                (DL_FUNC) &_RSQLite_set_busy_handler,                2},

@@ -101,8 +101,18 @@ class SqliteArrowParamSource : public SqliteParamSource {
 
 public:
   SqliteArrowParamSource(
+    sqlite3_stmt* stmt,
     struct ArrowArrayStream* stream_,
     const std::vector<int>& indexes_
+  );
+
+  // The types of the children that `indexes` names in the struct `schema`,
+  // or a SqliteError that names the first placeholder of `stmt`
+  // whose type can't be bound
+  static std::vector<enum ArrowType> check_types(
+    sqlite3_stmt* stmt,
+    const struct ArrowSchema* schema,
+    const std::vector<int>& indexes
   );
 
 public:

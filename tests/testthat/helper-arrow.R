@@ -303,3 +303,31 @@ bind_arrow_values <- function(con, column) {
   bind_arrow_stream(res, arrow_struct(x = column))
   dbFetch(res)
 }
+
+# A second result of `sql` on `con`, made as dbSendQuery() does,
+# but without clearing the connection's current result, which dbSendQuery() would:
+# it stands for a result whose stream reads on while another one is sent.
+# Cleared when `envir` exits unless it was cleared before.
+local_second_result <- function(con, sql, envir = parent.frame()) {
+  res <- new(
+    "SQLiteResult",
+    sql = sql,
+    ptr = result_create(con@ptr, sql, FALSE),
+    conn = con,
+    bigint = con@bigint
+  )
+  withr::defer(if (dbIsValid(res)) dbClearResult(res), envir = envir)
+  res
+}
+
+# A utf8 array of one value of the bytes `bytes`, not validated
+arrow_utf8_bytes <- function(bytes) {
+  nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(nanoarrow::na_string()),
+    list(
+      length = 1,
+      null_count = 0,
+      buffers = list(NULL, c(0L, length(bytes)), bytes)
+    )
+  )
+}

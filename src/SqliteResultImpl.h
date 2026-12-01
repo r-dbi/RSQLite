@@ -121,6 +121,15 @@ public:
     struct ArrowArrayStream* stream,
     const std::vector<int>& indexes
   );
+  // The checks of bind_arrow() that need only the stream's schema:
+  // the number and the types of the parameters
+  void check_arrow_params(
+    const struct ArrowSchema* schema,
+    const std::vector<int>& indexes
+  ) const;
+  // Whether a statement on the connection, also this one, is in the middle
+  // of reading its rows
+  bool connection_reading() const;
   cpp11::list fetch(const int n_max);
   // Reads at most `n_max` rows, all of them if negative,
   // into a struct array and its schema, see SqliteArrowChunkSink.h,

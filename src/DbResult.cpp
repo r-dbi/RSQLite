@@ -163,8 +163,40 @@ void DbResult::bind_arrow(
   run_guarded(busy_, [&] { impl->bind_arrow(stream, indexes); });
 }
 
-bool DbResult::shares_connection(const DbResult& other) const {
-  return pConn_ == other.pConn_;
+bool DbResult::check_arrow_params(
+  const struct ArrowArrayStream* stream,
+  const struct ArrowSchema* schema,
+  const std::vector<int>& indexes
+) {
+  bool read_first = false;
+  run_guarded(busy_, [&] {
+    impl->check_arrow_params(schema, indexes);
+    read_first = must_read_arrow_params_first(stream);
+  });
+  return read_first;
+}
+
+// A stream that reads the connection of this result,
+// lazily as the rows are bound, would see the rows that the statement writes:
+// an INSERT into the table that it reads could read its own rows
+// and never end.
+// Who made the stream doesn't matter, as it may wrap a stream of RSQLite,
+// so the rule looks at the connection:
+// a statement that is in the middle of reading its rows,
+// also the one of this result, may be what the stream reads.
+// An Arrow stream of RSQLite on the connection is read first as well:
+// one of this result may hold all its rows in a chunk already,
+// with its statement done, and the bind starts a new execution,
+// which the stream couldn't read on from.
+// Other streams are read as the rows are bound.
+bool DbResult::must_read_arrow_params_first(
+  const struct ArrowArrayStream* stream
+) const {
+  if (impl->connection_reading()) {
+    return true;
+  }
+  const DbResult* source = arrow_stream_result(stream);
+  return source != NULL && source->pConn_ == pConn_;
 }
 
 cpp11::list DbResult::fetch(const int n_max) {

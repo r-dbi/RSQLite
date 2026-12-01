@@ -88,8 +88,8 @@ result_bind_arrow_stream <- function(res, stream, indexes) {
   invisible(.Call(`_RSQLite_result_bind_arrow_stream`, res, stream, indexes))
 }
 
-result_stream_on_connection <- function(res, stream) {
-  .Call(`_RSQLite_result_stream_on_connection`, res, stream)
+result_check_arrow_params <- function(res, stream_xptr, schema_xptr, indexes) {
+  .Call(`_RSQLite_result_check_arrow_params`, res, stream_xptr, schema_xptr, indexes)
 }
 
 result_has_completed <- function(res) {

@@ -410,13 +410,31 @@ void result_bind_arrow_stream(
   with_sqlite_errors([&] { res->bind_arrow(array_stream, param_indexes); });
 }
 
-// Whether `stream` is an Arrow stream of RSQLite
-// that reads a result on the connection of `res`,
-// see read_connection_stream() in R
+// Checks the stream of `stream_xptr`, whose schema `schema_xptr` is,
+// against the placeholders as result_bind_arrow_stream() will,
+// before bind_arrow_stream() in R reads any of its arrays,
+// and returns whether it must read the stream to its end first,
+// see DbResult::must_read_arrow_params_first()
 [[cpp11::register]]
-bool result_stream_on_connection(DbResult* res, SEXP stream) {
-  const DbResult* source = arrow_stream_result(arrow_stream_from_xptr(stream));
-  return source != NULL && source->shares_connection(*res);
+bool result_check_arrow_params(
+  DbResult* res,
+  SEXP stream_xptr,
+  SEXP schema_xptr,
+  cpp11::integers indexes
+) {
+  const struct ArrowArrayStream* stream = arrow_stream_from_xptr(stream_xptr);
+  struct ArrowSchema* schema = NULL;
+  if (TYPEOF(schema_xptr) == EXTPTRSXP &&
+      Rf_inherits(schema_xptr, "nanoarrow_schema")) {
+    schema = static_cast<struct ArrowSchema*>(R_ExternalPtrAddr(schema_xptr));
+  }
+  if (schema == NULL || schema->release == NULL) {
+    cpp11::stop("`schema` must be a nanoarrow_schema.");
+  }
+  const std::vector<int> param_indexes(indexes.begin(), indexes.end());
+  return with_sqlite_errors([&] {
+    return res->check_arrow_params(stream, schema, param_indexes);
+  });
 }
 
 [[cpp11::register]]

@@ -2,6 +2,7 @@
 #include "SqliteParamSource.h"
 #include "SqliteError.h"
 #include "integer64.h"
+#include "utf8.h"
 #include <cstring>
 #include <string>
 
@@ -201,20 +202,17 @@ bool can_bind(enum ArrowType type) {
 
 }  // namespace
 
-SqliteArrowParamSource::SqliteArrowParamSource(
-  struct ArrowArrayStream* stream_,
-  const std::vector<int>& indexes_
-)
-    : indexes(indexes_), i(0), sets(0) {
-  call_stream(
-    stream_,
-    [&] { return stream_->get_schema(stream_, schema.get()); },
-    "Can't read the schema of the Arrow parameters"
-  );
-
+// The checks need only the schema, so that bind_arrow_stream() in R
+// can make them before it reads a stream to its end
+std::vector<enum ArrowType> SqliteArrowParamSource::check_types(
+  sqlite3_stmt* stmt,
+  const struct ArrowSchema* schema,
+  const std::vector<int>& indexes
+) {
   // bind_arrow_stream() in R checks that the stream is of struct arrays
   struct ArrowError error;
   ArrowErrorInit(&error);
+  std::vector<enum ArrowType> types;
   for (size_t k = 0; k < indexes.size(); ++k) {
     if (indexes[k] < 0 || indexes[k] >= schema->n_children) {
       throw std::runtime_error("Internal error: parameter index out of range.");
@@ -227,15 +225,39 @@ SqliteArrowParamSource::SqliteArrowParamSource(
       &error
     );
     if (!can_bind(type.type)) {
-      char name[256];
-      ArrowSchemaToString(child, name, sizeof(name), 1);
-      throw std::runtime_error(
-        "Can't bind parameter " + std::to_string(k + 1) + " of Arrow type " +
-        name + "."
+      const int pos = static_cast<int>(k) + 1;
+      std::string message = "Can't bind parameter " + std::to_string(pos);
+      const char* name = sqlite3_bind_parameter_name(stmt, pos);
+      if (name != NULL) {
+        message += std::string(" (") + name + ")";
+      }
+      char type_name[256];
+      ArrowSchemaToString(child, type_name, sizeof(type_name), 1);
+      throw SqliteError(
+        message + " of Arrow type " + type_name + ".",
+        SQLITE_ERROR
       );
     }
     types.push_back(type.type);
   }
+  return types;
+}
+
+SqliteArrowParamSource::SqliteArrowParamSource(
+  sqlite3_stmt* stmt,
+  struct ArrowArrayStream* stream_,
+  const std::vector<int>& indexes_
+)
+    : indexes(indexes_), i(0), sets(0) {
+  call_stream(
+    stream_,
+    [&] { return stream_->get_schema(stream_, schema.get()); },
+    "Can't read the schema of the Arrow parameters"
+  );
+  types = check_types(stmt, schema.get(), indexes);
+
+  struct ArrowError error;
+  ArrowErrorInit(&error);
   check_arrow(
     ArrowArrayViewInitFromSchema(view.get(), schema.get(), &error),
     "Can't read the schema of the Arrow parameters",
@@ -292,7 +314,14 @@ bool SqliteArrowParamSource::next_array() {
 
   struct ArrowError error;
   ArrowErrorInit(&error);
-  if (ArrowArrayViewSetArray(view.get(), array.get(), &error) != NANOARROW_OK) {
+  // The full validation also checks every offset of utf8 and binary arrays,
+  // which the default one checks only at the ends
+  if (ArrowArrayViewSetArray(view.get(), array.get(), &error) != NANOARROW_OK ||
+      ArrowArrayViewValidate(
+        view.get(),
+        NANOARROW_VALIDATION_LEVEL_FULL,
+        &error
+      ) != NANOARROW_OK) {
     throw SqliteError(
       std::string("Invalid Arrow parameters: ") + error.message,
       SQLITE_ERROR
@@ -345,6 +374,21 @@ void SqliteArrowParamSource::bind_parameter(
   case NANOARROW_TYPE_LARGE_STRING:
     {
       struct ArrowStringView text = ArrowArrayViewGetStringUnsafe(values, row);
+      // SQLite would store such text as it is,
+      // and a NUL byte would end it when it is read
+      const size_t size = static_cast<size_t>(text.size_bytes);
+      if (size > 0 && memchr(text.data, '\0', size) != NULL) {
+        throw SqliteError(
+          bind_error_prefix(stmt, pos, set) + ": the text contains a NUL byte.",
+          SQLITE_ERROR
+        );
+      }
+      if (!rsqlite_is_utf8_string(text.data, size)) {
+        throw SqliteError(
+          bind_error_prefix(stmt, pos, set) + ": the text isn't valid UTF-8.",
+          SQLITE_ERROR
+        );
+      }
       // An empty value may have no data, which would bind NULL
       rc = sqlite3_bind_text64(
         stmt,

@@ -121,6 +121,44 @@ void result_release(cpp11::external_pointer<DbResultPtr> res) {
   res.reset();
 }
 
+// Drops R's share of the result as its finalizer does, without clearing it,
+// so that an Arrow stream that holds the result reads on,
+// and the last share frees the statement once the stream has ended,
+// failed or been released, see dbGetQueryArrow() in R.
+// The result no longer counts as in use for dbDisconnect(),
+// and `res` is invalid afterwards, as after dbClearResult().
+[[cpp11::register]]
+void result_drop_r_share(cpp11::external_pointer<DbResultPtr> res) {
+  release_deferred_arrow_streams();
+  DbResultPtr* ptr = res.get();
+  if (ptr == NULL || !*ptr) {
+    cpp11::stop("Invalid result set");
+  }
+  check_result_tag(res);
+  // As in result_release(): the running fetch or bind needs R's share
+  if ((*ptr)->busy_state() == DbResult::BS_GUARDED) {
+    throw std::runtime_error(
+      "Can't hand a result over to its Arrow stream "
+      "while one of its fetches or binds is running, "
+      "as from a warning or busy handler."
+    );
+  }
+  {
+    DbResult::Hold hold(**ptr);
+    (*ptr)->drop_r_share(false);
+  }
+  res.reset();
+}
+
+// Claims the result for Arrow fetches, as dbSendQueryArrow() does,
+// so that a data-frame fetch of it fails,
+// see SqliteResultImpl::claim_fetch_kind()
+[[cpp11::register]]
+void result_claim_arrow(DbResult* res) {
+  DbResult::Hold hold(*res);
+  res->claim_arrow_kind();
+}
+
 [[cpp11::register]]
 bool result_valid(cpp11::external_pointer<DbResultPtr> res_) {
   DbResultPtr* res = res_.get();
@@ -469,7 +507,7 @@ SEXP result_take_thread_coercions(SEXP res) {
 // a handler of the warnings finds the result as the fetch left it, not busy.
 // If the warnings don't return, it hands the chunk back to the result
 // with result_keep_arrow_chunk(), see SqliteResultImpl::fetch_arrow_chunk().
-// Internal for now: no DBI method calls it yet.
+// Called by dbFetchArrowChunk() through fetch_arrow_chunk_warn().
 // Its SQLite error has no `rows` field, see SqliteArrowChunkSink.h.
 [[cpp11::register]]
 SEXP result_fetch_arrow_chunk(SEXP res, const int n, SEXP requested_schema) {
@@ -591,7 +629,7 @@ void result_keep_arrow_chunk(SEXP res, SEXP chunk, const double execution) {
 // see SqliteArrowStream.cpp,
 // with the column types that `schema_xptr` requests unless it is NULL,
 // see requested_arrow_kinds().
-// Internal for now: no DBI method calls it yet, see read_arrow_stream().
+// Called by dbFetchArrow() through read_arrow_stream().
 [[cpp11::register]]
 SEXP result_create_arrow_stream(SEXP res, const int n, SEXP schema_xptr) {
   check_result_tag(res);
@@ -624,7 +662,7 @@ void result_bind(DbResult* res, cpp11::list params) {
 // Binds the rows of `stream`, a nanoarrow_array_stream of struct arrays,
 // taking the child `indexes[k]`, 0-based, for placeholder k + 1.
 // The result takes the stream over, unless it refuses the stream's types.
-// Internal for now: no DBI method calls it yet, see bind_arrow_stream() in R.
+// Called by dbBindArrow() through bind_arrow_stream() in R.
 [[cpp11::register]]
 void result_bind_arrow_stream(
   DbResult* res,

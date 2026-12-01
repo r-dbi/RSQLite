@@ -64,6 +64,14 @@ result_release <- function(res) {
   invisible(.Call(`_RSQLite_result_release`, res))
 }
 
+result_drop_r_share <- function(res) {
+  invisible(.Call(`_RSQLite_result_drop_r_share`, res))
+}
+
+result_claim_arrow <- function(res) {
+  invisible(.Call(`_RSQLite_result_claim_arrow`, res))
+}
+
 result_valid <- function(res_) {
   .Call(`_RSQLite_result_valid`, res_)
 }

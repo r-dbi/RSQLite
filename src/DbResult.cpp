@@ -363,6 +363,10 @@ void DbResult::claim_arrow_fetch(
   run_guarded(busy_, [&] { impl->claim_arrow_fetch(requested); });
 }
 
+void DbResult::claim_arrow_kind() {
+  run_guarded(busy_, [&] { impl->claim_arrow_kind(); });
+}
+
 void DbResult::prepare_arrow_stream(
   const std::vector<ArrowColumnType>* requested
 ) {

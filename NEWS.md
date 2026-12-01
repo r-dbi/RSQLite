@@ -11,6 +11,16 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   and name the DBI method or the RSQLite function as their call.
   Their messages are unchanged, see `?"RSQLite-conditions"` (#943).
 
+- `dbSendQueryArrow()`, `dbFetchArrow()`, `dbFetchArrowChunk()`, `dbGetQueryArrow()` and `dbBindArrow()` have RSQLite's own methods,
+  which read rows into Arrow arrays and bind Arrow streams directly instead of converting data frames, see `?"SQLiteResultArrow-class"` (#PR).
+  Integer columns are int64, which nanoarrow converts to double, real columns double, text utf8 and blobs binary,
+  and with `extended_types = TRUE` dates, times and timestamps have Arrow's temporal types.
+  A value that its column's type changes raises a warning, as in `dbFetch()`.
+  `dbFetchArrow()` and `dbGetQueryArrow()` return a lazy stream that reads chunks of 65536 rows as its consumer asks for them,
+  also on another thread.
+  `dbGetQueryArrow()` hands its result over to the stream, which frees it once it has been read or released.
+  `dbReadTableArrow()` uses these methods through DBI's default.
+
 ## Bug fixes
 
 - A condition that leaves the busy handler of `sqliteSetBusyHandler()` by a jump,

@@ -203,6 +203,9 @@ public:
   // checking the types that `requested` requests unless NULL,
   // see check_arrow_request(); the fetches pass them on
   void claim_arrow_fetch(const std::vector<ArrowColumnType>* requested = NULL);
+  // Claims the result for Arrow fetches without the checks of a fetch,
+  // also before it is bound, as dbSendQueryArrow() does
+  void claim_arrow_kind();
   // Reads rows into `sink` until it has enough or the result is complete,
   // see SqliteRowSink.h.
   // For the tests only, see result_fetch_declining()

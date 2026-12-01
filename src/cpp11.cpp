@@ -123,6 +123,22 @@ extern "C" SEXP _RSQLite_result_release(SEXP res) {
   END_CPP11
 }
 // result.cpp
+void result_drop_r_share(cpp11::external_pointer<DbResultPtr> res);
+extern "C" SEXP _RSQLite_result_drop_r_share(SEXP res) {
+  BEGIN_CPP11
+    result_drop_r_share(cpp11::as_cpp<cpp11::decay_t<cpp11::external_pointer<DbResultPtr>>>(res));
+    return R_NilValue;
+  END_CPP11
+}
+// result.cpp
+void result_claim_arrow(DbResult* res);
+extern "C" SEXP _RSQLite_result_claim_arrow(SEXP res) {
+  BEGIN_CPP11
+    result_claim_arrow(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res));
+    return R_NilValue;
+  END_CPP11
+}
+// result.cpp
 bool result_valid(cpp11::external_pointer<DbResultPtr> res_);
 extern "C" SEXP _RSQLite_result_valid(SEXP res_) {
   BEGIN_CPP11
@@ -347,10 +363,12 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_result_bind",                       (DL_FUNC) &_RSQLite_result_bind,                       2},
     {"_RSQLite_result_bind_arrow_stream",          (DL_FUNC) &_RSQLite_result_bind_arrow_stream,          3},
     {"_RSQLite_result_check_arrow_params",         (DL_FUNC) &_RSQLite_result_check_arrow_params,         3},
+    {"_RSQLite_result_claim_arrow",                (DL_FUNC) &_RSQLite_result_claim_arrow,                1},
     {"_RSQLite_result_column_info",                (DL_FUNC) &_RSQLite_result_column_info,                1},
     {"_RSQLite_result_create",                     (DL_FUNC) &_RSQLite_result_create,                     3},
     {"_RSQLite_result_create_arrow_stream",        (DL_FUNC) &_RSQLite_result_create_arrow_stream,        3},
     {"_RSQLite_result_deferred_shares",            (DL_FUNC) &_RSQLite_result_deferred_shares,            0},
+    {"_RSQLite_result_drop_r_share",               (DL_FUNC) &_RSQLite_result_drop_r_share,               1},
     {"_RSQLite_result_fetch",                      (DL_FUNC) &_RSQLite_result_fetch,                      2},
     {"_RSQLite_result_fetch_arrow_chunk",          (DL_FUNC) &_RSQLite_result_fetch_arrow_chunk,          3},
     {"_RSQLite_result_fetch_declining",            (DL_FUNC) &_RSQLite_result_fetch_declining,            2},

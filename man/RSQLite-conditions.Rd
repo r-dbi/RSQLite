@@ -46,6 +46,11 @@ when SQLite fails to prepare the statement or to read its first row,
 and \code{dbFetch()} for a later row.
 An error in \code{\link[DBI:dbExecute]{DBI::dbExecute()}} names \code{dbSendStatement()},
 or \code{dbBind()} when \code{params} are given.
+An error in \code{\link[DBI:dbGetQueryArrow]{DBI::dbGetQueryArrow()}} names \code{dbSendQueryArrow()},
+or \code{dbBind()} or \code{dbBindArrow()} when \code{params} are given.
+An error of \code{\link[DBI:dbFetchArrowChunk]{DBI::dbFetchArrowChunk()}} has no \code{rows} field.
+An error while an Arrow stream reads is raised by the consumer of the stream,
+without these classes and fields, see \link[=SQLiteResultArrow-class]{SQLiteResultArrow}.
 }
 \section{Fields}{
 The following fields are attached to the condition object:

@@ -434,6 +434,10 @@ void SqliteResultImpl::claim_arrow_fetch(
   claim_fetch_kind(FK_ARROW);
 }
 
+void SqliteResultImpl::claim_arrow_kind() {
+  claim_fetch_kind(FK_ARROW);
+}
+
 // Fails for the Arrow types that `requested` requests for the columns,
 // unless it is NULL, if they aren't one for each column,
 // or if the first chunk of the execution has fixed other types,

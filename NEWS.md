@@ -44,7 +44,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 
 - `dbSendQueryArrow()`, `dbGetQueryArrow()`, `dbFetchArrow()` and `dbFetchArrowChunk()` have a `schema` argument
   that requests the Arrow types of the columns, such as int8, uint64, bool, float, large_utf8, date64, or timestamps in any unit and time zone,
-  see the "Requested types" section of `?"SQLiteResultArrow-class"` (#PR).
+  see the "Requested types" section of `?"SQLiteResultArrow-class"` (#984).
   Fields with names request the types of the columns of these names and leave the other columns to the first chunk,
   and fields without names request the types of all columns by position.
   A requested type replaces int32 for integers that fit and `bigint`.

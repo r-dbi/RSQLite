@@ -23,6 +23,9 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   `dbFetchArrow()` and `dbGetQueryArrow()` return a lazy stream that reads chunks of 65536 rows as its consumer asks for them,
   also on another thread.
   `dbGetQueryArrow()` hands its result over to the stream, which frees it once it has been read or released.
+  The warnings of chunks read on another thread come later on R's main thread,
+  for such a stream at the next call on its connection or when R's main thread releases it,
+  and are lost if R drops the connection first or the stream is released on another thread after `dbDisconnect()`.
   `dbReadTableArrow()` uses these methods through DBI's default.
 
 ## Bug fixes

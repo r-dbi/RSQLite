@@ -148,6 +148,9 @@ struct StreamState {
   // The error code of a final failure, see run_callback()
   int failed;
   std::string last_error;
+  // The warnings that the connection keeps for results that R no longer
+  // holds, see stream_release(); kept also when the stream drops its result
+  const ArrowWarningQueuePtr orphans;
 
   StreamState(
     const DbResultPtr& result_,
@@ -160,7 +163,8 @@ struct StreamState {
         has_requested(requested_ != NULL),
         done(false),
         flags(0),
-        failed(NANOARROW_OK) {
+        failed(NANOARROW_OK),
+        orphans(result_->connection()->orphan_queue()) {
     if (requested_ != NULL) {
       requested = *requested_;
     }
@@ -598,9 +602,10 @@ const char* stream_get_last_error(struct ArrowArrayStream* stream) {
 // On another thread, the stream's share of its result goes to R's main thread,
 // see drop_share().
 //
-// On R's main thread, outside a callback of the stream,
+// On R's main thread, outside a callback of the stream and of a busy handler,
 // release() also raises the warnings that the connection of its result keeps
-// for results that R no longer holds, see raise_orphan_warnings().
+// for results that R no longer holds, see raise_orphan_warnings(),
+// also when the stream dropped its result before or the connection is gone.
 void stream_release(struct ArrowArrayStream* stream) {
   StreamState* state = get_state(stream);
   stream->private_data = NULL;
@@ -608,16 +613,16 @@ void stream_release(struct ArrowArrayStream* stream) {
   const bool main = on_main_thread();
   const bool running = state->flags.fetch_or(SF_RELEASED) & SF_RUNNING;
   std::vector<ArrowCoercion> orphans;
-  if (main && !running && state->result && !busy_handler_running()) {
+  if (main && !running && !busy_handler_running()) {
     try {
-      state->result->connection()->take_orphan_coercions(orphans);
+      state->orphans->take(orphans);
     } catch (...) {}
   }
   if (!running) {
     dispose(state);
   }
   if (main) {
-    release_deferred_arrow_streams(running ? NULL : &orphans);
+    release_deferred_arrow_streams();
     raise_orphan_warnings(orphans);
   }
 }
@@ -644,9 +649,7 @@ bool on_main_thread() {
 // Drops each share as drop_result() does,
 // but not while an R busy handler runs, inside a call of SQLite,
 // which the drop could change the connection of: the next call drops them.
-// With `orphans`, it takes the warnings that the connections of these results
-// keep, see DbConnection::add_orphan_coercions(), for stream_release().
-void release_deferred_arrow_streams(std::vector<ArrowCoercion>* orphans) {
+void release_deferred_arrow_streams() {
   if (busy_handler_running()) {
     return;
   }
@@ -656,11 +659,6 @@ void release_deferred_arrow_streams(std::vector<ArrowCoercion>* orphans) {
     shares.swap(deferred_shares);
   }
   for (size_t i = 0; i < shares.size(); ++i) {
-    if (orphans != NULL) {
-      try {
-        shares[i].result->connection()->take_orphan_coercions(*orphans);
-      } catch (...) {}
-    }
     shares[i].result->remove_stream(shares[i].execution);
     shares[i].result.reset();
   }

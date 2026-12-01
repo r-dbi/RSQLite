@@ -1,8 +1,9 @@
 #' @rdname SQLite
 #' @usage NULL
 dbDisconnect_SQLiteConnection <- function(conn, ...) {
-  flush_connection_warnings(conn)
   connection_release(conn@ptr)
+  # Once closed, so that a warning made an error leaves it closed
+  flush_connection_warnings(conn)
   invisible(TRUE)
 }
 #' @rdname SQLite

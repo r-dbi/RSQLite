@@ -445,14 +445,23 @@ test_that("warnings of a dbGetQueryArrow() stream read on another thread reach R
   )
   warning <- "Column `id`: 1 value of type integer out of the range of int32, NULL is returned"
 
-  # When R's main thread releases the stream
+  # When R's main thread releases the stream,
+  # also after the garbage collector and another stream's call have dropped
+  # the shares that streams dropped on another thread
   con <- local_arrow_con()
-  stream <- dbGetQueryArrow(con, sql)
-  out <- expect_warnings(stream_on_thread(stream, "read"))
-  expect_identical(out$code, 0L)
-  expect_identical(tail(as.data.frame(out$chunks[[2]])$id, 1), NA_integer_)
-  expect_warnings(stream$release(), warning)
-  expect_warnings(dbExecute(con, "SELECT 1"))
+  con2 <- local_arrow_con()
+  for (drain in c(FALSE, TRUE)) {
+    stream <- dbGetQueryArrow(con, sql)
+    out <- expect_warnings(stream_on_thread(stream, "read"))
+    expect_identical(out$code, 0L)
+    expect_identical(tail(as.data.frame(out$chunks[[2]])$id, 1), NA_integer_)
+    if (drain) {
+      gc()
+      expect_identical(as.data.frame(dbGetQueryArrow(con2, "SELECT 1 AS x"))$x, 1L)
+    }
+    expect_warnings(stream$release(), warning)
+    expect_warnings(dbExecute(con, "SELECT 1"))
+  }
 
   # Before the next query on the connection
   stream <- dbGetQueryArrow(con, sql)
@@ -468,11 +477,43 @@ test_that("warnings of a dbGetQueryArrow() stream read on another thread reach R
   expect_warnings(stream$release())
   dbClearResult(res)
 
-  # In dbDisconnect()
+  # In dbDisconnect(), after closing the connection
   con <- dbConnect(SQLite())
   stream <- dbGetQueryArrow(con, sql)
   expect_warnings(stream_on_thread(stream, "read"))
-  expect_warnings(dbDisconnect(con), warning)
+  expect_error(
+    withr::with_options(list(warn = 2), dbDisconnect(con)),
+    "out of the range of int32"
+  )
+  expect_false(dbIsValid(con))
+  expect_warnings(stream$release())
+
+  # When R's main thread releases the stream after dbDisconnect()
+  con <- dbConnect(SQLite())
+  stream <- dbGetQueryArrow(con, sql)
+  dbDisconnect(con)
+  expect_warnings(stream_on_thread(stream, "read"))
+  rm(con)
+  gc()
+  expect_warnings(stream$release(), warning)
+})
+
+test_that("a queued warning made an error fails the next query before it runs", {
+  skip_if_not_installed("nanoarrow")
+  sql <- paste(
+    "WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM s WHERE x < 70000)",
+    "SELECT CASE WHEN x = 70000 THEN 3000000000 ELSE x END AS id FROM s"
+  )
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (a)")
+  stream <- dbGetQueryArrow(con, sql)
+  expect_warnings(stream_on_thread(stream, "read"))
+  expect_error(
+    withr::with_options(list(warn = 2), dbExecute(con, "INSERT INTO t VALUES (1)")),
+    "out of the range of int32"
+  )
+  expect_identical(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 0L)
+  expect_identical(dbExecute(con, "INSERT INTO t VALUES (1)"), 1L)
   expect_warnings(stream$release())
 })
 
@@ -481,8 +522,10 @@ test_that("the DBI methods for results work on an SQLiteResultArrow", {
   con <- local_arrow_con()
   sql <- "SELECT 1 AS x, 'a' AS y"
   res <- dbSendQueryArrow(con, sql)
-  expect_identical(dbColumnInfo(res), dbColumnInfo(res@result))
-  expect_identical(dbColumnInfo(res)$name, c("x", "y"))
+  expect_identical(
+    dbColumnInfo(res),
+    data.frame(name = c("x", "y"), type = c("integer", "character"))
+  )
   expect_identical(dbGetStatement(res), sql)
   expect_equal(dbGetRowCount(res), 0)
   expect_equal(dbGetRowsAffected(res), 0)
@@ -506,4 +549,50 @@ test_that("bigint = 'character' names the reading of text as int64", {
     "Column `x`: 1 value of type text converted to int64"
   )
   expect_identical(as.data.frame(chunk)$x, c("4294967296", "0"))
+})
+
+test_that("dbColumnInfo() gives the types of the Arrow methods", {
+  skip_if_not_installed("nanoarrow")
+  sql <- paste(
+    "SELECT 1 AS i, 3000000000 AS b, 1.5 AS r, 'a' AS s, x'01' AS z,",
+    "CAST(NULL AS INTEGER) AS ni, NULL AS n"
+  )
+  types <- function(con) {
+    res <- local_arrow_query(con, sql, envir = parent.frame())
+    info <- dbColumnInfo(res)
+    # bigint = "integer" warns about the integer beyond 32 bits
+    df <- suppressWarnings(as.data.frame(dbFetchArrow(res)))
+    expect_identical(info$name, names(df))
+    expect_identical(info$type, unname(vapply(df, arrow_column_type, character(1))))
+    stats::setNames(info$type, info$name)
+  }
+  expect_identical(
+    types(local_arrow_con()),
+    c(i = "integer", b = "double", r = "double", s = "character", z = "blob", ni = "logical", n = "logical")
+  )
+  expect_identical(types(local_arrow_con(bigint = "integer"))[["b"]], "integer")
+  expect_identical(types(local_arrow_con(bigint = "character"))[["b"]], "character")
+
+  # Without losing the first chunk
+  con <- local_arrow_con()
+  res <- local_arrow_query(con, "SELECT 1 AS x UNION ALL SELECT 2")
+  dbColumnInfo(res)
+  expect_identical(as.data.frame(dbFetchArrowChunk(res))$x, 1:2)
+})
+
+test_that("show() raises nothing while another thread reads", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_query(
+    con,
+    "WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM s WHERE x < 10) SELECT x FROM s"
+  )
+  stream <- dbFetchArrow(res)
+  result_set_pause_after_rows(res@result@ptr, 5)
+  result_arrow_stream_thread_start(stream, "read")
+  expect_true(result_arrow_stream_thread_wait())
+  expect_snapshot(res)
+  result_arrow_stream_thread_resume()
+  result_arrow_stream_thread_join()
+  stream$release()
 })

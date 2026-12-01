@@ -25,12 +25,8 @@ void init_arrow_stream(
 
 // Drops the shares of results that Arrow streams dropped on a thread
 // other than R's main thread, see drop_share() in SqliteArrowStream.cpp;
-// on R's main thread only.
-// With `orphans`, it appends the warnings that the connections of these
-// results keep for results that R no longer holds, and they forget them.
-void release_deferred_arrow_streams(
-  std::vector<ArrowCoercion>* orphans = NULL
-);
+// on R's main thread only
+void release_deferred_arrow_streams();
 
 // The values that the column types changed in a chunk, as a list for
 // warn_coercions() in R, or NULL; defined in result.cpp

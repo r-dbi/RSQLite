@@ -65,16 +65,27 @@ NULL
 #' A thread other than R's main thread may read the stream,
 #' as the scanners of the arrow package do;
 #' R's calls on the result fail at once meanwhile.
-#' The warnings about the values of the chunks read there come on R's main thread,
+#' The warnings about the values of the chunks read there come on R's main thread, once,
 #' with the stream's next chunk read there,
 #' or before R's next call on the result or on another result of its connection,
 #' such as `dbFetchArrowChunk()`, `dbHasCompleted()` or `dbClearResult()`.
 #' For a result that R no longer holds, as with `dbGetQueryArrow()`,
-#' they come before R's next query on the connection,
-#' in [DBI::dbDisconnect()], or when R's main thread releases a stream of the connection,
+#' the connection keeps them, and they come before R's next query on the connection,
+#' at R's next call on one of its results,
+#' after [DBI::dbDisconnect()] has closed it,
+#' or when R's main thread releases a stream of the connection,
+#' also by the garbage collector, which reports them as top-level warnings;
 #' whichever comes first.
-#' Raised during the release, a warning that a handler or `options(warn = 2)`
-#' turns into an error is dropped, as the release can't fail.
+#' They are lost if none of these comes,
+#' as when R drops the connection without another call,
+#' or when the last stream is released on another thread after `dbDisconnect()`.
+#' The warnings name the column, not the statement,
+#' and they can surface at a call that has nothing to do with the stream.
+#' Before a query, a warning that `options(warn = 2)` or a handler turns into an error
+#' fails the query before it runs, and the next query runs as usual;
+#' in `dbDisconnect()`, the connection is closed first.
+#' Raised during a release, which can't fail, such a warning is dropped,
+#' and an exiting handler around the release, as of `tryCatch(warning = )`, doesn't run.
 #'
 #' The stream reads the result as it is when the stream is created:
 #' [DBI::dbBind()] and [DBI::dbClearResult()] end the stream,
@@ -125,6 +136,21 @@ NULL
 #' the stream is read to its end before the bind,
 #' so that it can't read the database that the bind may change.
 #'
+#' `dbColumnInfo()` returns the name of each column and the type of the R vector
+#' that nanoarrow converts its Arrow type to, as `as.data.frame()` of the stream gives it,
+#' such as `"integer"` for int32, `"double"` for int64 and double, `"character"` for utf8,
+#' `"blob"` for binary, and `"logical"` for the null type.
+#' It reads the first chunk if no fetch has, as the schema of a stream does,
+#' and the next fetch returns that chunk.
+#'
+#' @param conn An [SQLiteConnection-class] object.
+#' @param statement A character string containing SQL.
+#' @param params For `dbSendQueryArrow()` and `dbGetQueryArrow()`,
+#'   parameters for the placeholders of `statement`, or `NULL`, see the "Parameters" section;
+#'   for `dbBindArrow()`, a `nanoarrow_array_stream` or an object that nanoarrow converts to one.
+#' @param res,dbObj,object An SQLiteResultArrow object, or an [SQLiteResult-class] object for `dbBindArrow()`.
+#' @param ... Not used.
+#'
 #' @seealso
 #' The corresponding generic functions
 #' [DBI::dbSendQueryArrow()], [DBI::dbFetchArrow()], [DBI::dbFetchArrowChunk()],
@@ -136,6 +162,8 @@ NULL
 #' `dbFetchArrow()` and `dbGetQueryArrow()` return a `nanoarrow_array_stream`.
 #' `dbBindArrow()` returns the result object, invisibly.
 #' `dbIsValid()` returns a logical scalar.
+#' `dbColumnInfo()` returns a data frame with the columns `name` and `type`.
+#' `show()` is called for its side effect of printing and returns `NULL`, invisibly.
 #'
 #' @examples
 #' con <- dbConnect(SQLite())

@@ -3,7 +3,6 @@
 
 #include <boost/noncopyable.hpp>
 #include <boost/shared_ptr.hpp>
-#include <mutex>
 #include <vector>
 #include "sqlite3-cpp.h"
 #include "SqliteArrowCoercion.h"
@@ -71,13 +70,12 @@ public:
 
   // The values that the column types changed in Arrow chunks
   // that a stream read on another thread from a result that R no longer holds,
-  // as from dbGetQueryArrow(), see DbResult::add_thread_coercions():
-  // R's main thread raises their warnings at its next call on the connection
-  // or on one of its results, see flush_connection_warnings() in R,
-  // or when it releases such a stream, see SqliteArrowStream.cpp.
-  // Any thread may add them, under a mutex.
-  void add_orphan_coercions(std::vector<ArrowCoercion>& coercions);
-  void take_orphan_coercions(std::vector<ArrowCoercion>& out);
+  // see ArrowWarningQueue: R's main thread raises their warnings
+  // at its next call on the connection or on one of its results,
+  // see flush_connection_warnings() in R,
+  // and when it releases a stream of the connection, see SqliteArrowStream.cpp.
+  // Lost if neither comes, see ?"SQLiteResultArrow-class".
+  const ArrowWarningQueuePtr& orphan_queue() const;
 
   bool with_alt_types() const;
   bool check_utf8() const;
@@ -96,8 +94,7 @@ private:
   const bool with_alt_types_;
   const bool check_utf8_;
   SEXP busy_callback_;
-  std::mutex orphan_mutex_;
-  std::vector<ArrowCoercion> orphan_coercions_;
+  const ArrowWarningQueuePtr orphans_;
   void release_callback_data();
   void close_handle(sqlite3* conn);
   static int busy_callback_helper(void* data, int num);

@@ -123,7 +123,8 @@ DbConnection::DbConnection(
       n_dropped_results_(0),
       with_alt_types_(with_alt_types),
       check_utf8_(check_utf8),
-      busy_callback_(NULL) {
+      busy_callback_(NULL),
+      orphans_(std::make_shared<ArrowWarningQueue>()) {
   // Get the underlying database connection
   // Always ensure URI filenames are enabled so that parameters like vfs= and
   // immutable= work.
@@ -275,19 +276,8 @@ long DbConnection::n_dropped_results() const {
   return n_dropped_results_;
 }
 
-void DbConnection::add_orphan_coercions(
-  std::vector<ArrowCoercion>& coercions
-) {
-  std::lock_guard<std::mutex> lock(orphan_mutex_);
-  orphan_coercions_
-    .insert(orphan_coercions_.end(), coercions.begin(), coercions.end());
-  coercions.clear();
-}
-
-void DbConnection::take_orphan_coercions(std::vector<ArrowCoercion>& out) {
-  std::lock_guard<std::mutex> lock(orphan_mutex_);
-  out.insert(out.end(), orphan_coercions_.begin(), orphan_coercions_.end());
-  orphan_coercions_.clear();
+const ArrowWarningQueuePtr& DbConnection::orphan_queue() const {
+  return orphans_;
 }
 
 bool DbConnection::with_alt_types() const {

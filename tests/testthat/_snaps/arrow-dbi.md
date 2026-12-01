@@ -24,3 +24,12 @@
       <SQLiteResultArrow>
       EXPIRED
 
+# show() raises nothing while another thread reads
+
+    Code
+      res
+    Output
+      <SQLiteResultArrow>
+        SQL  WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM s WHERE x < 10) SELECT x FROM s
+        ROWS in use by another thread
+

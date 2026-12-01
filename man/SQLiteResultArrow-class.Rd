@@ -46,12 +46,27 @@
 
 \S4method{show}{SQLiteResultArrow}(object)
 }
+\arguments{
+\item{res, dbObj, object}{An SQLiteResultArrow object, or an \link[=SQLiteResult-class]{SQLiteResult} object for \code{dbBindArrow()}.}
+
+\item{params}{For \code{dbSendQueryArrow()} and \code{dbGetQueryArrow()},
+parameters for the placeholders of \code{statement}, or \code{NULL}, see the "Parameters" section;
+for \code{dbBindArrow()}, a \code{nanoarrow_array_stream} or an object that nanoarrow converts to one.}
+
+\item{...}{Not used.}
+
+\item{conn}{An \link[=SQLiteConnection-class]{SQLiteConnection} object.}
+
+\item{statement}{A character string containing SQL.}
+}
 \value{
 \code{dbSendQueryArrow()} returns an object of class SQLiteResultArrow.
 \code{dbFetchArrowChunk()} returns a \code{nanoarrow_array}.
 \code{dbFetchArrow()} and \code{dbGetQueryArrow()} return a \code{nanoarrow_array_stream}.
 \code{dbBindArrow()} returns the result object, invisibly.
 \code{dbIsValid()} returns a logical scalar.
+\code{dbColumnInfo()} returns a data frame with the columns \code{name} and \code{type}.
+\code{show()} is called for its side effect of printing and returns \code{NULL}, invisibly.
 }
 \description{
 \code{\link[DBI:dbSendQueryArrow]{DBI::dbSendQueryArrow()}} creates an object of class SQLiteResultArrow,
@@ -118,16 +133,27 @@ and no row comes twice.
 A thread other than R's main thread may read the stream,
 as the scanners of the arrow package do;
 R's calls on the result fail at once meanwhile.
-The warnings about the values of the chunks read there come on R's main thread,
+The warnings about the values of the chunks read there come on R's main thread, once,
 with the stream's next chunk read there,
 or before R's next call on the result or on another result of its connection,
 such as \code{dbFetchArrowChunk()}, \code{dbHasCompleted()} or \code{dbClearResult()}.
 For a result that R no longer holds, as with \code{dbGetQueryArrow()},
-they come before R's next query on the connection,
-in \code{\link[DBI:dbDisconnect]{DBI::dbDisconnect()}}, or when R's main thread releases a stream of the connection,
+the connection keeps them, and they come before R's next query on the connection,
+at R's next call on one of its results,
+after \code{\link[DBI:dbDisconnect]{DBI::dbDisconnect()}} has closed it,
+or when R's main thread releases a stream of the connection,
+also by the garbage collector, which reports them as top-level warnings;
 whichever comes first.
-Raised during the release, a warning that a handler or \code{options(warn = 2)}
-turns into an error is dropped, as the release can't fail.
+They are lost if none of these comes,
+as when R drops the connection without another call,
+or when the last stream is released on another thread after \code{dbDisconnect()}.
+The warnings name the column, not the statement,
+and they can surface at a call that has nothing to do with the stream.
+Before a query, a warning that \code{options(warn = 2)} or a handler turns into an error
+fails the query before it runs, and the next query runs as usual;
+in \code{dbDisconnect()}, the connection is closed first.
+Raised during a release, which can't fail, such a warning is dropped,
+and an exiting handler around the release, as of \code{tryCatch(warning = )}, doesn't run.
 
 The stream reads the result as it is when the stream is created:
 \code{\link[DBI:dbBind]{DBI::dbBind()}} and \code{\link[DBI:dbClearResult]{DBI::dbClearResult()}} end the stream,
@@ -181,6 +207,13 @@ and a null row of a struct array binds \code{NULL} to every placeholder.
 While another result of the connection is reading,
 the stream is read to its end before the bind,
 so that it can't read the database that the bind may change.
+
+\code{dbColumnInfo()} returns the name of each column and the type of the R vector
+that nanoarrow converts its Arrow type to, as \code{as.data.frame()} of the stream gives it,
+such as \code{"integer"} for int32, \code{"double"} for int64 and double, \code{"character"} for utf8,
+\code{"blob"} for binary, and \code{"logical"} for the null type.
+It reads the first chunk if no fetch has, as the schema of a stream does,
+and the next fetch returns that chunk.
 }
 
 \examples{

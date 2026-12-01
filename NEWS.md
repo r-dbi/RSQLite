@@ -31,7 +31,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 
 - `dbCreateTableArrow()`, `dbAppendTableArrow()` and `dbWriteTableArrow()` have RSQLite's own methods,
   which insert the rows of an Arrow stream with one prepared `INSERT` that binds the stream as `dbBindArrow()` does,
-  see `?"SQLiteResultArrow-class"`.
+  see `?"SQLiteResultArrow-class"` (#982).
   Each runs in a savepoint, so that a stream or an insert that fails part-way leaves the database as it was,
   where DBI's default `dbAppendTableArrow()` kept the chunks before the failure.
   The column types are those that `dbCreateTable()` gives the data frame that nanoarrow converts the schema to,

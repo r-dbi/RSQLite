@@ -48,6 +48,21 @@ test_that("internal result functions refuse a pointer that isn't a result's", {
   expect_error(result_get_placeholder_names(restored@ptr), "Invalid result set")
 })
 
+test_that("an untagged pointer that holds NULL is an expired result", {
+  # As in a result object made with new(),
+  # or saved by an RSQLite that didn't tag its results
+  res <- new("SQLiteResult")
+  expect_false(dbIsValid(res))
+  expect_warning(expect_true(dbClearResult(res)), "Expired")
+
+  untagged <- new("SQLiteResult", ptr = new("externalptr"))
+  restored <- unserialize(serialize(untagged, NULL))
+  expect_false(dbIsValid(restored))
+  expect_warning(expect_true(dbClearResult(restored)), "Expired")
+  expect_null(result_release(restored@ptr))
+  expect_error(dbFetch(restored), "Invalid result set")
+})
+
 # A handler that frees a result while its fetch or bind runs crashes R
 # if the guard fails, so these tests run the handler in another session.
 

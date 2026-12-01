@@ -498,3 +498,10 @@ stream_on_thread <- function(stream, callback) {
   result_arrow_stream_thread_start(stream, callback)
   result_arrow_stream_thread_join()
 }
+
+# The values of `array`, of a date, time, timestamp or duration type,
+# as strings of its whole units, NA for NULL:
+# exact also beyond the 2^53 that a conversion to double would round
+arrow_units <- function(array) {
+  as.character(nanoarrow::convert_array(array, bit64::integer64()))
+}

@@ -127,17 +127,16 @@ void get_schema_impl(StreamState* state, struct ArrowSchema* out) {
 
 // The message of the last condition that warn_coercions_stream() in R
 // saved in `conditions` before a jump left it, or a fixed one.
-// Through cpp11 only: R may have been left by a jump.
+// Through cpp11, so that an R error ends in the catch.
 std::string condition_message(SEXP conditions) {
   try {
     if (conditions != R_NilValue) {
       cpp11::environment env(conditions);
       // Through SEXP: the proxy's conversion to cpp11::sexp is empty
       SEXP value = env["message"];
-      cpp11::sexp message(value);
-      if (TYPEOF(message) == STRSXP && Rf_xlength(message) == 1 &&
-          STRING_ELT(message, 0) != NA_STRING) {
-        return Rf_translateCharUTF8(STRING_ELT(message, 0));
+      if (TYPEOF(value) == STRSXP && Rf_xlength(value) == 1 &&
+          STRING_ELT(value, 0) != NA_STRING) {
+        return cpp11::as_cpp<std::string>(value);
       }
     }
   } catch (...) {

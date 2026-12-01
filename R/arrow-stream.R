@@ -35,15 +35,16 @@ warn_coercions_stream <- function(coercions, conditions) {
         NULL
       },
       condition = function(cnd) {
-        conditions$message <- condition_message(cnd)
+        conditions$message <- stream_condition_message(cnd)
       }
     ),
-    error = condition_message,
-    interrupt = condition_message
+    error = stream_condition_message,
+    interrupt = stream_condition_message
   )
 }
 
-condition_message <- function(cnd) {
+# An interrupt has no message
+stream_condition_message <- function(cnd) {
   if (inherits(cnd, "interrupt")) {
     return("Reading an Arrow stream was interrupted.")
   }

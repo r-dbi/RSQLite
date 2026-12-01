@@ -5,6 +5,8 @@
 #include <boost/noncopyable.hpp>
 #include <boost/scoped_ptr.hpp>
 #include <boost/shared_ptr.hpp>
+#include <memory>
+#include <vector>
 #include "sqlite3-cpp.h"
 #include "DbColumnDataType.h"
 #include "SqliteArrowCoercion.h"
@@ -18,6 +20,7 @@ class SqliteRowSink;
 // don't compile the nanoarrow headers
 struct ArrowArray;
 struct ArrowSchema;
+struct KeptArrowChunk;
 
 // How the rows of a result are fetched,
 // see SqliteResultImpl::claim_fetch_kind()
@@ -70,6 +73,12 @@ private:
   // The Arrow types of the columns, fixed by the first Arrow chunk
   // of an execution and empty until then, see SqliteArrowChunkSink.h.
   std::vector<ARROW_KIND> arrow_kinds_;
+  // The Arrow chunks read but not handed out yet, in the order of their rows,
+  // see fetch_arrow_chunk(): their rows don't count as fetched until then
+  std::vector<std::unique_ptr<KeptArrowChunk> > arrow_chunks_;
+  // The binds so far, which tell an execution from the next one,
+  // see keep_arrow_chunk()
+  int64_t executions_;
 
 public:
   SqliteResultImpl(
@@ -94,15 +103,30 @@ public:
   void set_rows_affected(int64_t n);
   void bind(const cpp11::list& params);
   cpp11::list fetch(const int n_max);
-  // Fetches at most `n_max` rows, all of them if negative,
+  // Reads at most `n_max` rows, all of them if negative,
   // into a struct array and its schema, see SqliteArrowChunkSink.h,
-  // and appends the values that the column types changed to `coercions`
-  void fetch_arrow_chunk(
+  // and keeps them as the next chunk until take_arrow_chunk() hands it out.
+  // A chunk that is kept already is the next one: no rows are read.
+  void fetch_arrow_chunk(int64_t n_max);
+  // Moves the next chunk to `array` and `schema`, after fetch_arrow_chunk(),
+  // and the values that its column types changed to `coercions`
+  void take_arrow_chunk(
     struct ArrowArray* array,
     struct ArrowSchema* schema,
-    int64_t n_max,
     std::vector<ArrowCoercion>& coercions
   );
+  // Takes back a chunk that take_arrow_chunk() has handed out
+  // during the execution `execution`, see executions(),
+  // as the next chunk, unless a new execution has started since.
+  // `coercions` holds the values still to report, none once they are reported:
+  // a chunk reports them once.
+  void keep_arrow_chunk(
+    struct ArrowArray* array,
+    struct ArrowSchema* schema,
+    std::vector<ArrowCoercion>& coercions,
+    int64_t execution
+  );
+  int64_t executions() const;
   // Reads rows into `sink` until it has enough or the result is complete,
   // see SqliteRowSink.h
   void fetch_into(SqliteRowSink& sink);

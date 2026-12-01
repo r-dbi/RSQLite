@@ -60,7 +60,7 @@ test_that("each text or blob column ends a chunk, numbers count as their text", 
     # s 11 starts the third chunk: s 3
     "(6, 123, NULL, NULL),",
     # s 3, as text that isn't valid UTF-8 is NULL
-    "(7, CAST(x'ff' || zeroblob(29) AS TEXT), NULL, 7),",
+    "(7, CAST(x'ff' || zeroblob(2) AS TEXT), NULL, 7),",
     # s 9
     "(8, 'cccccc', NULL, NULL),",
     # s 12 as the text of the real starts the fourth chunk
@@ -150,6 +150,56 @@ test_that("a value beyond the limit on its own fails also in a column of NULLs",
     "Column `a`: a value of 6 bytes exceeds the limit of 5 bytes",
     fixed = TRUE
   )
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 1)
+})
+
+test_that("text beyond the limit on its own fails also if it isn't valid UTF-8", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  value <- "CAST(x'ffffffffffffff' AS TEXT)"
+  message <- "Column `a`: a value of 7 bytes exceeds the limit of 5 bytes"
+
+  # In an undecided column, at the start of a result and after a NULL
+  for (sql in c(
+    paste("SELECT", value, "AS a"),
+    paste("SELECT NULL AS a UNION ALL SELECT", value)
+  )) {
+    res <- local_limited_result(con, sql, 5)
+    expect_error(
+      while (!dbHasCompleted(res)) fetch_arrow_chunk(res),
+      message,
+      fixed = TRUE
+    )
+    expect_true(dbHasCompleted(res))
+    dbClearResult(res)
+  }
+
+  # In a utf8 column, after a valid value,
+  # and in a column of the null type after a first chunk of one NULL
+  for (sql in c(
+    paste("SELECT 'a' AS a UNION ALL SELECT", value),
+    paste("SELECT NULL AS a UNION ALL SELECT", value)
+  )) {
+    res <- local_limited_result(con, sql, 5)
+    expect_equal(fetch_arrow_chunk(res, 1)$length, 1)
+    expect_error(fetch_arrow_chunk(res), message, fixed = TRUE)
+    expect_true(dbHasCompleted(res))
+    expect_equal(dbGetRowCount(res), 1)
+    dbClearResult(res)
+  }
+
+  # Text that isn't valid UTF-8 within the limit is NULL and adds no bytes
+  res <- local_limited_result(
+    con,
+    "SELECT 'abcd' AS a UNION ALL SELECT CAST(x'ffff' AS TEXT)",
+    5
+  )
+  chunk <- expect_warnings(
+    fetch_arrow_chunk(res),
+    "Column `a`: 1 value is not valid UTF-8 or contains a NUL byte, NULL is returned"
+  )
+  expect_identical(arrow_values(chunk)$a, c("abcd", NA))
 })
 
 test_that("a first chunk cut by the limit fixes the types of its own rows", {

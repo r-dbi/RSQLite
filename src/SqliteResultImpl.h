@@ -112,19 +112,24 @@ public:
   // and keeps them as the next chunk until take_arrow_chunk() hands it out.
   // A chunk that is kept already is the next one: no rows are read.
   void fetch_arrow_chunk(int64_t n_max);
-  // The values that the column types changed in the next chunk,
-  // which it reports once: a chunk handed back with keep_arrow_chunk() has none
-  const std::vector<ArrowCoercion>& arrow_chunk_coercions() const;
   // The schema of the next chunk, after fetch_arrow_chunk()
   const struct ArrowSchema* arrow_chunk_schema() const;
-  // Moves the next chunk to `array` and `schema`, after fetch_arrow_chunk()
-  void take_arrow_chunk(struct ArrowArray* array, struct ArrowSchema* schema);
+  // Moves the next chunk to `array` and `schema`, after fetch_arrow_chunk(),
+  // and the values that its column types changed to `coercions`
+  void take_arrow_chunk(
+    struct ArrowArray* array,
+    struct ArrowSchema* schema,
+    std::vector<ArrowCoercion>& coercions
+  );
   // Takes back a chunk that take_arrow_chunk() has handed out
   // during the execution `execution`, see executions(),
-  // as the next chunk, unless a new execution has started since
+  // as the next chunk, unless a new execution has started since.
+  // `coercions` holds the values still to report, none once they are reported:
+  // a chunk reports them once.
   void keep_arrow_chunk(
     struct ArrowArray* array,
     struct ArrowSchema* schema,
+    std::vector<ArrowCoercion>& coercions,
     int64_t execution
   );
   int64_t executions() const;

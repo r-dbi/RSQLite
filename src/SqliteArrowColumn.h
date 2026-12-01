@@ -92,8 +92,9 @@
 // The bytes of a utf8 or binary column of a chunk must not exceed a limit,
 // the 2^31 - 1 that the 32-bit offsets of these arrays can address:
 // the chunk asks fits() before each row, see SqliteArrowChunkSink::takes_row().
-// Text or a blob beyond the limit on its own fails also in a column of the null
-// type, so that a value too long for any chunk never becomes NULL silently.
+// Text or a blob whose bytes alone exceed the limit always fails,
+// valid UTF-8 or not, in a utf8 or binary column, an undecided one,
+// or one of the null type, so that it never becomes NULL silently.
 //
 // A value that SQLite can't convert for lack of memory fails the chunk at once,
 // also on the last row of a chunk, whose error the next step would only keep.
@@ -153,8 +154,6 @@ public:
   // a column of the null type takes no text or blob beyond them on its own,
   // the other types take every value
   bool fits(int64_t max_bytes);
-  // Drops the bytes that fits() has read, for a row that the chunk doesn't take
-  void forget_bytes();
   // Fails for a value that fits() found beyond `max_bytes` on its own
   [[noreturn]] void stop_too_long(int64_t max_bytes) const;
   // Appends the value of the current row of the statement

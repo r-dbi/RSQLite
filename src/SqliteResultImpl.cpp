@@ -251,13 +251,8 @@ void SqliteResultImpl::fetch_arrow_chunk(const int64_t n_max) {
     sink(stmt, n_max, with_alt_types_, arrow_max_bytes_, arrow_kinds_);
   read_into(sink);
   sink.move_to(chunk->array.get(), chunk->schema.get());
+  sink.append_coercions(chunk->coercions);
   arrow_chunks_.push_back(std::move(chunk));
-  sink.append_coercions(arrow_chunks_.back()->coercions);
-}
-
-const std::vector<ArrowCoercion>& SqliteResultImpl::
-  arrow_chunk_coercions() const {
-  return arrow_chunks_.front()->coercions;
 }
 
 const struct ArrowSchema* SqliteResultImpl::arrow_chunk_schema() const {
@@ -266,20 +261,25 @@ const struct ArrowSchema* SqliteResultImpl::arrow_chunk_schema() const {
 
 void SqliteResultImpl::take_arrow_chunk(
   struct ArrowArray* array,
-  struct ArrowSchema* schema
+  struct ArrowSchema* schema,
+  std::vector<ArrowCoercion>& coercions
 ) {
-  arrow_chunks_.front()->array.move(array);
-  arrow_chunks_.front()->schema.move(schema);
+  KeptArrowChunk& chunk = *arrow_chunks_.front();
+  chunk.array.move(array);
+  chunk.schema.move(schema);
+  coercions.swap(chunk.coercions);
   arrow_chunks_.erase(arrow_chunks_.begin());
 }
 
 // A handler of the warnings can fetch again before the chunk comes back,
 // and the chunk that comes back goes before the chunks kept meanwhile.
-// If it binds, the chunk belongs to an earlier execution, and is dropped
-// with the external pointer that holds it.
+// If it binds, the chunk belongs to an earlier execution:
+// it stays with its owner, which releases it.
+// So it does if the allocation fails.
 void SqliteResultImpl::keep_arrow_chunk(
   struct ArrowArray* array,
   struct ArrowSchema* schema,
+  std::vector<ArrowCoercion>& coercions,
   const int64_t execution
 ) {
   if (execution != executions_) {
@@ -289,6 +289,7 @@ void SqliteResultImpl::keep_arrow_chunk(
   arrow_chunks_.reserve(arrow_chunks_.size() + 1);
   chunk->array.reset(array);
   chunk->schema.reset(schema);
+  chunk->coercions.swap(coercions);
   arrow_chunks_.insert(arrow_chunks_.begin(), std::move(chunk));
 }
 

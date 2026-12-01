@@ -5,6 +5,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 // An Arrow array stream over the rows of a result:
 // each get_next() hands out the next Arrow chunk of the result,
@@ -93,26 +94,35 @@ void get_schema_impl(StreamState* state, struct ArrowSchema* out) {
   );
 }
 
-// Raises the warnings about the values of a chunk taken from `result`,
-// see warn_coercions() in R.
+// Raises the warnings about the values that the column types changed
+// in a chunk taken from `result`, see warn_coercions() in R.
 // A warning made an error, as with options(warn = 2), a handler that exits,
 // or a failure to raise the warnings hands the chunk back to the result
-// for the next get_next(), as fetch_arrow_chunk_warn() in R does.
+// for the next get_next(), as fetch_arrow_chunk_warn() in R does,
+// with the values still to report: none once the warnings have started.
+// Through no R API: the R error may still be unwinding.
 void warn_coercions(
   StreamState* state,
   DbResult* result,
-  SEXP coercions,
+  std::vector<ArrowCoercion>& coercions,
   nanoarrow::UniqueArray& array,
   nanoarrow::UniqueSchema& schema
 ) {
   try {
+    cpp11::sexp list(coercions_as_list(coercions));
     cpp11::function warn = cpp11::package("RSQLite")["warn_coercions"];
-    warn(coercions);
+    std::vector<ArrowCoercion>().swap(coercions);
+    warn(list);
   } catch (...) {
     try {
-      result->keep_arrow_chunk(array.get(), schema.get(), state->execution);
+      result->keep_arrow_chunk(
+        array.get(),
+        schema.get(),
+        coercions,
+        state->execution
+      );
     } catch (...) {
-      // The chunk is lost, and the error that left the warnings goes on
+      // The chunk is released here, and the error goes on
     }
     throw;
   }
@@ -131,19 +141,19 @@ void get_next_impl(StreamState* state, struct ArrowArray* out) {
   }
 
   result->fetch_arrow_chunk(state->n_max);
-  // Built before the chunk is taken from the result,
-  // so that a failed allocation leaves it there for the next call
-  cpp11::sexp coercions(coercions_as_list(result->arrow_chunk_coercions()));
+  // Taken from the result before R allocates, as result_fetch_arrow_chunk()
+  // does, and owned here until it moves to `out` or back to the result
   nanoarrow::UniqueArray array;
   nanoarrow::UniqueSchema schema;
-  result->take_arrow_chunk(array.get(), schema.get());
+  std::vector<ArrowCoercion> coercions;
+  result->take_arrow_chunk(array.get(), schema.get(), coercions);
   // A result without rows ends the stream with no chunk:
   // only the chunk that ensure_schema() keeps for it can be empty
   if (array->length == 0 && result->complete()) {
     state->done = true;
     return;
   }
-  if (coercions != R_NilValue) {
+  if (!coercions.empty()) {
     warn_coercions(state, result.get(), coercions, array, schema);
   }
   ArrowArrayMove(array.get(), out);

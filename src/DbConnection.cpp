@@ -11,6 +11,9 @@ DbConnection::DbConnection(
   bool check_utf8
 )
     : pConn_(NULL),
+      pDeferred_(NULL),
+      n_streams_(0),
+      n_dropped_results_(0),
       with_alt_types_(with_alt_types),
       check_utf8_(check_utf8),
       busy_callback_(NULL) {
@@ -43,8 +46,13 @@ DbConnection::DbConnection(
 }
 
 DbConnection::~DbConnection() {
+  // No stream reads from it anymore, as each holds a share of it
   if (is_valid()) {
     disconnect();
+  }
+  if (pDeferred_ != NULL) {
+    close_handle(pDeferred_);
+    pDeferred_ = NULL;
   }
   // in case this is still lingering for an invalid connection
   release_callback_data();
@@ -112,9 +120,47 @@ void DbConnection::copy_to(const DbConnectionPtr& pDest) {
 }
 
 void DbConnection::disconnect() {
-  sqlite3_close_v2(pConn_);
-  pConn_ = NULL;
+  // The statements of open results, also those that a stream reads,
+  // can still step the handle, which stays open or a zombie until they are
+  // finalized: they get SQLITE_BUSY at once rather than call R code.
+  // The R handler is released now, so that it holds nothing alive;
+  // a busy timeout calls no R code and stays.
+  if (busy_callback_ && !Rf_isInteger(busy_callback_)) {
+    sqlite3_busy_handler(pConn_, NULL, NULL);
+  }
   release_callback_data();
+  if (n_streams_ > 0) {
+    // Until the last stream drops its result
+    pDeferred_ = pConn_;
+  } else {
+    close_handle(pConn_);
+  }
+  pConn_ = NULL;
+}
+
+void DbConnection::close_handle(sqlite3* conn) {
+  sqlite3_close_v2(conn);
+}
+
+void DbConnection::add_stream() {
+  ++n_streams_;
+}
+
+// sqlite3_close_v2() completes once the statements are finalized,
+// such as that of the stream's result right after this
+void DbConnection::remove_stream() {
+  if (--n_streams_ == 0 && pDeferred_ != NULL) {
+    close_handle(pDeferred_);
+    pDeferred_ = NULL;
+  }
+}
+
+void DbConnection::add_dropped_result(const int n) {
+  n_dropped_results_ += n;
+}
+
+long DbConnection::n_dropped_results() const {
+  return n_dropped_results_;
 }
 
 bool DbConnection::with_alt_types() const {

@@ -29,7 +29,9 @@ void result_release(cpp11::external_pointer<DbResult> res) {
   DbResult* ptr = res.get();
   // Already cleared, also without the tag, as with new("SQLiteResult")
   // or a result saved by an RSQLite that didn't tag its results
-  if (ptr == NULL) return;
+  if (ptr == NULL) {
+    return;
+  }
   check_result_tag(res);
   if (ptr->busy()) {
     // Freeing it would pull the statement from under the running fetch.
@@ -48,7 +50,9 @@ void result_release(cpp11::external_pointer<DbResult> res) {
 bool result_valid(cpp11::external_pointer<DbResult> res_) {
   DbResult* res = res_.get();
   // Expired, also without the tag, as in result_release()
-  if (res == NULL) return false;
+  if (res == NULL) {
+    return false;
+  }
   check_result_tag(res_);
   return res->is_active();
 }

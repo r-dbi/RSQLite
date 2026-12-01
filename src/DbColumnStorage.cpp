@@ -106,9 +106,15 @@ DbColumnStorage* DbColumnStorage::append_data() {
   }
   // SQLite converts a value of another type, such as text,
   // to a 64-bit integer, which may not fit in 32 bits (#957).
-  if (dt == DT_INT && new_dt != DT_INT &&
-      DbColumnDataSource::needs_64_bit(source.fetch_int64())) {
-    return append_data_to_new(DT_INT64);
+  if (dt == DT_INT && new_dt != DT_INT) {
+    const int64_t value = source.fetch_int64();
+    if (DbColumnDataSource::needs_64_bit(value)) {
+      return append_data_to_new(DT_INT64);
+    }
+    // The value fetch_int() would return, without converting the text again.
+    INTEGER(data)[i] = static_cast<int>(value);
+    ++i;
+    return this;
   }
 
   fetch_value();

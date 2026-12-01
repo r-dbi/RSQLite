@@ -19,10 +19,17 @@
 // when it is created, see SqliteResultImpl::executions():
 // once the result is bound to new parameters,
 // the next get_schema() or get_next() fails with an error that says so.
-// The stream doesn't keep the result alive:
-// once dbClearResult() or R's garbage collector has freed it,
-// these calls fail with an error that says so too.
+// Once dbClearResult() has cleared the result, they fail too.
 // The schema read before stays readable.
+//
+// The stream holds a share of the result, see drop_result():
+// R's garbage collector doesn't end it,
+// when it frees the R objects of the result or its connection,
+// and neither does dbDisconnect(), which leaves the connection open
+// until the last stream drops its result, see DbConnection::add_stream().
+// A stream drops its result once it has ended, failed or been released;
+// the statement is finalized when no one holds the result anymore.
+// Until then the stream keeps the statement open, with its read transaction.
 //
 // Every callback returns, also when an R condition leaves R code by a jump,
 // see warn_coercions() and run_callback().
@@ -49,7 +56,8 @@ public:
 };
 
 struct StreamState {
-  std::weak_ptr<DbResult> result;
+  // Dropped once the stream has ended or failed, see drop_result()
+  DbResultPtr result;
   // The execution whose rows the stream reads
   const int64_t execution;
   const int64_t n_max;
@@ -71,7 +79,22 @@ struct StreamState {
         done(false),
         running(false),
         released(false),
-        failed(NANOARROW_OK) {}
+        failed(NANOARROW_OK) {
+    result->add_stream();
+  }
+
+  ~StreamState() {
+    drop_result();
+  }
+
+  // Finalizes the statement unless R or another stream still holds the result,
+  // and closes a disconnected connection unless another stream reads from it
+  void drop_result() {
+    if (result) {
+      result->remove_stream();
+      result.reset();
+    }
+  }
 };
 
 StreamState* get_state(struct ArrowArrayStream* stream) {
@@ -79,10 +102,10 @@ StreamState* get_state(struct ArrowArrayStream* stream) {
 }
 
 // The result, while the stream can read it,
-// held until the callback returns
+// held until the callback returns, also if the stream drops it meanwhile
 DbResultPtr checked_result(StreamState* state) {
-  DbResultPtr result = state->result.lock();
-  if (!result) {
+  DbResultPtr result = state->result;
+  if (!result || result->cleared()) {
     throw StreamError(
       EINVAL,
       "Can't read an Arrow stream after its result has been cleared."
@@ -254,6 +277,7 @@ void get_next_impl(StreamState* state, struct ArrowArray* out) {
 //
 // A release() from a handler during the body leaves the state to this call,
 // which deletes it once the body has returned, see stream_release().
+// A stream that has ended or failed drops its result, see drop_result().
 template <typename F>
 int run_callback(StreamState* state, F&& body) {
   if (state->running) {
@@ -280,6 +304,10 @@ int run_callback(StreamState* state, F&& body) {
   state->running = false;
   if (code != NANOARROW_OK && code != EAGAIN) {
     state->failed = code;
+  }
+  // The stream reads no more rows
+  if (state->done || state->failed != NANOARROW_OK) {
+    state->drop_result();
   }
   if (state->released) {
     delete state;

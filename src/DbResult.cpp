@@ -67,7 +67,8 @@ void run_guarded(bool& busy, F&& body) {
 
 // Construction ////////////////////////////////////////////////////////////////
 
-DbResult::DbResult(const DbConnectionPtr& pConn) : pConn_(pConn), busy_(false) {
+DbResult::DbResult(const DbConnectionPtr& pConn)
+    : pConn_(pConn), busy_(false), r_dropped_(false), cleared_(false) {
   pConn_->check_connection();
 
   // subclass constructor can throw, the destructor will remove the
@@ -76,6 +77,9 @@ DbResult::DbResult(const DbConnectionPtr& pConn) : pConn_(pConn), busy_(false) {
 }
 
 DbResult::~DbResult() {
+  if (r_dropped_) {
+    pConn_->add_dropped_result(-1);
+  }
   try {
     if (is_active()) {
       pConn_->reset_current_result(this);
@@ -95,6 +99,28 @@ bool DbResult::is_active() const {
 
 bool DbResult::busy() const {
   return busy_;
+}
+
+void DbResult::drop_r_share(const bool cleared) {
+  if (!r_dropped_) {
+    r_dropped_ = true;
+    pConn_->add_dropped_result(1);
+  }
+  if (cleared) {
+    cleared_ = true;
+  }
+}
+
+bool DbResult::cleared() const {
+  return cleared_;
+}
+
+void DbResult::add_stream() {
+  pConn_->add_stream();
+}
+
+void DbResult::remove_stream() {
+  pConn_->remove_stream();
 }
 
 int64_t DbResult::n_rows_fetched() {

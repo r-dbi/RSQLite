@@ -16,10 +16,8 @@ class SqliteRowSink;
 struct ArrowArray;
 struct ArrowSchema;
 
-// Owned by the external pointer of a result, see result_create().
-// A std::shared_ptr, so that an Arrow stream can refer to the result
-// with a std::weak_ptr, which the vendored Boost lacks,
-// see SqliteArrowStream.cpp.
+// Shared by the external pointer of a result, see result_create(),
+// and the Arrow streams that read it, see SqliteArrowStream.cpp.
 class DbResult;
 typedef std::shared_ptr<DbResult> DbResultPtr;
 
@@ -30,6 +28,9 @@ class DbResult : boost::noncopyable {
   // Set while a fetch, a bind or reading the column info runs,
   // see run_guarded() in DbResult.cpp
   bool busy_;
+  // Set by drop_r_share()
+  bool r_dropped_;
+  bool cleared_;
 
 protected:
   boost::scoped_ptr<DbResultImpl> impl;
@@ -43,6 +44,17 @@ public:
 
 public:
   void close();
+  // For dbClearResult(), with `cleared`, and for R's garbage collector,
+  // which drop R's share of the result while an Arrow stream may hold another.
+  // The result no longer counts as in use for dbDisconnect().
+  // A stream fails once the result is cleared, see SqliteArrowStream.cpp,
+  // and the last share frees the statement.
+  void drop_r_share(bool cleared);
+  bool cleared() const;
+  // An Arrow stream that holds the result keeps its connection open,
+  // see DbConnection::add_stream()
+  void add_stream();
+  void remove_stream();
 
   bool complete() const;
   bool is_active() const;

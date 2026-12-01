@@ -31,21 +31,27 @@ void signal_sqlite_error(const std::string& message, int extended_code) {
   throw std::runtime_error(message);  // # nocov
 }
 
-// Does what cpp11's finalizer of an external_pointer<DbResultPtr> does,
-// so that result_release() and the finalizer can both clear the pointer.
+// Drops R's share of the result, as result_release() does,
+// but not as dbClearResult(): an Arrow stream that holds the result reads on.
+// Registered by result_create() for the external pointer with the result's tag,
+// see result_tag(), which result_release() checks.
 static void result_finalize(SEXP p) {
   DbResultPtr* ptr = static_cast<DbResultPtr*>(R_ExternalPtrAddr(p));
   if (ptr == NULL) {
     return;
   }
   R_ClearExternalPtr(p);
+  if (*ptr) {
+    (*ptr)->drop_r_share(false);
+  }
   delete ptr;
 }
 
 // `is_statement` is TRUE for dbSendStatement(), see SqliteResultImpl::step().
 // The external pointer owns a shared pointer to the result,
 // as that of a connection owns one to the connection.
-// It is R's share of the result, dropped by dbClearResult() or the finalizer.
+// It is R's share of the result, dropped by dbClearResult() or the finalizer;
+// an Arrow stream may hold another, see SqliteArrowStream.cpp.
 [[cpp11::register]]
 cpp11::external_pointer<DbResultPtr> result_create(
   DbConnectionPtr* con,
@@ -88,6 +94,11 @@ void result_release(cpp11::external_pointer<DbResultPtr> res) {
       "while one of its fetches or binds is running, "
       "as from a warning or busy handler."
     );
+  }
+  // An Arrow stream that holds the result fails from now on,
+  // and frees the statement once it drops the result
+  if (*ptr) {
+    (*ptr)->drop_r_share(true);
   }
   res.reset();
 }

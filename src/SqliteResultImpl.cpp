@@ -909,7 +909,6 @@ void SqliteResultImpl::read_ahead() {
   }
 }
 
-
 // The connection's mutex is held from the step until its error is read,
 // see ConnectionMutex.
 // A jump out of an R busy handler goes on once the step has returned,

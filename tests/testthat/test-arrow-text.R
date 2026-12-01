@@ -49,7 +49,13 @@ test_that("numbers in a utf8 column are the text that SQLite renders", {
   )
 
   # As dbFetch() reads them
-  chunks <- expect_same_chunks(con, sql, -1, mixed = TRUE)
+  chunks <- expect_same_chunks(
+    con,
+    sql,
+    -1,
+    mixed = TRUE,
+    warnings = "Column `s`: 14 values of type integer, real, blob converted to utf8"
+  )
   expect_equal(arrow_formats(chunks[[1]]), c(s = "u"))
   expect_identical(
     arrow_values(chunks[[1]])$s,
@@ -75,7 +81,8 @@ test_that("text and numbers in a binary column are the bytes of their text", {
     con,
     "SELECT b FROM t ORDER BY id",
     -1,
-    mixed = TRUE
+    mixed = TRUE,
+    warnings = "Column `b`: 4 values of type integer, real, text converted to binary"
   )
   expect_equal(arrow_formats(chunks[[1]]), c(b = "z"))
   expect_identical(
@@ -104,7 +111,8 @@ test_that("blobs in a utf8 column keep their bytes", {
     con,
     "SELECT s FROM t ORDER BY id",
     -1,
-    mixed = TRUE
+    mixed = TRUE,
+    warnings = "Column `s`: 3 values of type blob converted to utf8"
   )
   expect_equal(arrow_formats(chunks[[1]]), c(s = "u"))
   expect_identical(arrow_values(chunks[[1]])$s, c("a", "b", "", "é", NA))
@@ -132,12 +140,23 @@ test_that("text and blobs that aren't valid UTF-8 are NULL in a utf8 column", {
     "SELECT CAST(unhex(h) AS TEXT) AS s, iif(id = 1, 'a', unhex(h)) AS b",
     "FROM t ORDER BY id"
   )
+  invalid <- function(column, n) {
+    paste0(
+      "Column `", column, "`: ", n,
+      " values are not valid UTF-8 or contain NUL bytes, NULL is returned"
+    )
+  }
   chunks <- expect_same_chunks(
     con,
     sql,
     -1,
     mixed = TRUE,
-    invalid_utf8 = TRUE
+    invalid_utf8 = TRUE,
+    warnings = c(
+      invalid("s", 7),
+      "Column `b`: 2 values of type blob converted to utf8",
+      invalid("b", 7)
+    )
   )
   expect_equal(arrow_formats(chunks[[1]]), c(s = "u", b = "u"))
   expect_identical(
@@ -145,7 +164,20 @@ test_that("text and blobs that aren't valid UTF-8 are NULL in a utf8 column", {
     data.frame(s = expected, b = expected)
   )
   # Also in later chunks, which start with such values
-  expect_same_chunks(con, sql, c(3, 3, -1), mixed = TRUE, invalid_utf8 = TRUE)
+  expect_same_chunks(
+    con,
+    sql,
+    c(3, 3, -1),
+    mixed = TRUE,
+    invalid_utf8 = TRUE,
+    warnings = c(
+      invalid("s", 2), invalid("b", 2),
+      invalid("s", 3), invalid("b", 3),
+      invalid("s", 2),
+      "Column `b`: 2 values of type blob converted to utf8",
+      invalid("b", 2)
+    )
+  )
 
   # A binary column keeps the bytes of text as they are
   chunks <- expect_same_chunks(
@@ -155,7 +187,8 @@ test_that("text and blobs that aren't valid UTF-8 are NULL in a utf8 column", {
       "FROM t ORDER BY id"
     ),
     -1,
-    mixed = TRUE
+    mixed = TRUE,
+    warnings = "Column `s`: 9 values of type text converted to binary"
   )
   expect_equal(arrow_formats(chunks[[1]]), c(b = "z", s = "z"))
   expect_identical(
@@ -176,13 +209,18 @@ test_that("text and blobs with a NUL byte are NULL in a utf8 column", {
     paste("SELECT column1 AS s FROM (VALUES ('a'),", values, ")")
   )
   expected <- list(NA_character_, rep(NA_character_, 4), c("a", rep(NA, 4)))
+  warnings <- c(
+    "Column `s`: 1 value is not valid UTF-8 or contains a NUL byte, NULL is returned",
+    rep("Column `s`: 4 values are not valid UTF-8 or contain NUL bytes, NULL is returned", 2)
+  )
   for (i in seq_along(sqls)) {
     chunks <- expect_same_chunks(
       con,
       sqls[[i]],
       -1,
       mixed = TRUE,
-      invalid_utf8 = TRUE
+      invalid_utf8 = TRUE,
+      warnings = warnings[[i]]
     )
     expect_equal(arrow_formats(chunks[[1]]), c(s = "u"), info = sqls[[i]])
     expect_identical(
@@ -197,7 +235,10 @@ test_that("text and blobs with a NUL byte are NULL in a utf8 column", {
     "SELECT column1 AS b FROM",
     "(VALUES (x'00'), (CAST(x'610062' AS TEXT)), (CAST(x'0061' AS TEXT)))"
   ))
-  chunk <- fetch_arrow_chunk(res)
+  chunk <- expect_warnings(
+    fetch_arrow_chunk(res),
+    "Column `b`: 2 values of type text converted to binary"
+  )
   expect_valid_chunk(chunk)
   expect_identical(
     arrow_values(chunk)$b,
@@ -233,7 +274,11 @@ test_that("a utf8 column agrees with check_utf8 = TRUE on random bytes", {
     ),
     -1,
     mixed = TRUE,
-    invalid_utf8 = TRUE
+    invalid_utf8 = TRUE,
+    warnings = c(
+      "Column `s`: 157 values of type blob converted to utf8",
+      "Column `s`: 168 values are not valid UTF-8 or contain NUL bytes, NULL is returned"
+    )
   )
   expect_equal(arrow_formats(chunks[[1]]), c(s = "u"))
   valid <- utf8_reference(values)
@@ -259,7 +304,13 @@ test_that("a UTF-16 database gives text as UTF-8 and blobs as their bytes", {
 
     # Text as UTF-8, also in a binary column, with its UTF-8 bytes
     sql <- "SELECT s, iif(id = 1, x'00ff', s) AS b FROM t ORDER BY id"
-    chunks <- expect_same_chunks(con, sql, -1, mixed = TRUE)
+    chunks <- expect_same_chunks(
+      con,
+      sql,
+      -1,
+      mixed = TRUE,
+      warnings = "Column `b`: 4 values of type text converted to binary"
+    )
     expect_equal(arrow_formats(chunks[[1]]), c(s = "u", b = "z"))
     values <- arrow_values(chunks[[1]])
     expect_identical(values$s, text, info = encoding)
@@ -284,7 +335,11 @@ test_that("a UTF-16 database gives text as UTF-8 and blobs as their bytes", {
       sql,
       -1,
       mixed = TRUE,
-      invalid_utf8 = TRUE
+      invalid_utf8 = TRUE,
+      warnings = c(
+        "Column `x`: 4 values of type integer, real, blob converted to utf8",
+        "Column `x`: 3 values are not valid UTF-8 or contain NUL bytes, NULL is returned"
+      )
     )
     expect_identical(
       arrow_values(chunks[[1]])$x,
@@ -303,7 +358,14 @@ test_that("a UTF-16 database gives text as UTF-8 and blobs as their bytes", {
       "SELECT 0 AS id, 1 AS i, 1 AS ib, 1.5 AS r, 1.5 AS rb UNION ALL",
       "SELECT id, v, CAST(v AS BLOB), v, CAST(v AS BLOB) FROM u ORDER BY id"
     ))
-    chunk <- fetch_arrow_chunk(res)
+    chunk <- expect_warnings(fetch_arrow_chunk(res), c(
+      "Column `i`: 4 values of type text converted to int64",
+      "Column `i`: 1 value of type text out of the range of int64, NULL is returned",
+      "Column `ib`: 4 values of type blob converted to int64",
+      "Column `ib`: 1 value of type blob out of the range of int64, NULL is returned",
+      "Column `r`: 5 values of type text converted to double",
+      "Column `rb`: 5 values of type blob converted to double"
+    ))
     expect_valid_chunk(chunk)
     expect_equal(
       arrow_formats(chunk),
@@ -334,7 +396,11 @@ test_that("a UTF-16 database gives text as UTF-8 and blobs as their bytes", {
       "SELECT 0 AS id, 1.5 AS r, 1.5 AS rb UNION ALL",
       "SELECT id, v, CAST(v AS BLOB) FROM w ORDER BY id"
     ))
-    values <- arrow_values(fetch_arrow_chunk(res))
+    chunk <- expect_warnings(fetch_arrow_chunk(res), c(
+      "Column `r`: 5 values of type text converted to double",
+      "Column `rb`: 5 values of type blob converted to double"
+    ))
+    values <- arrow_values(chunk)
     expect_identical(values$r, c(1.5, cast), info = encoding)
     expect_identical(values$rb, c(1.5, cast), info = encoding)
     dbClearResult(res)
@@ -357,7 +423,11 @@ test_that("text and blobs in int64 and double columns as SQLite reads them", {
     con,
     "SELECT i, r FROM t ORDER BY id",
     -1,
-    mixed = TRUE
+    mixed = TRUE,
+    warnings = c(
+      "Column `i`: 6 values of type text, blob converted to int64",
+      "Column `r`: 5 values of type text, blob converted to double"
+    )
   )
   expect_equal(arrow_formats(chunks[[1]]), c(i = "l", r = "g"))
   expect_identical(arrow_values(chunks[[1]])$i, c(1, 2, 3, 4, 0, 1, 0))
@@ -382,7 +452,10 @@ test_that("text and blobs in int64 and double columns as SQLite reads them", {
     "(10, '+9223372036854775808'), (11, char(10) || '+9223372036854775807')"
   ))
   res <- local_arrow_result(con, "SELECT i FROM u ORDER BY id")
-  chunk <- fetch_arrow_chunk(res)
+  chunk <- expect_warnings(fetch_arrow_chunk(res), c(
+    "Column `i`: 5 values of type text converted to int64",
+    "Column `i`: 5 values of type text, blob out of the range of int64, NULL is returned"
+  ))
   expect_valid_chunk(chunk)
   expect_equal(arrow_formats(chunk), c(i = "l"))
   expect_equal(
@@ -415,8 +488,12 @@ test_that("text in an int64 column that a later real widens reads as a real", {
     cast <- sub("column1 AS x", "CAST(column1 AS REAL) AS x", sql)
     expect_identical(dbGetQuery(con, cast)$x, expected[order])
 
+    # Also the text whose leading integer saturated as int64
     res <- local_arrow_result(con, sql)
-    chunk <- fetch_arrow_chunk(res)
+    chunk <- expect_warnings(
+      fetch_arrow_chunk(res),
+      "Column `x`: 4 values of type text, blob converted to double"
+    )
     expect_valid_chunk(chunk)
     expect_equal(arrow_formats(chunk), c(x = "g"))
     expect_identical(arrow_values(chunk)$x, expected[order])
@@ -429,7 +506,11 @@ test_that("text in an int64 column that a later real widens reads as a real", {
     "SELECT column1 AS x FROM (VALUES (1), ('2.5'), (3.5))"
   )
   expect_equal(arrow_formats(fetch_arrow_chunk(res, 1)), c(x = "l"))
-  expect_identical(arrow_values(fetch_arrow_chunk(res))$x, c(2, 3))
+  chunk <- expect_warnings(fetch_arrow_chunk(res), c(
+    "Column `x`: 1 value of type text converted to int64",
+    "Column `x`: 1 value of type real truncated to int64"
+  ))
+  expect_identical(arrow_values(chunk)$x, c(2, 3))
 })
 
 test_that("later chunks convert text, blobs and numbers to the types of the first", {
@@ -449,7 +530,15 @@ test_that("later chunks convert text, blobs and numbers to the types of the firs
   formats <- c(s = "u", b = "z", t = "u", z = "z", i = "l", r = "g", n = "n")
   expect_equal(arrow_formats(first), formats)
 
-  rest <- fetch_arrow_chunk(res)
+  rest <- expect_warnings(fetch_arrow_chunk(res), c(
+    "Column `s`: 3 values of type integer, real, blob converted to utf8",
+    "Column `b`: 3 values of type integer, text converted to binary",
+    "Column `t`: 1 value of type blob converted to utf8",
+    "Column `z`: 2 values of type real, text converted to binary",
+    "Column `i`: 3 values of type text, blob converted to int64",
+    "Column `r`: 3 values of type text, blob converted to double",
+    "Column `n`: 3 values of type integer, text, blob in a column of the null type, NULL is returned"
+  ))
   expect_valid_chunk(rest)
   expect_equal(arrow_formats(rest), formats)
   expect_identical(
@@ -525,13 +614,39 @@ test_that("mixed storage classes across chunks agree with dbFetch()", {
   ))
 
   # dbFetch() types each fetch by its first values, which are text and blobs
-  # at the start of each chunk here, so that both read the others as text
-  for (ns in list(-1, c(2, 2, 2, -1), c(4, -1), c(2, 4, 3))) {
+  # at the start of each chunk here, so that both read the others as text;
+  # each chunk warns about its own values
+  s <- "Column `s`: %s converted to utf8"
+  b <- "Column `b`: %s converted to binary"
+  ns <- list(-1, c(2, 2, 2, -1), c(4, -1), c(2, 4, 3))
+  warnings <- list(
+    c(
+      sprintf(s, "3 values of type integer, real, blob"),
+      sprintf(b, "3 values of type integer, real, text")
+    ),
+    c(
+      sprintf(s, "1 value of type integer"), sprintf(b, "1 value of type text"),
+      sprintf(s, "1 value of type blob"), sprintf(b, "1 value of type real"),
+      sprintf(s, "1 value of type real"), sprintf(b, "1 value of type integer")
+    ),
+    c(
+      sprintf(s, "2 values of type integer, blob"),
+      sprintf(b, "2 values of type real, text"),
+      sprintf(s, "1 value of type real"), sprintf(b, "1 value of type integer")
+    ),
+    c(
+      sprintf(s, "1 value of type integer"), sprintf(b, "1 value of type text"),
+      sprintf(s, "2 values of type real, blob"),
+      sprintf(b, "2 values of type integer, real")
+    )
+  )
+  for (i in seq_along(ns)) {
     chunks <- expect_same_chunks(
       con,
       "SELECT s, b FROM t ORDER BY id",
-      ns,
-      mixed = TRUE
+      ns[[i]],
+      mixed = TRUE,
+      warnings = warnings[[i]]
     )
     for (chunk in chunks) {
       expect_equal(arrow_formats(chunk), c(s = "u", b = "z"))
@@ -583,11 +698,15 @@ test_that("running out of memory while reading a real fails the chunk at once", 
     expect_equal(fetch_arrow_chunk(res, 1)$length, 1L)
     local({
       local_sqlite_heap_limit(6e6)
-      expect_identical(
-        arrow_values(fetch_arrow_chunk(res, 1))$x,
-        2.5,
-        info = value
+      chunk <- expect_warnings(
+        fetch_arrow_chunk(res, 1),
+        if (value == "s") {
+          "Column `x`: 1 value of type text converted to double"
+        } else {
+          "Column `x`: 1 value of type blob converted to double"
+        }
       )
+      expect_identical(arrow_values(chunk)$x, 2.5, info = value)
     })
     dbClearResult(res)
   }
@@ -613,7 +732,11 @@ test_that("running out of memory while reading a real fails the chunk at once", 
   res <- local_arrow_result(con, sql)
   local({
     local_sqlite_heap_limit(16e6)
-    expect_identical(arrow_values(fetch_arrow_chunk(res, 2))$x, c(1, 2))
+    chunk <- expect_warnings(
+      fetch_arrow_chunk(res, 2),
+      "Column `x`: 1 value of type text converted to int64"
+    )
+    expect_identical(arrow_values(chunk)$x, c(1, 2))
   })
   dbClearResult(res)
 
@@ -625,7 +748,11 @@ test_that("running out of memory while reading a real fails the chunk at once", 
   expect_equal(fetch_arrow_chunk(res, 1)$length, 1L)
   local({
     local_sqlite_heap_limit(16e6)
-    expect_identical(arrow_values(fetch_arrow_chunk(res, 1))$x, 0)
+    chunk <- expect_warnings(
+      fetch_arrow_chunk(res, 1),
+      "Column `x`: 1 value of type blob converted to double"
+    )
+    expect_identical(arrow_values(chunk)$x, 0)
   })
   expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 2L)
@@ -656,11 +783,15 @@ test_that("an earlier failure on the connection neither fails nor hides reading 
         local_sqlite_heap_limit(10)
         expect_error(sqliteCopyDatabase(src, con), "out of memory", info = info)
       })
-      expect_identical(
-        arrow_values(fetch_arrow_chunk(res))$x,
-        c(2.5, 2.5),
-        info = info
+      chunk <- expect_warnings(
+        fetch_arrow_chunk(res),
+        if (value == "'2.5'") {
+          "Column `x`: 2 values of type text converted to double"
+        } else {
+          "Column `x`: 2 values of type blob converted to double"
+        }
       )
+      expect_identical(arrow_values(chunk)$x, c(2.5, 2.5), info = info)
       expect_true(dbHasCompleted(res))
       expect_equal(dbGetRowCount(res), 3L)
       dbClearResult(res)

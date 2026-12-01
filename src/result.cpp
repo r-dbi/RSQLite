@@ -175,8 +175,60 @@ cpp11::sexp arrow_owning_xptr(const char* cls) {
 
 }  // namespace
 
+// The storage classes of a bit set of ArrowCoercion, as SQLite names them
+static std::string format_storage_classes(const unsigned classes) {
+  static const char* const names[] = { "integer", "real", "text", "blob" };
+  std::string out;
+  for (int type = SQLITE_INTEGER; type <= SQLITE_BLOB; ++type) {
+    if (classes & (1u << type)) {
+      if (!out.empty()) {
+        out += ", ";
+      }
+      out += names[type - SQLITE_INTEGER];
+    }
+  }
+  return out;
+}
+
+// The values of a chunk that the column types changed, for warn_coercions(),
+// as a list of the vectors `column`, `type`, `kind`, `classes` and `count`
+// with one element for each column and kind; NULL if there are none
+static cpp11::sexp coercions_as_list(const std::vector<ArrowCoercion>& coercions
+) {
+  if (coercions.empty()) {
+    return R_NilValue;
+  }
+  static const char* const kinds[CK_COUNT] = { "converted",    "rounded",
+                                               "truncated",    "out_of_range",
+                                               "invalid_utf8", "unparsable",
+                                               "null_type" };
+  const R_xlen_t n = static_cast<R_xlen_t>(coercions.size());
+  cpp11::writable::strings column(n), type(n), kind(n), classes(n);
+  cpp11::writable::doubles count(n);
+  for (R_xlen_t i = 0; i < n; ++i) {
+    const ArrowCoercion& entry = coercions[static_cast<size_t>(i)];
+    column[i] = entry.column;
+    type[i] = entry.type;
+    kind[i] = kinds[entry.kind];
+    classes[i] = format_storage_classes(entry.classes);
+    // Exact up to 2^53
+    count[i] = static_cast<double>(entry.count);
+  }
+
+  using namespace cpp11::literals;
+  return cpp11::writable::list({ "column"_nm = column,
+                                 "type"_nm = type,
+                                 "kind"_nm = kind,
+                                 "classes"_nm = classes,
+                                 "count"_nm = count });
+}
+
 // At most `n` rows, all of them for -1, as a nanoarrow_array of a struct type,
-// see SqliteArrowChunkSink.h.
+// see SqliteArrowChunkSink.h, in the element `chunk` of a list,
+// and the values that the column types changed in its element `coercions`,
+// see coercions_as_list().
+// fetch_arrow_chunk_warn() in R warns about them, once the fetch has returned:
+// a handler of the warnings finds the result as the fetch left it, not busy.
 // Internal for now: no DBI method calls it yet.
 // Its SQLite error has no `rows` field, see SqliteArrowChunkSink.h.
 [[cpp11::register]]
@@ -195,11 +247,18 @@ SEXP result_fetch_arrow_chunk(DbResult* res, const int n) {
     static_cast<struct ArrowArray*>(R_ExternalPtrAddr(array_xptr));
   struct ArrowSchema* schema =
     static_cast<struct ArrowSchema*>(R_ExternalPtrAddr(schema_xptr));
-  with_sqlite_errors([&] { res->fetch_arrow_chunk(array, schema, n); });
+  std::vector<ArrowCoercion> coercions;
+  with_sqlite_errors([&] {
+    res->fetch_arrow_chunk(array, schema, n, coercions);
+  });
   // The schema of a nanoarrow_array lives in the tag of its external pointer,
   // which keeps it alive as long as the array
   R_SetExternalPtrTag(array_xptr, schema_xptr);
-  return array_xptr;
+
+  using namespace cpp11::literals;
+  return cpp11::writable::list(
+    { "chunk"_nm = array_xptr, "coercions"_nm = coercions_as_list(coercions) }
+  );
 }
 
 [[cpp11::register]]

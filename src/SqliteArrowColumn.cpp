@@ -5,8 +5,14 @@
 #include "utf8.h"
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <stdexcept>
+
+// Whether a double holds `value` exactly, as it does up to 2^53 in magnitude
+static bool double_holds(const int64_t value) {
+  const double real = static_cast<double>(value);
+  // 2^63 is beyond int64, and casting it back would be undefined
+  return real < 9223372036854775808.0 && static_cast<int64_t>(real) == value;
+}
 
 SqliteArrowColumn::SqliteArrowColumn(
   sqlite3_stmt* stmt_,
@@ -59,11 +65,20 @@ void SqliteArrowColumn::append() {
 }
 
 void SqliteArrowColumn::finish() {
-  if (kind != AK_UNDECIDED) {
-    return;
+  if (kind == AK_UNDECIDED) {
+    // Every value of the chunk was NULL, also in a chunk of no rows
+    start(kind_from_decltype());
   }
-  // Every value of the chunk was NULL, also in a chunk of no rows
-  start(kind_from_decltype());
+  // The text and blobs of an int64 column that no real widened
+  for (std::vector<TextReal>::const_iterator it = text_reals.begin();
+       it != text_reals.end();
+       ++it) {
+    coercions.record(
+      it->fits ? CK_CONVERTED : CK_OUT_OF_RANGE,
+      it->column_type
+    );
+  }
+  std::vector<TextReal>().swap(text_reals);
 }
 
 void SqliteArrowColumn::set_schema(struct ArrowSchema* schema) const {
@@ -116,6 +131,11 @@ void SqliteArrowColumn::set_schema(struct ArrowSchema* schema) const {
 
 void SqliteArrowColumn::move_to(struct ArrowArray* out) {
   array.move(out);
+}
+
+void SqliteArrowColumn::append_coercions(std::vector<ArrowCoercion>& out
+) const {
+  coercions.append_to(out, name, type_name());
 }
 
 // Privates ////////////////////////////////////////////////////////////////////
@@ -195,7 +215,18 @@ void SqliteArrowColumn::append_value(const int column_type) {
 
   case AK_DOUBLE:
     // Integers become the nearest double, text and blobs their leading real
-    append_double(value_real(column_type));
+    if (column_type == SQLITE_INTEGER) {
+      const int64_t value = sqlite3_column_int64(stmt, j);
+      if (!double_holds(value)) {
+        coercions.record(CK_ROUNDED, column_type);
+      }
+      append_double(static_cast<double>(value));
+    } else {
+      if (column_type != SQLITE_FLOAT) {
+        coercions.record(CK_CONVERTED, column_type);
+      }
+      append_double(value_real(column_type));
+    }
     break;
 
   case AK_STRING:
@@ -213,6 +244,7 @@ void SqliteArrowColumn::append_value(const int column_type) {
     break;
 
   case AK_NA:
+    coercions.record(CK_NULL_TYPE, column_type);
     append_null();
     break;
 
@@ -238,14 +270,16 @@ void SqliteArrowColumn::append_int64(const int column_type) {
   bool fits = true;
   if (column_type != SQLITE_INTEGER) {
     fits = leading_integer_fits(value);
-    if (!fixed) {
+    if (fixed) {
+      coercions.record(fits ? CK_CONVERTED : CK_OUT_OF_RANGE, column_type);
+    } else {
       // The reading as a real, for a real that may widen the column later
-      // in this chunk, where it differs from the reading as an integer
-      const double real = value_real(column_type);
-      const double integer = static_cast<double>(value);
-      if (!fits || std::memcmp(&real, &integer, sizeof(double)) != 0) {
-        text_reals.push_back(std::make_pair(array->length, real));
-      }
+      // in this chunk; recorded once the type is final, see finish()
+      const TextReal text = { array->length,
+                              value_real(column_type),
+                              column_type,
+                              fits };
+      text_reals.push_back(text);
     }
   }
 
@@ -292,8 +326,12 @@ void SqliteArrowColumn::append_bytes(const int column_type) {
         bytes.data.as_char,
         static_cast<size_t>(bytes.size_bytes)
       )) {
+    coercions.record(CK_INVALID_UTF8, column_type);
     append_null();
     return;
+  }
+  if (column_type != (kind == AK_STRING ? SQLITE_TEXT : SQLITE_BLOB)) {
+    coercions.record(CK_CONVERTED, column_type);
   }
 
   // The data of the chunk so far, which the 32-bit offsets address
@@ -336,6 +374,13 @@ void SqliteArrowColumn::append_date(const int column_type) {
   }
 
   if (!ok) {
+    // Numbers fail by their range, text and blobs by their parsing
+    coercions.record(
+      (column_type == SQLITE_INTEGER || column_type == SQLITE_FLOAT)
+        ? CK_OUT_OF_RANGE
+        : CK_UNPARSABLE,
+      column_type
+    );
     append_null();
     return;
   }
@@ -396,6 +441,8 @@ void SqliteArrowColumn::append_time(const int column_type) {
 
   int64_t micros = 0;
   bool ok = false;
+  // False for text that doesn't parse and for a blob
+  bool parsed = true;
   if (column_type == SQLITE_INTEGER) {
     const int64_t seconds = sqlite3_column_int64(stmt, j);
     ok = seconds >= -INT64_MAX / 1000000 && seconds <= INT64_MAX / 1000000;
@@ -415,17 +462,18 @@ void SqliteArrowColumn::append_time(const int column_type) {
     }
   } else if (column_type == SQLITE_TEXT) {
     const char* text = value_text();
-    SqliteColumnDataSource::ParsedTime parsed;
+    SqliteColumnDataSource::ParsedTime parsed_time;
     ok = (kind == AK_TIMESTAMP)
-           ? SqliteColumnDataSource::parse_datetime_local(text, parsed)
-           : SqliteColumnDataSource::parse_time(text, parsed);
+           ? SqliteColumnDataSource::parse_datetime_local(text, parsed_time)
+           : SqliteColumnDataSource::parse_time(text, parsed_time);
+    parsed = ok;
     if (ok) {
       // A timestamp of the years 1400 to 9999 and a time of day with an offset
       // of at most 14 hours stay far from the limits of int64
-      micros = parsed.micros;
-      if (parsed.has_offset) {
+      micros = parsed_time.micros;
+      if (parsed_time.has_offset) {
         // A time east of UTC is ahead of it
-        micros -= static_cast<int64_t>(parsed.offset_secs) * 1000000;
+        micros -= static_cast<int64_t>(parsed_time.offset_secs) * 1000000;
         if (kind == AK_TIME64) {
           micros %= day;
           if (micros < 0) {
@@ -434,12 +482,15 @@ void SqliteArrowColumn::append_time(const int column_type) {
         }
       }
     }
+  } else {
+    parsed = false;
   }
 
   if (kind == AK_TIME64) {
     ok = ok && micros >= 0 && micros < day;
   }
   if (!ok) {
+    coercions.record(parsed ? CK_OUT_OF_RANGE : CK_UNPARSABLE, column_type);
     append_null();
     return;
   }
@@ -472,8 +523,12 @@ void SqliteArrowColumn::append_truncated(const double value) {
   const double max = 9223372036854775808.0;
   const double truncated = std::trunc(value);
   if (!(truncated >= min && truncated < max)) {
+    coercions.record(CK_OUT_OF_RANGE, SQLITE_FLOAT);
     append_null();
     return;
+  }
+  if (truncated != value) {
+    coercions.record(CK_TRUNCATED, SQLITE_FLOAT);
   }
   check_arrow(
     ArrowArrayAppendInt(array.get(), static_cast<int64_t>(truncated)),
@@ -560,7 +615,7 @@ double SqliteArrowColumn::value_real(const int column_type) const {
 
 // Rebuilds the int64 array of the chunk so far as a double array,
 // with the nearest double of each integer,
-// and the reading as a real of text and blobs where it differs
+// and the reading as a real of text and blobs
 void SqliteArrowColumn::promote_to_double() {
   nanoarrow::UniqueArray ints;
   array.move(ints.get());
@@ -572,19 +627,48 @@ void SqliteArrowColumn::promote_to_double() {
 
   start(AK_DOUBLE);
   check_arrow(ArrowArrayReserve(array.get(), n), "Can't allocate Arrow array");
-  std::vector<std::pair<int64_t, double> >::const_iterator text =
-    text_reals.begin();
+  std::vector<TextReal>::const_iterator text = text_reals.begin();
   for (int64_t i = 0; i < n; ++i) {
-    if (text != text_reals.end() && text->first == i) {
-      append_double((text++)->second);
+    if (text != text_reals.end() && text->row == i) {
+      // Also text whose leading integer would have saturated
+      coercions.record(CK_CONVERTED, text->column_type);
+      append_double((text++)->real);
     } else if (has_nulls && !ArrowBitGet(validity->buffer.data, i)) {
       append_null();
     } else {
+      if (!double_holds(values[i])) {
+        coercions.record(CK_ROUNDED, SQLITE_INTEGER);
+      }
       append_double(static_cast<double>(values[i]));
     }
   }
   // Read only while the type is int64
-  std::vector<std::pair<int64_t, double> >().swap(text_reals);
+  std::vector<TextReal>().swap(text_reals);
+}
+
+// The Arrow type as the warnings about the values name it
+const char* SqliteArrowColumn::type_name() const {
+  switch (kind) {
+  case AK_NA:
+    return "null";
+  case AK_INT64:
+    return "int64";
+  case AK_DOUBLE:
+    return "double";
+  case AK_STRING:
+    return "utf8";
+  case AK_BINARY:
+    return "binary";
+  case AK_DATE32:
+    return "date32";
+  case AK_TIME64:
+    return "time64[us]";
+  case AK_TIMESTAMP:
+    return "timestamp[us, UTC]";
+  case AK_UNDECIDED:
+  default:
+    throw std::runtime_error("Internal error: Arrow type not decided.");
+  }
 }
 
 void SqliteArrowColumn::stop_out_of_memory() const {

@@ -7,6 +7,7 @@
 #include <boost/shared_ptr.hpp>
 #include "sqlite3-cpp.h"
 #include "DbColumnDataType.h"
+#include "SqliteArrowCoercion.h"
 #include "SqliteArrowKind.h"
 
 class DbConnection;
@@ -94,11 +95,13 @@ public:
   void bind(const cpp11::list& params);
   cpp11::list fetch(const int n_max);
   // Fetches at most `n_max` rows, all of them if negative,
-  // into a struct array and its schema, see SqliteArrowChunkSink.h
+  // into a struct array and its schema, see SqliteArrowChunkSink.h,
+  // and appends the values that the column types changed to `coercions`
   void fetch_arrow_chunk(
     struct ArrowArray* array,
     struct ArrowSchema* schema,
-    int64_t n_max
+    int64_t n_max,
+    std::vector<ArrowCoercion>& coercions
   );
   // Reads rows into `sink` until it has enough or the result is complete,
   // see SqliteRowSink.h

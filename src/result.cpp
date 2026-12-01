@@ -724,7 +724,8 @@ cpp11::logicals arrow_schema_can_bind(SEXP schema_xptr) {
   std::vector<bool> can_bind(n);
   with_sqlite_errors([&] {
     for (R_xlen_t k = 0; k < n; ++k) {
-      can_bind[k] = SqliteArrowParamSource::can_bind_column(schema->children[k]);
+      can_bind[k] =
+        SqliteArrowParamSource::can_bind_column(schema->children[k]);
     }
   });
   cpp11::writable::logicals out(n);

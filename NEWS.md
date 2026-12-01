@@ -12,7 +12,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   Their messages are unchanged, see `?"RSQLite-conditions"` (#943).
 
 - `dbSendQueryArrow()`, `dbFetchArrow()`, `dbFetchArrowChunk()`, `dbGetQueryArrow()` and `dbBindArrow()` have RSQLite's own methods,
-  which read rows into Arrow arrays and bind Arrow streams directly instead of converting data frames, see `?"SQLiteResultArrow-class"` (#PR).
+  which read rows into Arrow arrays and bind Arrow streams directly instead of converting data frames, see `?"SQLiteResultArrow-class"` (#981).
   Integer columns are int64, which nanoarrow converts to double, real columns double, text utf8 and blobs binary,
   and with `extended_types = TRUE` dates, times and timestamps have Arrow's temporal types.
   A value that its column's type changes raises a warning, as in `dbFetch()`.

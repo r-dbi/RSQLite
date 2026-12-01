@@ -77,3 +77,11 @@ test_that("sqliteCopyDatabase() fails for a closed source connection", {
 
   expect_match(out, "Invalid or closed connection")
 })
+
+test_that("sqliteCopyDatabase() fails for a closed target connection", {
+  from <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(from))
+  to <- dbConnect(SQLite(), ":memory:")
+  dbDisconnect(to)
+  expect_error(sqliteCopyDatabase(from, to), "Invalid or closed connection")
+})

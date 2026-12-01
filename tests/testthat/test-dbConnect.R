@@ -291,7 +291,7 @@ test_that("internal connection functions refuse a pointer that isn't a connectio
   expect_false(out$null$valid)
   expect_equal(out$null$release, "Already disconnected")
   for (call in setdiff(names(out$null), c("valid", "release"))) {
-    expect_match(out$null[[call]], "Invalid connection", info = call)
+    expect_match(out$null[[call]], "Invalid or closed connection", info = call)
   }
 })
 
@@ -313,5 +313,18 @@ test_that("an untagged pointer that holds NULL is a closed connection", {
   con <- new("SQLiteConnection")
   expect_false(dbIsValid(con))
   expect_warning(expect_true(dbDisconnect(con)), "Already disconnected")
-  expect_error(dbGetQuery(con, "SELECT 1"), "Invalid connection")
+  expect_error(dbGetQuery(con, "SELECT 1"), "Invalid or closed connection")
+
+  untagged <- new("SQLiteConnection", ptr = new("externalptr"))
+  restored <- unserialize(serialize(untagged, NULL))
+  expect_false(dbIsValid(restored))
+  expect_warning(expect_true(dbDisconnect(restored)), "Already disconnected")
+  expect_error(dbGetQuery(restored, "SELECT 1"), "Invalid or closed connection")
+  expect_error(sqliteIsTransacting(restored), "Invalid or closed connection")
+})
+
+test_that("initExtension() fails for a closed connection", {
+  con <- dbConnect(SQLite(), ":memory:")
+  dbDisconnect(con)
+  expect_error(initExtension(con, "math"), "Invalid or closed connection")
 })

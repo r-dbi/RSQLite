@@ -130,6 +130,13 @@ extern "C" SEXP _RSQLite_result_fetch(SEXP res, SEXP n) {
   END_CPP11
 }
 // result.cpp
+SEXP result_take_thread_coercions(SEXP res);
+extern "C" SEXP _RSQLite_result_take_thread_coercions(SEXP res) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(result_take_thread_coercions(cpp11::as_cpp<cpp11::decay_t<SEXP>>(res)));
+  END_CPP11
+}
+// result.cpp
 SEXP result_fetch_arrow_chunk(SEXP res, const int n, SEXP schema_xptr);
 extern "C" SEXP _RSQLite_result_fetch_arrow_chunk(SEXP res, SEXP n, SEXP schema_xptr) {
   BEGIN_CPP11
@@ -350,6 +357,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_result_set_pause_after_rows",       (DL_FUNC) &_RSQLite_result_set_pause_after_rows,       2},
     {"_RSQLite_result_set_rows_affected",          (DL_FUNC) &_RSQLite_result_set_rows_affected,          2},
     {"_RSQLite_result_set_rows_fetched",           (DL_FUNC) &_RSQLite_result_set_rows_fetched,           2},
+    {"_RSQLite_result_take_thread_coercions",      (DL_FUNC) &_RSQLite_result_take_thread_coercions,      1},
     {"_RSQLite_result_valid",                      (DL_FUNC) &_RSQLite_result_valid,                      1},
     {"_RSQLite_rsqliteVersion",                    (DL_FUNC) &_RSQLite_rsqliteVersion,                    0},
     {"_RSQLite_set_busy_handler",                  (DL_FUNC) &_RSQLite_set_busy_handler,                  2},

@@ -191,30 +191,97 @@ test_that("the warnings of a read on another thread reach R's main thread later"
   expect_warnings(dbClearResult(res), converted)
 })
 
-test_that("a read on another thread fails at the next parameter set of dbBind()", {
+test_that("R's main thread binds the next parameter set of a read on another thread", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
+  pending <- stream_error(
+    "EBUSY",
+    "Can't bind the next parameter set on a thread other than R's main thread. R's main thread can read on."
+  )
+  chunk_values <- function(out) {
+    lapply(out$chunks, function(chunk) arrow_values(chunk)$x)
+  }
+
+  # Of dbBind(), whose values are R vectors
   res <- local_arrow_result(con, "SELECT ? AS x")
   dbBind(res, list(1:3))
   stream <- read_arrow_stream(res, 1)
-  failed <- "Can't bind the next parameter set of `dbBind()` on a thread other than R's main thread: read the result there."
-
   out <- stream_on_thread(stream, "read")
-  expect_identical(out$code, arrow_stream_error_codes()[["EIO"]])
-  expect_identical(out$message, failed)
-  expect_error(stream$get_next(), stream_error("EIO", failed), fixed = TRUE)
-
-  # Not those of an Arrow stream, see bind_arrow_stream()
-  dbClearResult(res)
-  res <- local_arrow_result(con, "SELECT $x AS x")
-  bind_arrow_stream(res, nanoarrow::as_nanoarrow_array_stream(data.frame(x = 1:3)))
-  stream <- read_arrow_stream(res, 1)
+  expect_identical(paste0("[", out$code, "] ", out$message), pending)
+  expect_identical(chunk_values(out), list(1))
+  expect_identical(arrow_values(stream$get_next())$x, 2)
   out <- stream_on_thread(stream, "read")
   expect_identical(out$code, 0L)
+  expect_identical(chunk_values(out), list(3))
+  dbClearResult(res)
+
+  # Of an Arrow stream, whose next array, also its end, R's main thread reads,
+  # see bind_arrow_stream()
+  res <- local_arrow_result(con, "SELECT $x AS x")
+  bind_arrow_stream(res, nanoarrow::as_nanoarrow_array_stream(data.frame(x = 1:3)))
+  stream <- read_arrow_stream(res, 2)
+  out <- stream_on_thread(stream, "read")
+  expect_identical(paste0("[", out$code, "] ", out$message), pending)
+  expect_identical(chunk_values(out), list(c(1, 2), 3))
+  expect_error(stream$get_next(), NA)
+  expect_null(stream$get_next())
+})
+
+test_that("a read on another thread needs a connection with SQLite's mutex", {
+  skip_if_not_installed("nanoarrow")
+  # SQLITE_OPEN_NOMUTEX
+  con <- local_arrow_con(flags = bitwOr(SQLITE_RWC, 0x00008000L))
+  res <- local_arrow_result(con, "SELECT 1 AS x UNION ALL SELECT 2")
+  stream <- read_arrow_stream(res, 1)
+
+  out <- stream_on_thread(stream, "read")
+  expect_identical(out$code, arrow_stream_error_codes()[["EINVAL"]])
   expect_identical(
-    unlist(lapply(out$chunks, function(chunk) arrow_values(chunk)$x)),
-    c(1, 2, 3)
+    out$message,
+    "Can't read an Arrow stream on a thread other than R's main thread with an SQLite or a connection without its mutex."
   )
+  # Not for good
+  expect_identical(arrow_values(stream$get_next())$x, 1)
+})
+
+test_that("a handler of the warnings of a read on another thread may clear the result", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (id INTEGER, x)")
+  dbExecute(con, "INSERT INTO t VALUES (1, 1), (2, 'a'), (3, 3), (4, 'b')")
+  calls <- list(
+    rowcount = function(res) dbGetRowCount(res),
+    affected = function(res) dbGetRowsAffected(res),
+    completed = function(res) dbHasCompleted(res),
+    fetch = function(res) dbFetch(res),
+    bind = function(res) dbBind(res, list()),
+    colinfo = function(res) dbColumnInfo(res),
+    chunk = function(res) fetch_arrow_chunk(res, 2L),
+    stream = function(res) read_arrow_stream(res, 2),
+    clear = function(res) dbClearResult(res)
+  )
+  for (call in names(calls)) {
+    res <- dbSendQuery(con, "SELECT x FROM t ORDER BY id")
+    stream <- read_arrow_stream(res, 2)
+    expect_identical(stream_on_thread(stream, "get_next")$code, 0L)
+    cleared <- 0
+    value <- withCallingHandlers(
+      tryCatch(calls[[call]](res), error = conditionMessage),
+      warning = function(w) {
+        cleared <<- cleared + 1
+        dbClearResult(res)
+        invokeRestart("muffleWarning")
+      }
+    )
+    expect_identical(cleared, 1)
+    expect_false(dbIsValid(res))
+    if (call == "clear") {
+      expect_true(value)
+    } else {
+      expect_identical(value, "Invalid result set")
+    }
+    stream$release()
+  }
 })
 
 test_that("a stream released on another thread holds its result until R's main thread drops it", {
@@ -257,10 +324,15 @@ test_that("a stream released on another thread holds its result until R's main t
   for (drop in names(drops)) {
     spare_res <- dbSendQuery(mem, "SELECT 1 AS y")
     spare <- read_arrow_stream(spare_res)
+    # Disconnected, and collected with the result:
+    # only the stream holds them, and the database stays open
+    stream_con <- dbConnect(SQLite(), path)
     stream <- read_arrow_stream(
-      dbSendQuery(dbConnect(SQLite(), path), "SELECT x FROM t WHERE x > 0 ORDER BY x"),
+      dbSendQuery(stream_con, "SELECT x FROM t WHERE x > 0 ORDER BY x"),
       1
     )
+    expect_warning(dbDisconnect(stream_con), "There are 1 result in use")
+    rm(stream_con)
     gc()
     expect_identical(arrow_values(stream$get_next())$x, 1)
     expect_false(writes())

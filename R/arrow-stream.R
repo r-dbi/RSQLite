@@ -26,6 +26,7 @@ read_arrow_stream <- function(res, n = 65536L, schema = NULL) {
   ) {
     rlang::abort("`n` must be a positive whole number, or -1 for all rows.")
   }
+  flush_thread_warnings(res@ptr)
   result_create_arrow_stream(res@ptr, as.integer(n), schema)
 }
 

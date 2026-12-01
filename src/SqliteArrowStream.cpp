@@ -72,21 +72,24 @@
 //   the stream's next call there with the warnings of its chunk,
 //   or before the next call of R on the result,
 //   such as dbFetch(), dbBind(), dbHasCompleted() or dbClearResult(),
-//   see raise_thread_coercions() in result.cpp.
+//   see flush_thread_warnings() in R.
 //   They are lost if neither comes, as when R no longer holds the result.
 // - Interrupts aren't checked, see SqliteResultImpl::check_interrupt(),
 //   an R busy handler isn't called, so that a locked database fails the read
 //   at once, see DbConnection::busy_callback_helper(),
-//   and the second parameter set of dbBind() fails the read,
-//   see SqliteResultImpl::bind_row();
-//   those of an Arrow stream don't, whose stream is read there,
-//   see call_stream() in SqliteParamSource.cpp.
+//   and a parameter set whose values are R objects, as from dbBind(),
+//   or that needs the next array of an Arrow stream of parameters,
+//   which may call R, isn't bound there:
+//   the call fails with EBUSY, and R's main thread reads on,
+//   see SqliteResultImpl::step_done().
 // - The share of the result that a stream drops there goes to R's main thread,
 //   which drops it later, see drop_share():
 //   the last share frees the statement and its R parameters,
 //   and may close the connection, which releases its R busy handler.
 // SQLite is called on the connection that R's main thread uses meanwhile,
-// so the read needs SQLite's serialized mode, see check_thread_safe().
+// so the read needs SQLite's serialized mode, see check_thread_safe(),
+// and steps hold the connection's mutex until their error is read,
+// see SqliteResultImpl::step_run().
 
 namespace {
 
@@ -98,7 +101,7 @@ const char* const busy_error =
   "as from a warning handler or on another thread.";
 const char* const thread_safe_error =
   "Can't read an Arrow stream on a thread other than R's main thread "
-  "with an SQLite that isn't thread-safe.";
+  "with an SQLite or a connection without its mutex.";
 
 const char* const cleared_error =
   "Can't read an Arrow stream after its result has been cleared.";
@@ -188,26 +191,37 @@ std::mutex deferred_mutex;
 std::vector<DeferredShare> deferred_shares;
 
 // Drops the stream's share of its result on R's main thread,
-// or hands it to R's main thread from another one
-void drop_share(StreamState* state) {
+// or hands it to R's main thread from another one.
+// Throws nothing, as release() can't:
+// returns false if the share couldn't be handed over,
+// as when memory runs out, and the stream keeps it then.
+bool drop_share(StreamState* state) noexcept {
   if (on_main_thread()) {
     state->drop_result();
-    return;
+    return true;
   }
   if (!state->result) {
-    return;
+    return true;
   }
-  DeferredShare share = { DbResultPtr(), state->execution };
-  std::lock_guard<std::mutex> lock(deferred_mutex);
-  deferred_shares.push_back(share);
-  deferred_shares.back().result.swap(state->result);
+  try {
+    DeferredShare share = { DbResultPtr(), state->execution };
+    std::lock_guard<std::mutex> lock(deferred_mutex);
+    deferred_shares.push_back(share);
+    deferred_shares.back().result.swap(state->result);
+    return true;
+  } catch (...) {
+    return false;
+  }
 }
 
 // Deletes a stream that has been released, after a callback or by release(),
-// see run_callback(): on another thread, it hands its share to R's main thread
-void dispose(StreamState* state) {
-  drop_share(state);
-  delete state;
+// see run_callback(): on another thread, it hands its share to R's main thread.
+// A stream whose share couldn't be handed over is leaked with it,
+// rather than drop it on that thread.
+void dispose(StreamState* state) noexcept {
+  if (drop_share(state)) {
+    delete state;
+  }
 }
 
 // The stream of the last call on this thread that run_callback() refused
@@ -243,6 +257,8 @@ void fetch_chunk(StreamState* state, DbResult* result) {
     );
   } catch (const ArrowFetchInterrupted& e) {
     throw StreamError(EINTR, e.what());
+  } catch (const ArrowFetchNeedsMainThread& e) {
+    throw StreamError(EBUSY, e.what());
   } catch (const cpp11::unwind_exception&) {
     // Such as an R error of a busy handler
     throw StreamError(EIO, condition_error);
@@ -421,11 +437,13 @@ void get_next_impl(StreamState* state, struct ArrowArray* out) {
 
 // SQLite is called on the connection that R's main thread may use meanwhile,
 // as for other results: this needs SQLite's serialized mode,
-// which the bundled SQLite is built with.
+// which the bundled SQLite is built with,
+// on a connection opened without SQLITE_OPEN_NOMUTEX,
+// see SqliteResultImpl::serialized().
 // Without it, a read on another thread fails, but not for good:
 // R's main thread can read on.
-void check_thread_safe() {
-  if (!on_main_thread() && sqlite3_threadsafe() != 1) {
+void check_thread_safe(const DbResult& result) {
+  if (!on_main_thread() && !result.serialized()) {
     throw StreamError(EINVAL, thread_safe_error, false);
   }
 }
@@ -469,12 +487,12 @@ int run_callback(StreamState* state, F&& body) {
   int code = EIO;
   bool final = true;
   try {
-    check_thread_safe();
     // A share, which the Hold needs while it lives
     DbResultPtr held = state->result;
     std::unique_ptr<DbResult::Hold> hold;
     if (held) {
       hold.reset(new DbResult::Hold(*held));
+      check_thread_safe(*held);
     }
     body();
     code = NANOARROW_OK;
@@ -554,6 +572,8 @@ const char* stream_get_last_error(struct ArrowArrayStream* stream) {
 // During a callback, from a handler of a warning that it raised
 // or on another thread, the callback goes on with the state
 // and deletes it once it returns, see run_callback().
+// A release() that races the start of a call on another thread isn't caught:
+// the Arrow C stream interface forbids concurrent calls of one stream.
 // The callback holds the result until then.
 // On another thread, the stream's share of its result goes to R's main thread,
 // see drop_share().
@@ -583,7 +603,11 @@ bool on_main_thread() {
 }
 
 // Called by the stream's callbacks on R's main thread, by the creation
-// of a stream, by dbClearResult() and dbDisconnect(), and on unloading.
+// of a stream, by R's calls on a result, see flush_thread_warnings() in R,
+// by dbClearResult() and dbDisconnect(), by the finalizer of a result,
+// and on unloading.
+// Until then, a share dropped on another thread keeps its statement,
+// and with it a read lock, unless the stream has ended.
 // Drops each share as drop_result() does.
 void release_deferred_arrow_streams() {
   std::vector<DeferredShare> shares;
@@ -600,6 +624,7 @@ void release_deferred_arrow_streams() {
 // Before the code that deletes them goes away
 extern "C" attribute_visible void R_unload_RSQLite(DllInfo* dll) {
   (void)dll;
+  join_stream_thread_for_tests();
   release_deferred_arrow_streams();
 }
 

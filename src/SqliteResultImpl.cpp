@@ -44,6 +44,7 @@ SqliteResultImpl::SqliteResultImpl(
       with_alt_types_(conn_->with_alt_types()),
       check_utf8_(conn_->check_utf8()),
       error_kept_(false),
+      bind_pending_(false),
       kept_error_code_(SQLITE_OK),
       fetch_kind_(FK_NONE),
       in_arrow_fetch_(false),
@@ -130,6 +131,7 @@ sqlite3_stmt* SqliteResultImpl::prepare(sqlite3* conn, const std::string& sql) {
 
 void SqliteResultImpl::init(bool params_have_rows) {
   ready_ = true;
+  bind_pending_ = false;
   nrows_ = 0;
   complete_ = !params_have_rows;
 }
@@ -373,6 +375,12 @@ int64_t SqliteResultImpl::executions() const {
   return executions_;
 }
 
+// Neither with an SQLite built without its mutexes
+// nor for a connection opened with SQLITE_OPEN_NOMUTEX
+bool SqliteResultImpl::serialized() const {
+  return sqlite3_threadsafe() == 1 && sqlite3_db_mutex(conn) != NULL;
+}
+
 // Raises the failure that ended the execution, if any, see read_into()
 void SqliteResultImpl::raise_arrow_failure() const {
   switch (arrow_failure_) {
@@ -390,6 +398,12 @@ void SqliteResultImpl::raise_arrow_failure() const {
 ArrowFetchInterrupted::ArrowFetchInterrupted()
     : std::runtime_error(
         "An interrupt has ended the Arrow fetches of this result."
+      ) {}
+
+ArrowFetchNeedsMainThread::ArrowFetchNeedsMainThread()
+    : std::runtime_error(
+        "Can't bind the next parameter set on a thread other than "
+        "R's main thread. R's main thread can read on."
       ) {}
 
 void SqliteResultImpl::claim_arrow_fetch(
@@ -491,12 +505,6 @@ cpp11::strings SqliteResultImpl::get_placeholder_names() const {
 bool SqliteResultImpl::bind_row() {
   if (!params_) {
     return false;
-  }
-  if (!on_main_thread() && params_->next_row_calls_r()) {
-    throw std::runtime_error(
-      "Can't bind the next parameter set of `dbBind()` on a thread "
-      "other than R's main thread: read the result there."
-    );
   }
 
   return params_->bind_next_row(stmt);
@@ -600,6 +608,10 @@ void SqliteResultImpl::read_into(SqliteRowSink& sink) {
   std::string error_message;
   int error_code = SQLITE_OK;
   cpp11::sexp error_rows;
+  // Before anything changes, see step_done()
+  if (bind_pending_ && !on_main_thread()) {
+    throw ArrowFetchNeedsMainThread();
+  }
   // No fetch runs inside another, see run_guarded() in DbResult.cpp
   in_arrow_fetch_ = fetch_kind_ == FK_ARROW;
   try {
@@ -611,7 +623,7 @@ void SqliteResultImpl::read_into(SqliteRowSink& sink) {
     // so it is kept and thrown again after.
     // On a thread other than R's main thread, only an Arrow chunk is read,
     // whose sink calls no R, see SqliteArrowChunkSink.h,
-    // and neither do the steps there, see check_interrupt() and bind_row():
+    // and neither do the steps there, see check_interrupt() and step_done():
     // the body runs without cpp11::unwind_protect(), which calls R.
     // The R NULL that the sink returns from finish() calls no R either.
     std::exception_ptr cpp_error;
@@ -624,10 +636,18 @@ void SqliteResultImpl::read_into(SqliteRowSink& sink) {
           failed = true;
           error_message = kept_error_;
           error_code = kept_error_code_;
+        } else if (bind_pending_) {
+          // On R's main thread, see step_done(): as the step would have
+          bind_pending_ = false;
+          if (bind_row()) {
+            step();
+          } else {
+            complete_ = true;
+          }
         }
         const int64_t interrupt_rows = interrupt_interval();
-        while (!failed && !complete_ && sink.remaining() != 0 &&
-               sink.takes_row()) {
+        while (!failed && !complete_ && !bind_pending_ &&
+               sink.remaining() != 0 && sink.takes_row()) {
           sink.append();
           ++n_fetched;
           // For the tests only, see set_interrupt_after_rows()
@@ -752,8 +772,9 @@ void SqliteResultImpl::step() {
     for (unsigned int n = 1;; ++n) {
       // TRUE: the next parameter set is bound
       if (!step_run()) {
-        // On a row, or past the last parameter set
-        if (complete_ || !run_to_end_) {
+        // On a row, past the last parameter set,
+        // or before a set that R's main thread binds, see step_done()
+        if (complete_ || !run_to_end_ || bind_pending_) {
           break;
         }
         rows_dropped_ = true;
@@ -869,20 +890,55 @@ void SqliteResultImpl::read_ahead() {
   }
 }
 
-bool SqliteResultImpl::step_run() {
-  int rc = sqlite3_step(stmt);
+namespace {
 
-  switch (rc) {
-  case SQLITE_DONE:
-    return step_done();
-  case SQLITE_ROW:
-    return false;
-  default:
-    throw SqliteError::from_connection(sqlite3_errmsg(conn), conn, rc);
+// Holds the mutex of a connection, if any, see SqliteResultImpl::step_run()
+class ConnectionMutex {
+  sqlite3_mutex* mutex_;
+
+public:
+  explicit ConnectionMutex(sqlite3* conn) : mutex_(sqlite3_db_mutex(conn)) {
+    sqlite3_mutex_enter(mutex_);
   }
+  ~ConnectionMutex() {
+    sqlite3_mutex_leave(mutex_);
+  }
+};
+
+}  // namespace
+
+// The connection's mutex is held from the step until its error is read,
+// so that a call on the connection on another thread doesn't replace it,
+// as while an Arrow stream is read there, see SqliteArrowStream.cpp.
+// SQLite's mutex is recursive: the step takes it again.
+bool SqliteResultImpl::step_run() {
+  int rc;
+  {
+    ConnectionMutex lock(conn);
+    rc = sqlite3_step(stmt);
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+      throw SqliteError::from_connection(sqlite3_errmsg(conn), conn, rc);
+    }
+  }
+
+  // On a row, or done
+  if (rc == SQLITE_DONE) {
+    return step_done();
+  }
+  return false;
 }
 
+// On a thread other than R's main thread, where an Arrow stream is read,
+// a parameter set whose values are R objects, or that needs the next array
+// of an Arrow stream, which may call R, isn't bound:
+// the fetch ends with the rows read before, and the next one on that thread
+// fails with ArrowFetchNeedsMainThread, see read_into(),
+// until one on R's main thread binds the set and reads on.
 bool SqliteResultImpl::step_done() {
+  if (params_ && !on_main_thread() && params_->next_row_calls_r()) {
+    bind_pending_ = true;
+    return false;
+  }
   bool more_params = bind_row();
 
   if (!more_params) {
@@ -908,7 +964,7 @@ cpp11::list SqliteResultImpl::peek_first_row() {
   // Before a bind, after a failed bind, and after a failed step,
   // the statement is on no row:
   // the kept error is left for the next fetch that reads rows.
-  const bool has_row = ready_ && !complete_ && !error_kept_;
+  const bool has_row = ready_ && !complete_ && !error_kept_ && !bind_pending_;
   return data.peek_data(types_, has_row);
 }
 

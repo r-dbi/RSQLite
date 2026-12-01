@@ -35,6 +35,14 @@ public:
   ArrowFetchInterrupted();
 };
 
+// The error of an Arrow fetch on a thread other than R's main thread
+// that would bind the next parameter set, which only R's main thread can,
+// see SqliteResultImpl::step_done(); not final
+class ArrowFetchNeedsMainThread : public std::runtime_error {
+public:
+  ArrowFetchNeedsMainThread();
+};
+
 // The error of a call that finds the result in use by another one,
 // see DbResult::Hold: on R's main thread, while another thread reads an Arrow
 // stream of the result, or while a fetch or a bind runs, as for a handler;
@@ -164,6 +172,8 @@ public:
     int64_t execution
   );
   int64_t executions() const;
+  // See SqliteResultImpl::serialized(); true once the result is cleared
+  bool serialized() const;
   // For a stream read on another thread, inside its Hold:
   // keeps the values that the column types of a chunk changed,
   // whose warnings R's main thread raises later, see take_thread_coercions()

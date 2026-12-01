@@ -68,6 +68,10 @@ result_fetch <- function(res, n) {
   .Call(`_RSQLite_result_fetch`, res, n)
 }
 
+result_take_thread_coercions <- function(res) {
+  .Call(`_RSQLite_result_take_thread_coercions`, res)
+}
+
 result_fetch_arrow_chunk <- function(res, n, schema_xptr) {
   .Call(`_RSQLite_result_fetch_arrow_chunk`, res, n, schema_xptr)
 }

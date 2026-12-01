@@ -1,6 +1,5 @@
 #include "pch.h"
 #include "SqliteParamSource.h"
-#include "MainThread.h"
 #include "SqliteError.h"
 #include "integer64.h"
 #include "utf8.h"
@@ -192,9 +191,7 @@ namespace {
 // as from a stream implemented in R,
 // becomes a cpp11::unwind_exception, which unwinds the C++ frames
 // and continues at the entry point.
-// On a thread other than R's main thread, where an Arrow stream of the result
-// is read, the callback is called as it is, as cpp11::unwind_protect() calls R:
-// a stream of parameters implemented in R can't be read there.
+// On R's main thread only, see SqliteArrowParamSource::next_row_calls_r().
 template <typename Callback>
 void call_stream(
   struct ArrowArrayStream* stream,
@@ -203,18 +200,13 @@ void call_stream(
 ) {
   int code = 0;
   std::string message;
-  auto call = [&] {
+  cpp11::unwind_protect([&] {
     code = callback();
     if (code != 0) {
       const char* last_error = stream->get_last_error(stream);
       message = last_error != NULL ? last_error : strerror(code);
     }
-  };
-  if (on_main_thread()) {
-    cpp11::unwind_protect(call);
-  } else {
-    call();
-  }
+  });
   if (code != 0) {
     throw SqliteError(std::string(what) + ": " + message, SQLITE_ERROR);
   }
@@ -400,7 +392,7 @@ SqliteArrowParamSource::SqliteArrowParamSource(
   struct ArrowArrayStream* stream_,
   const std::vector<int>& indexes_
 )
-    : indexes(indexes_), i(0), sets(0) {
+    : indexes(indexes_), i(0), sets(0), ended(false) {
   call_stream(
     stream_,
     [&] { return stream_->get_schema(stream_, schema.get()); },
@@ -420,6 +412,9 @@ SqliteArrowParamSource::SqliteArrowParamSource(
 }
 
 bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
+  if (ended) {
+    return false;
+  }
   // Empty arrays bind nothing
   while (array->release == NULL || i >= array->length) {
     if (!next_array(stmt)) {
@@ -452,7 +447,7 @@ bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
 }
 
 bool SqliteArrowParamSource::next_row_calls_r() const {
-  return false;
+  return !ended && (array->release == NULL || i >= array->length);
 }
 
 // Reads the next array of the stream, or returns false at its end.
@@ -467,6 +462,7 @@ bool SqliteArrowParamSource::next_array(sqlite3_stmt* stmt) {
     "Can't read the Arrow parameters"
   );
   if (array->release == NULL) {
+    ended = true;
     return false;
   }
 

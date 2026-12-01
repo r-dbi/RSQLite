@@ -337,11 +337,8 @@ void DbResult::keep_arrow_chunk(
 }
 
 void DbResult::add_thread_coercions(std::vector<ArrowCoercion>& coercions) {
-  thread_coercions_.insert(
-    thread_coercions_.end(),
-    coercions.begin(),
-    coercions.end()
-  );
+  thread_coercions_
+    .insert(thread_coercions_.end(), coercions.begin(), coercions.end());
   coercions.clear();
 }
 
@@ -353,6 +350,10 @@ void DbResult::take_thread_coercions(std::vector<ArrowCoercion>& out) {
 
 int64_t DbResult::executions() const {
   return impl->executions();
+}
+
+bool DbResult::serialized() const {
+  return !impl || impl->serialized();
 }
 
 void DbResult::claim_arrow_fetch(const std::vector<ARROW_KIND>* requested) {

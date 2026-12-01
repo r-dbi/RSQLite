@@ -241,3 +241,77 @@ test_that("busy_handler timeout", {
   }
   expect_true(time <  as.difftime(timeout, units = "secs"))
 })
+
+test_that("internal connection functions refuse a pointer that isn't a connection's (#938)", {
+  skip_unless_callr_loads_tested_rsqlite()
+
+  # Before #938, these read a result's memory as a connection's,
+  # and crashed R for a pointer that holds NULL
+  out <- callr::r(function() {
+    ns <- asNamespace("RSQLite")
+    path <- tempfile()
+    writeLines("1", path)
+    calls <- function(ptr, con_ptr) {
+      msg <- function(code) {
+        tryCatch(code, error = conditionMessage, warning = conditionMessage)
+      }
+      list(
+        valid = msg(ns$connection_valid(ptr)),
+        release = msg(ns$connection_release(ptr)),
+        in_transaction = msg(ns$connection_in_transaction(ptr)),
+        limit_length = msg(ns$connection_limit_length(ptr, -1L)),
+        copy_from = msg(ns$connection_copy_database(ptr, con_ptr)),
+        copy_to = msg(ns$connection_copy_database(con_ptr, ptr)),
+        import_file = msg(ns$connection_import_file(ptr, "t", path, ",", "\n", 0L)),
+        busy_handler = msg(ns$set_busy_handler(ptr, 10L)),
+        extension_load = msg(ns$extension_load(ptr, "none", "none")),
+        result_create = msg(ns$result_create(ptr, "SELECT 1"))
+      )
+    }
+
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    res <- DBI::dbSendQuery(con, "SELECT 1")
+    result <- calls(res@ptr, con@ptr)
+    valid <- c(con = DBI::dbIsValid(con), res = DBI::dbIsValid(res))
+    DBI::dbClearResult(res)
+    DBI::dbDisconnect(con)
+
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    null <- calls(new("externalptr"), con@ptr)
+    DBI::dbDisconnect(con)
+    list(result = result, valid = valid, null = null)
+  })
+
+  for (call in names(out$result)) {
+    expect_match(out$result[[call]], "Invalid connection", info = call)
+  }
+  expect_equal(out$valid, c(con = TRUE, res = TRUE))
+
+  # As in dbIsValid() and dbDisconnect() for a closed connection
+  expect_false(out$null$valid)
+  expect_equal(out$null$release, "Already disconnected")
+  for (call in setdiff(names(out$null), c("valid", "release"))) {
+    expect_match(out$null[[call]], "Invalid connection", info = call)
+  }
+})
+
+test_that("a connection saved and restored is closed", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con))
+
+  restored <- unserialize(serialize(con, NULL))
+  expect_false(dbIsValid(restored))
+  expect_warning(expect_true(dbDisconnect(restored)), "Already disconnected")
+  expect_error(dbGetQuery(restored, "SELECT 1"), "Invalid or closed connection")
+  expect_error(sqliteSetBusyHandler(restored, 10L), "Invalid or closed connection")
+  expect_true(dbIsValid(con))
+})
+
+test_that("an untagged pointer that holds NULL is a closed connection", {
+  # As in a connection object made with new(),
+  # or saved by an RSQLite that didn't tag its connections
+  con <- new("SQLiteConnection")
+  expect_false(dbIsValid(con))
+  expect_warning(expect_true(dbDisconnect(con)), "Already disconnected")
+  expect_error(dbGetQuery(con, "SELECT 1"), "Invalid connection")
+})

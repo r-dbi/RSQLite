@@ -35,6 +35,10 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   Input that `dbBind()` refuses before binding, such as the wrong number of parameters, keeps the previous binding.
   RSQLite 3.54.1 returned `TRUE` and `NA` when the first row failed to bind (#936).
 
+- `sqliteIsTransacting()`, and `sqliteCopyDatabase()` from a disconnected connection,
+  fail with "Invalid or closed connection" instead of crashing R (#939).
+  A connection that was saved and restored fails the same way instead of with "bad_weak_ptr".
+
 
 # RSQLite 3.54.1 (2026-11-28)
 

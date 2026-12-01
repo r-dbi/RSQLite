@@ -23,7 +23,38 @@ inline void check_result_tag(SEXP x) {
   }
 }
 
+// The tag of a connection's external pointer, set by connection_connect(),
+// tells it from a result's pointer or any other one.
+inline SEXP connection_tag() {
+  static SEXP tag = cpp11::safe[Rf_install]("RSQLite_connection");
+  return tag;
+}
+
+// Fails unless x is a connection's external pointer.
+// It still is after the connection is saved and restored,
+// but holds NULL then.
+inline void check_connection_tag(SEXP x) {
+  if (TYPEOF(x) != EXTPTRSXP || R_ExternalPtrTag(x) != connection_tag()) {
+    cpp11::stop("Invalid connection");
+  }
+}
+
 namespace cpp11 {
+
+template <typename T>
+using enable_if_dbconnection_ptr =
+  typename std::enable_if<std::is_same<DbConnectionPtr*, T>::value, T>::type;
+
+template <typename T>
+enable_if_dbconnection_ptr<T> as_cpp(SEXP x) {
+  check_connection_tag(x);
+  DbConnectionPtr* con = (DbConnectionPtr*)(R_ExternalPtrAddr(x));
+  if (!con) {
+    // A connection saved and restored
+    cpp11::stop("Invalid or closed connection");
+  }
+  return con;
+}
 
 template <typename T>
 using enable_if_dbres_ptr =

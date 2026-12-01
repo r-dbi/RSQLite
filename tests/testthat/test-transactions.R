@@ -495,3 +495,25 @@ test_that("mixed management of transactions", {
   dbExecute(con, "ROLLBACK")
   expect_false(sqliteIsTransacting(con))
 })
+
+test_that("sqliteIsTransacting() fails for a closed connection (#939)", {
+  skip_unless_callr_loads_tested_rsqlite()
+
+  # It crashed R before #939
+  out <- callr::r(function() {
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    DBI::dbDisconnect(con)
+    restored <- unserialize(serialize(
+      DBI::dbConnect(RSQLite::SQLite(), ":memory:"),
+      NULL
+    ))
+    msg <- function(code) tryCatch(code, error = conditionMessage)
+    list(
+      disconnected = msg(RSQLite::sqliteIsTransacting(con)),
+      restored = msg(RSQLite::sqliteIsTransacting(restored))
+    )
+  })
+
+  expect_match(out$disconnected, "Invalid or closed connection")
+  expect_match(out$restored, "Invalid or closed connection")
+})

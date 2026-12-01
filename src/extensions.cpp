@@ -1,9 +1,9 @@
 #include "pch.h"
-#include "DbConnection.h"
+#include "RSQLite_types.h"
 
 [[cpp11::register]]
 void extension_load(
-  cpp11::external_pointer<DbConnectionPtr> con,
+  DbConnectionPtr* con,
   const std::string& file,
   const std::string& entry_point
 ) {

@@ -62,3 +62,18 @@ test_that("can backup to connection", {
 
   expect_true(dbExistsTable(con2, "mtcars"))
 })
+
+test_that("sqliteCopyDatabase() fails for a closed source connection", {
+  skip_unless_callr_loads_tested_rsqlite()
+
+  # It crashed R before
+  out <- callr::r(function() {
+    from <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    DBI::dbDisconnect(from)
+    to <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    on.exit(DBI::dbDisconnect(to))
+    tryCatch(RSQLite::sqliteCopyDatabase(from, to), error = conditionMessage)
+  })
+
+  expect_match(out, "Invalid or closed connection")
+})

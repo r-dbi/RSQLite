@@ -79,6 +79,7 @@ std::string DbConnection::getException() const {
 }
 
 void DbConnection::copy_to(const DbConnectionPtr& pDest) {
+  check_connection();
   sqlite3_backup* backup =
     sqlite3_backup_init(pDest->conn(), "main", pConn_, "main");
 
@@ -137,6 +138,7 @@ int DbConnection::busy_callback_helper(void* data, int num) {
 }
 
 bool DbConnection::in_transaction() const {
+  check_connection();
   int status = sqlite3_get_autocommit(pConn_);
 
   if (status == 0) {

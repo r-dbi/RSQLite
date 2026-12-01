@@ -66,6 +66,8 @@ test_that("dbSendStatement() with RETURNING runs every parameter set in dbBind()
     fixed = TRUE
   )
   expect_identical(dbGetRowCount(res), 0L)
+  # The warning comes once per bind
+  expect_silent(expect_identical(dbFetch(res), data.frame(x = integer())))
 
   # A new bind counts its own changes
   dbBind(res, list(4:5))
@@ -136,9 +138,10 @@ test_that("dbFetch() warns only if dbSendStatement() dropped rows", {
   dbBind(res, list(2:3))
   expect_silent(expect_identical(dbFetch(res), data.frame(x = integer())))
 
-  # A new bind that drops rows warns
+  # A new bind that drops rows warns, once
   dbBind(res, list(1L))
   expect_warning(dbFetch(res), "were discarded")
+  expect_silent(dbFetch(res))
 })
 
 test_that("dbSendStatement() leaves the rows of EXPLAIN to dbFetch()", {
@@ -273,4 +276,81 @@ test_that("an interrupt leaves a statement with RETURNING unbound", {
   })
   expect_identical(rebound$affected, 3L)
   expect_identical(rebound$n, state$affected + 3L)
+})
+
+test_that("an interrupt stops the parameter sets that a fetch reads ahead", {
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+  skip_unless_callr_loads_tested_rsqlite()
+
+  # A busy machine, or a run under ASan or valgrind, can take many seconds
+  # to start the session or to stop after the interrupt.
+  # Both waits end as soon as the session is ready.
+  timeout_ms <- 60000
+
+  session <- callr::r_session$new(wait_timeout = timeout_ms)
+  on.exit(session$close(), add = TRUE)
+  session$run(function() {
+    .GlobalEnv$con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    # Only the first two parameter sets return a row,
+    # each of the others counts to 100, so that reading ahead takes a minute
+    .GlobalEnv$res <- DBI::dbSendQuery(
+      .GlobalEnv$con,
+      "SELECT ?1 AS x WHERE ?1 <= 2 OR (
+         SELECT count(*) FROM (
+           WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 100)
+           SELECT i FROM c
+         )
+       ) < 0"
+    )
+    DBI::dbBind(.GlobalEnv$res, list(seq_len(1e7)))
+    NULL
+  })
+
+  # The interrupt is sent only once the fetch has begun
+  started <- tempfile()
+  on.exit(unlink(started), add = TRUE)
+  session$call(
+    function(started) {
+      tryCatch(
+        {
+          file.create(started)
+          DBI::dbFetch(.GlobalEnv$res, n = 2)
+        },
+        interrupt = function(e) {
+          writeLines("interrupted")
+        }
+      )
+      writeLines("done")
+    },
+    list(started)
+  )
+
+  deadline <- Sys.time() + timeout_ms / 1000
+  while (!file.exists(started) && Sys.time() < deadline) {
+    Sys.sleep(0.05)
+  }
+  expect_true(file.exists(started))
+  expect_equal(session$poll_process(500), "timeout")
+  expect_equal(session$get_state(), "busy")
+
+  expect_true(session$interrupt())
+
+  expect_equal(session$poll_process(timeout_ms), "ready")
+  out <- session$read()
+  expect_equal(out$code, 200)
+  expect_equal(gsub("\r", "", out$stdout), "interrupted\ndone\n")
+
+  # The interrupt ends the fetch instead of being kept for the next one:
+  # the two rows are lost, and the result has ended
+  state <- session$run(function() {
+    list(
+      completed = DBI::dbHasCompleted(.GlobalEnv$res),
+      count = DBI::dbGetRowCount(.GlobalEnv$res),
+      rows = nrow(DBI::dbFetch(.GlobalEnv$res))
+    )
+  })
+  expect_true(state$completed)
+  expect_equal(state$count, 0L)
+  expect_equal(state$rows, 0L)
 })

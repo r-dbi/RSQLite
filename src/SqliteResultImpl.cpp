@@ -381,6 +381,8 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
     );
   }
   if (rows_dropped_) {
+    // Once per bind
+    rows_dropped_ = false;
     cpp11::warning(
       "%s",
       "The rows of a statement sent with `dbSendStatement()` were discarded. "
@@ -528,10 +530,15 @@ void SqliteResultImpl::step() {
 // A statement that writes raises the error at once:
 // this step may commit the write or run the next parameter set,
 // and a kept error that no fetch raises would lose the failure.
+// An interrupt, checked every 1000 parameter sets that return no row,
+// isn't kept: it ends the fetch, which completes the result.
 void SqliteResultImpl::read_ahead() {
   try {
-    while (step_run())
-      ;
+    for (unsigned int n = 1; step_run(); ++n) {
+      if (n % 1000 == 0) {
+        cpp11::check_user_interrupt();
+      }
+    }
   } catch (const SqliteError& e) {
     if (!sqlite3_stmt_readonly(stmt)) {
       throw;

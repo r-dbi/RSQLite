@@ -517,7 +517,6 @@ test_that("a column of a type that can't be bound keeps the previous bind, as wi
   con <- local_arrow_con()
   dbExecute(con, "CREATE TABLE t (a, b)")
   res <- dbSendStatement(con, "INSERT INTO t VALUES ($a, $b)")
-  on.exit(dbClearResult(res), add = TRUE)
 
   decimal <- nanoarrow::nanoarrow_array_init(
     nanoarrow::na_struct(list(
@@ -537,6 +536,7 @@ test_that("a column of a type that can't be bound keeps the previous bind, as wi
     expect_true(dbHasCompleted(res))
     expect_equal(dbGetRowsAffected(res), 2L)
   }
+  dbClearResult(res)
   expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 6L)
 })
 

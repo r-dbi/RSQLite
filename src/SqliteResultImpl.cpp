@@ -315,14 +315,14 @@ int64_t SqliteResultImpl::executions() const {
 // Raises the failure that ended the execution, if any, see read_into()
 void SqliteResultImpl::raise_arrow_failure() const {
   switch (arrow_failure_) {
-    case AF_NONE:
-      return;
-    case AF_SQLITE:
-      throw SqliteError(arrow_error_, arrow_error_code_);
-    case AF_INTERRUPT:
-      throw ArrowFetchInterrupted();
-    case AF_ERROR:
-      throw std::runtime_error(arrow_error_);
+  case AF_NONE:
+    return;
+  case AF_SQLITE:
+    throw SqliteError(arrow_error_, arrow_error_code_);
+  case AF_INTERRUPT:
+    throw ArrowFetchInterrupted();
+  case AF_ERROR:
+    throw std::runtime_error(arrow_error_);
   }
 }
 
@@ -665,7 +665,7 @@ void SqliteResultImpl::check_interrupt(bool simulate) {
   if (simulate) {
     throw ArrowFetchInterrupted();
   }
-  cpp11::writable::strings classes({"interrupt", "error"});
+  cpp11::writable::strings classes({ "interrupt", "error" });
   cpp11::sexp condition(cpp11::unwind_protect([&] {
     return R_tryCatch(
       check_user_interrupt_body,

@@ -587,7 +587,10 @@ void SqliteArrowParamSource::bind_parameter(
     {
       struct ArrowStringView text = ArrowArrayViewGetStringUnsafe(values, row);
       // Text beyond SQLite's length limit fails unread,
-      // as sqlite3_bind_text64() would refuse it
+      // as sqlite3_bind_text64() would refuse it.
+      // Like SQLite, this compares the size in UTF-8:
+      // on a UTF-16 database, text whose conversion exceeds the limit
+      // can still fail later with SQLITE_TOOBIG.
       if (text.size_bytes >
           sqlite3_limit(sqlite3_db_handle(stmt), SQLITE_LIMIT_LENGTH, -1)) {
         throw SqliteError(

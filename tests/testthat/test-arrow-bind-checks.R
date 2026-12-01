@@ -83,37 +83,40 @@ test_that("values beyond SQLite's length limit fail at their row, before they ar
       c(charToRaw("a"), as.raw(0xff), charToRaw(substr(long, 2, 31)))
     )
   )
-  # SQLite raises a length limit below 30 bytes to 30
-  old <- connection_limit_length(con@ptr, 30L)
-  for (column in columns) {
-    expect_error(
-      bind_arrow_stream(res, arrow_unvalidated_stream(arrow_unvalidated_struct(x = column))),
-      "Can't bind parameter 1 ($x) in row 2: string or blob too big.",
-      fixed = TRUE,
-      class = "RSQLite_error_toobig"
-    )
-    expect_equal(dbGetRowsAffected(res), 1)
-  }
+  # The default limit again after this block
+  local({
+    # SQLite raises a length limit below 30 bytes to 30
+    old <- connection_limit_length(con@ptr, 30L)
+    withr::defer(connection_limit_length(con@ptr, old))
+    for (column in columns) {
+      expect_error(
+        bind_arrow_stream(res, arrow_unvalidated_stream(arrow_unvalidated_struct(x = column))),
+        "Can't bind parameter 1 ($x) in row 2: string or blob too big.",
+        fixed = TRUE,
+        class = "RSQLite_error_toobig"
+      )
+      expect_equal(dbGetRowsAffected(res), 1)
+    }
 
-  # Within the limit, text with a NUL byte or invalid UTF-8 fails as such
-  invalid <- list(
-    list(as.raw(0), "the text contains a NUL byte."),
-    list(as.raw(0xff), "the text isn't valid UTF-8.")
-  )
-  for (case in invalid) {
-    column <- arrow_offsets_array(
-      nanoarrow::na_string(),
-      c(0, 1, 31),
-      c(charToRaw("a"), case[[1]], charToRaw(substr(long, 2, 30)))
+    # Within the limit, text with a NUL byte or invalid UTF-8 fails as such
+    invalid <- list(
+      list(as.raw(0), "the text contains a NUL byte."),
+      list(as.raw(0xff), "the text isn't valid UTF-8.")
     )
-    expect_error(
-      bind_arrow_stream(res, arrow_unvalidated_stream(arrow_unvalidated_struct(x = column))),
-      paste("Can't bind parameter 1 ($x) in row 2:", case[[2]]),
-      fixed = TRUE,
-      class = "RSQLite_error_error"
-    )
-  }
-  connection_limit_length(con@ptr, old)
+    for (case in invalid) {
+      column <- arrow_offsets_array(
+        nanoarrow::na_string(),
+        c(0, 1, 31),
+        c(charToRaw("a"), case[[1]], charToRaw(substr(long, 2, 30)))
+      )
+      expect_error(
+        bind_arrow_stream(res, arrow_unvalidated_stream(arrow_unvalidated_struct(x = column))),
+        paste("Can't bind parameter 1 ($x) in row 2:", case[[2]]),
+        fixed = TRUE,
+        class = "RSQLite_error_error"
+      )
+    }
+  })
 
   # At the default limit only large values can exceed it,
   # since src/Makevars sets SQLITE_MAX_LENGTH to 2147483647 bytes.

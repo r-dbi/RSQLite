@@ -5,6 +5,8 @@ SqliteArrowChunkSink.o: \
   RSQLite.h \
   SqliteArrowChunkSink.cpp \
   SqliteArrowChunkSink.h \
+  SqliteArrowColumn.h \
+  SqliteArrowKind.h \
   SqliteRowSink.h \
   pch.h \
   sqlite3-cpp.h \

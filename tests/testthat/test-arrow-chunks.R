@@ -215,35 +215,48 @@ test_that("a handler can't use a result while its Arrow chunk is fetched", {
   dbExecute(con, "COMMIT")
 })
 
-test_that("text and blob values fail the chunk and complete the result", {
+# The sizes depend on how SQLite allocates, so CRAN skips this test
+test_that("a value that runs out of memory fails the chunk and completes the result", {
+  skip_on_cran()
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
-  dbExecute(con, "CREATE TABLE t (id INTEGER, x)")
-  dbExecute(con, "INSERT INTO t VALUES (1, 1.5), (2, NULL), (3, 'three')")
 
-  values <- c("SELECT 'a' AS x", "SELECT x'00' AS x")
-  types <- c("text", "blob")
-  for (i in seq_along(values)) {
-    res <- local_arrow_result(con, values[[i]])
-    expect_error(
-      fetch_arrow_chunk(res),
-      paste0("Column `x`: Arrow arrays of ", types[[i]], " values are not supported yet."),
-      fixed = TRUE
-    )
+  # sqlite3_column_blob() expands a zeroblob() of 50 MB,
+  # beyond a heap limit of 16 MB above what SQLite uses;
+  # its row is the last of a full chunk, and fails that chunk
+  for (first in c("x'00'", "'a'")) {
+    res <- local_arrow_result(con, paste0(
+      "SELECT iif(column1 = 1, ", first, ", zeroblob(50000000)) AS x ",
+      "FROM (VALUES (1), (2), (3))"
+    ))
+    expect_equal(fetch_arrow_chunk(res, 1)$length, 1L)
+    local({
+      local_sqlite_heap_limit(16e6)
+      expect_error(
+        fetch_arrow_chunk(res, 1),
+        "Column `x`: out of memory while reading a value.",
+        fixed = TRUE,
+        info = first
+      )
+    })
     expect_true(dbHasCompleted(res))
-    expect_equal(dbGetRowCount(res), 0L)
+    expect_equal(dbGetRowCount(res), 1L)
     expect_equal(fetch_arrow_chunk(res)$length, 0L)
     dbClearResult(res)
   }
 
-  # Also after reals and NULL, in a later chunk
-  res <- local_arrow_result(con, "SELECT id, x FROM t ORDER BY id")
+  # sqlite3_column_text() can't convert a large text to UTF-8
+  con <- local_utf16_large_text_con()
+  res <- local_arrow_result(con, "SELECT id, s FROM t ORDER BY id")
   expect_equal(fetch_arrow_chunk(res, 1)$length, 1L)
-  expect_error(
-    fetch_arrow_chunk(res, 2),
-    "Column `x`: Arrow arrays of text values",
-    fixed = TRUE
-  )
+  local({
+    local_sqlite_heap_limit(16e6)
+    expect_error(
+      fetch_arrow_chunk(res),
+      "Column `s`: out of memory while reading a value.",
+      fixed = TRUE
+    )
+  })
   expect_true(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 1L)
 })

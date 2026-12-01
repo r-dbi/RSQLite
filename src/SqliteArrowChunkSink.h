@@ -19,8 +19,8 @@
 // the values that they convert to fit are not reported yet.
 // A chunk that the sink builds fixes the types in `kinds`, kept by the result,
 // unless an earlier chunk of the execution did: `kinds` is empty until then.
-// Text and blob values are not supported yet:
-// either fails the chunk with an error that names the column,
+// A value that a column can't read, such as one that runs out of memory,
+// fails the chunk with an error that names the column,
 // which ends the execution like any error of a fetch.
 //
 // An SQLite error that ends the fetch carries no rows:

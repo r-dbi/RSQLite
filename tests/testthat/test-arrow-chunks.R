@@ -133,9 +133,9 @@ test_that("a step error after the rows of a chunk comes from the next chunk", {
       cnd <- expect_error(fetch_arrow_chunk(res, n), "malformed JSON")
       expect_s3_class(cnd, "RSQLite_error")
       expect_false("rows" %in% names(cnd))
-      expect_true(dbHasCompleted(res))
+      expect_false(dbHasCompleted(res))
       expect_equal(dbGetRowCount(res), 4L)
-      expect_equal(fetch_arrow_chunk(res)$length, 0L)
+      expect_error(fetch_arrow_chunk(res), "malformed JSON")
       expect_equal(dbGetRowCount(res), 4L)
     })
   }
@@ -153,9 +153,9 @@ test_that("a step error among the rows of a chunk ends the fetch", {
     cnd <- expect_error(fetch_arrow_chunk(res, 3), "malformed JSON")
     expect_s3_class(cnd, "RSQLite_error")
     expect_false("rows" %in% names(cnd))
-    expect_true(dbHasCompleted(res))
+    expect_false(dbHasCompleted(res))
     expect_equal(dbGetRowCount(res), 4L)
-    expect_equal(fetch_arrow_chunk(res, 3)$length, 0L)
+    expect_error(fetch_arrow_chunk(res, 3), "malformed JSON")
   })
 
   for (n in c(5L, -1L)) {
@@ -163,9 +163,9 @@ test_that("a step error among the rows of a chunk ends the fetch", {
       con <- local_json_error_at_5()
       res <- local_arrow_result(con, sql)
       expect_error(fetch_arrow_chunk(res, n), "malformed JSON")
-      expect_true(dbHasCompleted(res))
+      expect_false(dbHasCompleted(res))
       expect_equal(dbGetRowCount(res), 4L)
-      expect_equal(fetch_arrow_chunk(res)$length, 0L)
+      expect_error(fetch_arrow_chunk(res), "malformed JSON")
     })
   }
 })
@@ -210,13 +210,13 @@ test_that("a handler can't use a result while its Arrow chunk is fetched", {
       "Can't fetch from or bind to a result, or read its column info, while one of its fetches or binds is running"
     )
   }
-  expect_true(dbHasCompleted(res))
+  expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 1L)
   dbExecute(con, "COMMIT")
 })
 
 # The sizes depend on how SQLite allocates, so CRAN skips this test
-test_that("a value that runs out of memory fails the chunk and completes the result", {
+test_that("a value that runs out of memory fails the chunk and the later ones", {
   skip_on_cran()
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
@@ -239,9 +239,9 @@ test_that("a value that runs out of memory fails the chunk and completes the res
         info = first
       )
     })
-    expect_true(dbHasCompleted(res))
+    expect_false(dbHasCompleted(res))
     expect_equal(dbGetRowCount(res), 1L)
-    expect_equal(fetch_arrow_chunk(res)$length, 0L)
+    expect_error(fetch_arrow_chunk(res), "out of memory")
     dbClearResult(res)
   }
 
@@ -257,7 +257,7 @@ test_that("a value that runs out of memory fails the chunk and completes the res
       fixed = TRUE
     )
   })
-  expect_true(dbHasCompleted(res))
+  expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 1L)
 })
 

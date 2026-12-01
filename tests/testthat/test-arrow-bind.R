@@ -566,11 +566,16 @@ test_that("a stream is read to the end first while a statement of the connection
   expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 12)
 
   # A stream of the result itself binds the rows of its current execution,
-  # also with all of them in the chunk that the schema has read
-  for (n in c(1, 3)) {
+  # also with all of them in the chunk that the schema has read,
+  # and also wrapped
+  for (n in c(1, 3, 10)) for (wrap in c(FALSE, TRUE)) {
     res <- dbSendQuery(con, "SELECT $a * 10 AS a")
     dbBind(res, data.frame(a = 1:3))
-    bind_arrow_stream(res, read_arrow_stream(res, n))
+    stream <- read_arrow_stream(res, n)
+    if (wrap) {
+      stream <- nanoarrow::array_stream_set_finalizer(stream, function() NULL)
+    }
+    bind_arrow_stream(res, stream)
     expect_identical(
       nanoarrow::convert_array_stream(read_arrow_stream(res))$a,
       c(100, 200, 300)
@@ -682,4 +687,39 @@ test_that("a stream of RSQLite on another connection is read as the rows are bou
   expect_equal(dbGetRowCount(source), 1)
   expect_identical(dbFetch(res), data.frame(a = 1:3))
   expect_equal(dbGetRowCount(source), 3)
+  dbClearResult(source)
+
+  # Also after a bind of the result whose rows weren't all read
+  source <- local_arrow_result(source_con, "SELECT a FROM t")
+  dbBind(res, data.frame(a = 1:2))
+  expect_identical(dbFetch(res, n = 1), data.frame(a = 1L))
+  bind_arrow_stream(res, read_arrow_stream(source, 1))
+  expect_equal(dbGetRowCount(source), 1)
+  expect_identical(dbFetch(res), data.frame(a = 1:3))
+  dbClearResult(source)
+
+  # Another result of the connection that is reading makes the bind read
+  # the stream to its end first, also if the stream doesn't read it
+  source <- local_arrow_result(source_con, "SELECT a FROM t")
+  other <- local_second_result(con, "SELECT 1 UNION ALL SELECT 2")
+  expect_identical(nrow(dbFetch(other, n = 1)), 1L)
+  bind_arrow_stream(res, read_arrow_stream(source, 1))
+  expect_equal(dbGetRowCount(source), 3)
+  expect_identical(dbFetch(res), data.frame(a = 1:3))
+})
+
+test_that("a stream that fails while it is read to the end keeps the previous bind", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_json_error_at_5()
+  res <- local_arrow_result(con, "SELECT $a AS a")
+  dbBind(res, data.frame(a = 1:2))
+
+  # The stream of a second result on the connection is read first,
+  # and fails with its third chunk
+  other <- local_second_result(con, "SELECT length(json(v)) AS a FROM t1")
+  stream <- read_arrow_stream(other, 2)
+  expect_error(bind_arrow_stream(res, stream), "malformed JSON")
+  expect_equal(dbGetRowCount(other), 4)
+  expect_error(stream$get_next(), "malformed JSON")
+  expect_identical(dbFetch(res), data.frame(a = 1:2))
 })

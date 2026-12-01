@@ -78,12 +78,20 @@ std::string DbConnection::getException() const {
 
 void DbConnection::copy_to(const DbConnectionPtr& pDest) {
   check_connection();
-  sqlite3_backup* backup =
-    sqlite3_backup_init(pDest->conn(), "main", pConn_, "main");
+  sqlite3* dest = pDest->conn();
+  sqlite3_backup* backup = sqlite3_backup_init(dest, "main", pConn_, "main");
+  if (backup == NULL) {
+    // SQLite reports the error on the destination,
+    // for instance when it is the same connection as the source.
+    cpp11::stop("Could not start copy:\n%s", sqlite3_errmsg(dest));
+  }
 
   int rc = sqlite3_backup_step(backup, -1);
   if (rc != SQLITE_DONE) {
-    cpp11::stop("Failed to copy all data:\n%s", getException().c_str());
+    std::string msg = getException();
+    // Releases the backup and its locks; the message was read above.
+    sqlite3_backup_finish(backup);
+    cpp11::stop("Failed to copy all data:\n%s", msg.c_str());
   }
   rc = sqlite3_backup_finish(backup);
   if (rc != SQLITE_OK) {

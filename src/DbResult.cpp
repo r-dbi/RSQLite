@@ -352,6 +352,10 @@ int64_t DbResult::executions() const {
   return impl->executions();
 }
 
+bool DbResult::serialized() const {
+  return !impl || impl->serialized();
+}
+
 void DbResult::claim_arrow_fetch() {
   run_guarded(busy_, [&] { impl->claim_arrow_fetch(); });
 }

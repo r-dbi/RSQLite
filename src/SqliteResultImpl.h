@@ -80,6 +80,10 @@ private:
   // kept for the next fetch with SQLite's extended result code:
   // see read_ahead()
   bool error_kept_;
+  // Set when a step on a thread other than R's main thread has finished
+  // a parameter set, and R's main thread is to bind the next one,
+  // see step_done()
+  bool bind_pending_;
   std::string kept_error_;
   int kept_error_code_;
   // The kind of fetch that claimed the result, FK_NONE until one does
@@ -184,6 +188,9 @@ public:
     int64_t execution
   );
   int64_t executions() const;
+  // Whether SQLite serializes the calls on the connection with its mutex,
+  // which a read on another thread needs, see SqliteArrowStream.cpp
+  bool serialized() const;
   // Claims the result for Arrow fetches before any is made,
   // as an Arrow stream does when it is created, see SqliteArrowStream.cpp
   void claim_arrow_fetch();

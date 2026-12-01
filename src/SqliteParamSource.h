@@ -38,9 +38,10 @@ public:
   // and with SQLITE_ERROR for a value of a type that can't be bound.
   virtual bool bind_next_row(sqlite3_stmt* stmt) = 0;
 
-  // Whether bind_next_row() would read R objects, which only R's main thread
-  // may do: a read of an Arrow stream on another thread fails then,
-  // see SqliteResultImpl::bind_row()
+  // Whether bind_next_row() would read R objects or call R,
+  // which only R's main thread may do:
+  // a read of an Arrow stream on another thread leaves the set
+  // to R's main thread then, see SqliteResultImpl::step_done()
   virtual bool next_row_calls_r() const = 0;
 
 protected:
@@ -119,6 +120,8 @@ class SqliteArrowParamSource : public SqliteParamSource {
   int64_t i;
   // The sets bound so far, over all arrays, for the row that an error names
   int64_t sets;
+  // Set once the stream has ended, see next_array()
+  bool ended;
 
 public:
   SqliteArrowParamSource(
@@ -138,8 +141,9 @@ public:
 
 public:
   virtual bool bind_next_row(sqlite3_stmt* stmt);
-  // Never: the stream of the parameters is read without R there,
-  // see call_stream() in SqliteParamSource.cpp
+  // When the next set needs the next array of the stream,
+  // also to tell that the stream has ended:
+  // a stream may be implemented in R, so it is read on R's main thread only
   virtual bool next_row_calls_r() const;
 
 private:

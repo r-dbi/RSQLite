@@ -4,6 +4,7 @@ NULL
 # `call` is the DBI method that binds, for the call of an RSQLite_error.
 db_bind <- function(res, params, ..., allow_named_superset,
                     call = dbi_call(parent.frame())) {
+  flush_thread_warnings(res@ptr)
   placeholder_names <- result_get_placeholder_names(res@ptr)
 
   if (is_unnamed_placeholders(placeholder_names)) {
@@ -55,6 +56,7 @@ bind_arrow_stream <- function(res, stream, call = dbi_call(parent.frame())) {
     )
   }
   columns <- schema$children
+  flush_thread_warnings(res@ptr)
   placeholder_names <- result_get_placeholder_names(res@ptr)
 
   if (is_unnamed_placeholders(placeholder_names)) {

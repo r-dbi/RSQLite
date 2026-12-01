@@ -40,7 +40,10 @@ void signal_sqlite_error(const std::string& message, int extended_code) {
 // but not as dbClearResult(): an Arrow stream that holds the result reads on.
 // Registered by result_create() for the external pointer with the result's tag,
 // see result_tag(), which result_release() checks.
+// Also drops the shares of results that streams dropped on another thread,
+// whose statements may hold locks.
 static void result_finalize(SEXP p) {
+  release_deferred_arrow_streams();
   DbResultPtr* ptr = static_cast<DbResultPtr*>(R_ExternalPtrAddr(p));
   if (ptr == NULL) {
     return;
@@ -93,9 +96,6 @@ void result_release(cpp11::external_pointer<DbResultPtr> res) {
     return;
   }
   check_result_tag(res);
-  if (*ptr) {
-    raise_thread_coercions(ptr->get());
-  }
   if (*ptr && (*ptr)->busy_state() == DbResult::BS_GUARDED) {
     // Freeing it would pull the statement from under the running fetch.
     // A C++ exception, not cpp11::stop(), so that the cpp11 entry point
@@ -293,22 +293,27 @@ cpp11::sexp coercions_as_list(const std::vector<ArrowCoercion>& coercions) {
   );
 }
 
-// Raises the warnings about the values of the Arrow chunks that a stream read
-// on another thread, see SqliteArrowStream.cpp, as plain warnings,
-// once the values are taken from the result:
-// a warning made an error doesn't raise them again.
+// The values that the column types changed in the Arrow chunks that a stream
+// read on another thread, see SqliteArrowStream.cpp, as coercions_as_list()
+// returns them, or NULL; the result forgets them.
+// flush_thread_warnings() in R raises them as warnings
+// before R's calls on the result:
+// raising them here, or in the conversion of an argument,
+// would let a handler clear the result under the call.
 // Fails at once while another thread reads a stream of the result,
 // see DbResult::Hold.
-// Called first by the calls of R on a result, see as_cpp() in RSQLite_types.h.
-void raise_thread_coercions(DbResult* res) {
-  std::vector<ArrowCoercion> coercions;
-  res->take_thread_coercions(coercions);
-  if (coercions.empty()) {
-    return;
+// Also drops the shares of results that streams dropped on another thread.
+[[cpp11::register]]
+SEXP result_take_thread_coercions(SEXP res) {
+  release_deferred_arrow_streams();
+  check_result_tag(res);
+  DbResultPtr* ptr = static_cast<DbResultPtr*>(R_ExternalPtrAddr(res));
+  if (ptr == NULL || !*ptr) {
+    return R_NilValue;
   }
-  cpp11::sexp list(coercions_as_list(coercions));
-  cpp11::function warn = cpp11::package("RSQLite")["warn_coercions"];
-  warn(list);
+  std::vector<ArrowCoercion> coercions;
+  (*ptr)->take_thread_coercions(coercions);
+  return coercions_as_list(coercions);
 }
 
 // At most `n` rows, all of them for -1, as a nanoarrow_array of a struct type,
@@ -338,7 +343,8 @@ SEXP result_fetch_arrow_chunk(SEXP res, const int n) {
   // while the share of the result is dropped, which may free the result
   cpp11::sexp out_sexp;
   const DbResultPtr result = *ptr;
-  raise_thread_coercions(result.get());
+  // Until the chunk is taken, see DbResult::Hold
+  DbResult::Hold hold(*result);
   with_sqlite_errors([&] { result->fetch_arrow_chunk(n); });
 
   // Taken from the result before R allocates, as a finalizer may also fetch,
@@ -409,6 +415,14 @@ void result_keep_arrow_chunk(SEXP res, SEXP chunk, const double execution) {
       schema->release == NULL) {
     cpp11::stop("`chunk` must be a chunk of `result_fetch_arrow_chunk()`.");
   }
+  // Not while another thread holds the result, see DbResult::Hold:
+  // `chunk` is released then, as when the result has been bound again
+  std::unique_ptr<DbResult::Hold> hold;
+  try {
+    hold.reset(new DbResult::Hold(**ptr));
+  } catch (const ResultInUse&) {
+    return;
+  }
   // A chunk reports its values once, see fetch_arrow_chunk_warn()
   std::vector<ArrowCoercion> coercions;
   (*ptr)->keep_arrow_chunk(
@@ -433,10 +447,10 @@ SEXP result_create_arrow_stream(SEXP res, const int n) {
   if (n == 0 || n < -1) {
     cpp11::stop("`n` must be positive, or -1 for all rows.");
   }
-  raise_thread_coercions(ptr->get());
   cpp11::sexp stream_xptr(
     arrow_owning_xptr<struct ArrowArrayStream>("nanoarrow_array_stream")
   );
+  DbResult::Hold hold(**ptr);
   init_arrow_stream(
     static_cast<struct ArrowArrayStream*>(R_ExternalPtrAddr(stream_xptr)),
     *ptr,
@@ -490,7 +504,8 @@ bool result_check_arrow_params(
   });
 }
 
-// Held, so that they fail at once while another thread reads an Arrow stream
+// Held for the whole call, as every call that uses the statement is,
+// so that they fail at once while another thread reads an Arrow stream
 // of the result, see DbResult::Hold, as the other calls do
 
 [[cpp11::register]]
@@ -526,6 +541,7 @@ cpp11::list result_column_info(DbResult* res) {
 
 [[cpp11::register]]
 cpp11::strings result_get_placeholder_names(SqliteResult* res) {
+  DbResult::Hold hold(*res);
   return res->get_placeholder_names();
 }
 
@@ -543,13 +559,17 @@ static int64_t row_count_from_double(double n) {
 // For the tests: sets the number of rows fetched from the statement
 [[cpp11::register]]
 void result_set_rows_fetched(SqliteResult* res, double n) {
-  res->set_rows_fetched(row_count_from_double(n));
+  const int64_t rows = row_count_from_double(n);
+  DbResult::Hold hold(*res);
+  res->set_rows_fetched(rows);
 }
 
 // For the tests: sets the number of rows the statement has changed so far
 [[cpp11::register]]
 void result_set_rows_affected(SqliteResult* res, double n) {
-  res->set_rows_affected(row_count_from_double(n));
+  const int64_t rows = row_count_from_double(n);
+  DbResult::Hold hold(*res);
+  res->set_rows_affected(rows);
 }
 
 // For the tests: lowers the bytes of text or blobs that a utf8 or binary
@@ -563,6 +583,7 @@ void result_set_arrow_max_bytes(SqliteResult* res, double max_bytes) {
       static_cast<double>(static_cast<int64_t>(max_bytes)) != max_bytes) {
     cpp11::stop("`max_bytes` must be a whole number from 0 to 2^31 - 1.");
   }
+  DbResult::Hold hold(*res);
   res->set_arrow_max_bytes(static_cast<int64_t>(max_bytes));
 }
 
@@ -574,6 +595,7 @@ void result_set_pause_after_rows(SqliteResult* res, int n) {
   if (n < 1) {
     cpp11::stop("`n` must be positive.");
   }
+  DbResult::Hold hold(*res);
   res->set_pause_after_rows(n);
 }
 
@@ -585,6 +607,7 @@ void result_set_interrupt_after_rows(SqliteResult* res, int n) {
   if (n < 1) {
     cpp11::stop("`n` must be positive.");
   }
+  DbResult::Hold hold(*res);
   res->set_interrupt_after_rows(n);
 }
 
@@ -696,6 +719,22 @@ void run_stream_thread(
 }
 
 }  // namespace
+
+// Joins a test thread that the tests left running, before the package's code
+// goes away, see R_unload_RSQLite(): a std::thread that is never joined
+// ends the process
+void join_stream_thread_for_tests() {
+  if (!stream_thread) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(stream_thread->mutex);
+    stream_thread->resume = true;
+    stream_thread->changed.notify_all();
+  }
+  stream_thread->thread.join();
+  stream_thread.reset();
+}
 
 // The read on another thread waits here,
 // after the row that SqliteResultImpl::set_pause_after_rows() names,

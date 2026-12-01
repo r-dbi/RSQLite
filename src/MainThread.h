@@ -12,5 +12,7 @@ bool on_main_thread();
 // For the tests: pauses a read on another thread,
 // see result_set_pause_after_rows() in result.cpp
 void pause_for_tests();
+// For the tests: see result.cpp
+void join_stream_thread_for_tests();
 
 #endif  // RSQLITE_MAINTHREAD_H

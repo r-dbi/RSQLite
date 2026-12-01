@@ -146,8 +146,9 @@ int64_t SqliteResultImpl::n_rows_fetched() {
   return nrows_;
 }
 
-// Before the first bind, NA_INTEGER, which result_rows_affected() returns as
-// NA. Changes count from the latest bind, also if it failed.
+// Before the first bind, NA_INTEGER,
+// which result_rows_affected() returns as NA.
+// Changes count from the latest bind, also if it failed.
 int64_t SqliteResultImpl::n_rows_affected() {
   if (!ready_ && !bind_started_) {
     return NA_INTEGER;
@@ -515,11 +516,12 @@ cpp11::list SqliteResultImpl::peek_first_row() {
   SqliteDataFrame
     data(stmt, cache.names_, 1, types_, with_alt_types_, check_utf8_);
 
-  // After a failed step, the statement is on no row:
+  // Before a bind, after a failed bind, and after a failed step,
+  // the statement is on no row:
   // the kept error is left for the next fetch that reads rows.
   // An error while converting the row leaves the result as it is,
   // because peeking reads no row.
-  if (!complete_ && !error_kept_) {
+  if (ready_ && !complete_ && !error_kept_) {
     data.set_col_values();
   }
   // Not calling data.advance(), remains a zero-row data frame

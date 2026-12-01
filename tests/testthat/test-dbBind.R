@@ -189,6 +189,34 @@ test_that("a query whose first row fails in dbBind() asks for a new bind", {
   expect_true(dbHasCompleted(res))
 })
 
+test_that("dbColumnInfo() after a failed dbBind() is the same as before binding", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  res <- dbSendQuery(con, "SELECT json(?) AS j, 1 AS one")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  info <- dbColumnInfo(res)
+  expect_error(dbBind(res, list("oops")), "malformed JSON")
+  expect_identical(dbColumnInfo(res), info)
+})
+
+test_that("dbBind() with input refused before binding keeps the previous binding", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  res <- dbSendQuery(con, "SELECT ? AS x")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  dbBind(res, list(1:3))
+  dbFetch(res, n = 1)
+  # Wrong number of parameters
+  expect_error(dbBind(res, list(1, 2)))
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 1)
+  expect_equal(dbFetch(res)$x, 2:3)
+})
+
 test_that("dbBind() binds a list whose names are all empty by position", {
   con <- dbConnect(SQLite(), ":memory:")
   on.exit(dbDisconnect(con), add = TRUE)

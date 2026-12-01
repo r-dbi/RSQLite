@@ -215,15 +215,21 @@ test_that("R's main thread binds the next parameter set of a read on another thr
   expect_identical(chunk_values(out), list(3))
   dbClearResult(res)
 
-  # Of an Arrow stream, whose next array, also its end, R's main thread reads,
-  # see bind_arrow_stream()
+  # Not those of an Arrow stream, see bind_arrow_stream(),
+  # which the creation of the stream reads to its end, over several arrays
   res <- local_arrow_result(con, "SELECT $x AS x")
-  bind_arrow_stream(res, nanoarrow::as_nanoarrow_array_stream(data.frame(x = 1:3)))
+  bind_arrow_stream(
+    res,
+    nanoarrow::basic_array_stream(list(
+      nanoarrow::as_nanoarrow_array(data.frame(x = c(1, 2))),
+      nanoarrow::as_nanoarrow_array(data.frame(x = numeric())),
+      nanoarrow::as_nanoarrow_array(data.frame(x = c(3, 4, 5)))
+    ))
+  )
   stream <- read_arrow_stream(res, 2)
   out <- stream_on_thread(stream, "read")
-  expect_identical(paste0("[", out$code, "] ", out$message), pending)
-  expect_identical(chunk_values(out), list(c(1, 2), 3))
-  expect_error(stream$get_next(), NA)
+  expect_identical(out$code, 0L)
+  expect_identical(chunk_values(out), list(c(1, 2), c(3, 4), 5))
   expect_null(stream$get_next())
 })
 
@@ -293,7 +299,6 @@ test_that("a stream released on another thread holds its result until R's main t
   other <- dbConnect(SQLite(), path)
   withr::defer(dbDisconnect(other))
   # For the streams and results of the calls below
-  envir <- environment()
   mem <- local_arrow_con()
   calls <- local_arrow_con()
   writes <- function() {
@@ -303,22 +308,32 @@ test_that("a stream released on another thread holds its result until R's main t
     )
   }
 
-  # The calls of RSQLite on R's main thread that drop the stream's result,
-  # which R has collected with its connection:
-  # its statement, which holds a read lock, ends, and the database is closed
+  # The calls of RSQLite on R's main thread that drop the stream's share
+  # of its result, which R has collected with its connection:
+  # its statement, which holds a read lock, ends, and the database is closed.
+  # `spare` is a stream and `spare_res` its result, made before the release.
   drops <- list(
-    stream_call = function(spare) {
+    stream_call = function(spare, spare_res) {
       expect_identical(arrow_values(spare$get_next())$y, 1)
     },
-    stream_creation = function(spare) {
-      res <- local_arrow_result(local_arrow_con(envir = envir), "SELECT 1 AS y", envir)
-      read_arrow_stream(res)$release()
+    stream_creation = function(spare, spare_res) {
+      read_arrow_stream(spare_res)$release()
     },
-    clear_result = function(spare) {
+    result_call = function(spare, spare_res) {
+      expect_false(dbHasCompleted(spare_res))
+    },
+    clear_result = function(spare, spare_res) {
+      dbClearResult(spare_res)
+    },
+    send_query = function(spare, spare_res) {
       dbClearResult(dbSendQuery(calls, "SELECT 1 AS y"))
     },
-    disconnect = function(spare) {
+    disconnect = function(spare, spare_res) {
       dbDisconnect(dbConnect(SQLite()))
+    },
+    finalizer = function(spare, spare_res) {
+      dbSendQuery(dbConnect(SQLite()), "SELECT 1")
+      gc()
     }
   )
   for (drop in names(drops)) {
@@ -335,13 +350,60 @@ test_that("a stream released on another thread holds its result until R's main t
     rm(stream_con)
     gc()
     expect_identical(arrow_values(stream$get_next())$x, 1)
-    expect_false(writes())
     expect_identical(stream_on_thread(stream, "release")$code, 0L)
     expect_error(stream$get_next(), "released")
-    expect_false(writes())
-    drops[[drop]](spare)
+    expect_identical(result_deferred_shares(), 1L)
+    drops[[drop]](spare, spare_res)
+    expect_identical(result_deferred_shares(), 0L)
     expect_true(writes())
     spare$release()
-    dbClearResult(spare_res)
+    if (dbIsValid(spare_res)) dbClearResult(spare_res)
   }
+
+  # A write needs no other call: its query drops the share first
+  stream <- read_arrow_stream(
+    dbSendQuery(dbConnect(SQLite(), path), "SELECT x FROM t WHERE x > 0 ORDER BY x"),
+    1
+  )
+  gc()
+  expect_identical(arrow_values(stream$get_next())$x, 1)
+  expect_identical(stream_on_thread(stream, "release")$code, 0L)
+  expect_identical(result_deferred_shares(), 1L)
+  expect_true(writes())
+  expect_identical(result_deferred_shares(), 0L)
+})
+
+test_that("a jump out of an R busy handler leaves the connection to other threads", {
+  skip_if_not_installed("nanoarrow")
+  path <- withr::local_tempfile(fileext = ".sqlite")
+  a <- dbConnect(SQLite(), path)
+  withr::defer(dbDisconnect(a))
+  dbExecute(a, "CREATE TABLE t (x)")
+  dbExecute(a, "INSERT INTO t VALUES (1), (2)")
+  b <- dbConnect(SQLite(), path)
+  withr::defer(dbDisconnect(b))
+  sqliteSetBusyHandler(b, function(n) {
+    message("busy")
+    1L
+  })
+
+  # The step under the handler fails, and the jump of the message goes on
+  dbExecute(a, "BEGIN EXCLUSIVE")
+  expect_identical(
+    tryCatch(dbGetQuery(b, "SELECT * FROM t"), message = conditionMessage),
+    "busy\n"
+  )
+  dbExecute(a, "COMMIT")
+
+  # SQLite's mutex of the connection is free for a read on another thread
+  res <- dbSendQuery(b, "SELECT x FROM t")
+  withr::defer(dbClearResult(res))
+  stream <- read_arrow_stream(res, 1)
+  out <- stream_on_thread(stream, "read")
+  expect_identical(out$code, 0L)
+  expect_identical(
+    unlist(lapply(out$chunks, function(chunk) arrow_values(chunk)$x)),
+    c(1, 2)
+  )
+  stream$release()
 })

@@ -97,11 +97,13 @@ public:
   };
 
   // Holds the result for the calling thread while it lives, or throws
-  // ResultInUse if another thread holds it, or, on R's main thread,
-  // if a fetch or a bind runs and `in_fetch_ok` is false.
+  // ResultInUse if another thread holds it.
   // On R's main thread, it may nest in another Hold or in a fetch:
   // a handler of a warning that the call raises may use the result,
   // as fetches do, see run_guarded().
+  // With `guard`, it marks the result busy as a fetch does,
+  // and fails in a fetch: for a call that runs R code,
+  // such as an allocation, whose finalizers must not clear the result.
   // Another thread holds it for each call of an Arrow stream,
   // see SqliteArrowStream.cpp, and never nests:
   // that thread calls the result only inside its Hold.
@@ -110,7 +112,7 @@ public:
     int previous_;
 
   public:
-    explicit Hold(DbResult& result, bool in_fetch_ok = true);
+    explicit Hold(DbResult& result, bool guard = false);
     ~Hold();
   };
 
@@ -179,6 +181,10 @@ public:
   void take_thread_coercions(std::vector<ArrowCoercion>& out);
   // See SqliteResultImpl::claim_arrow_fetch()
   void claim_arrow_fetch();
+  // For an Arrow stream of the result: claims it, see claim_arrow_fetch(),
+  // and reads the rest of an Arrow stream of parameters,
+  // see SqliteParamSource::read_to_end()
+  void prepare_arrow_stream();
   // Fetches into a sink other than a data frame's, see SqliteRowSink.h,
   // without claiming the result for a kind of fetch.
   // For the tests only, see result_fetch_declining()

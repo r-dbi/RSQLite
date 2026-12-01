@@ -191,6 +191,8 @@ public:
   // Whether SQLite serializes the calls on the connection with its mutex,
   // which a read on another thread needs, see SqliteArrowStream.cpp
   bool serialized() const;
+  // See SqliteParamSource::read_to_end()
+  void read_params_to_end();
   // Claims the result for Arrow fetches before any is made,
   // as an Arrow stream does when it is created, see SqliteArrowStream.cpp
   void claim_arrow_fetch();

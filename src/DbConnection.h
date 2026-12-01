@@ -88,4 +88,13 @@ private:
   static int busy_callback_helper(void* data, int num);
 };
 
+// Continues the jump of an R condition that left an R busy handler
+// once the call of SQLite that ran it has returned,
+// as a cpp11::unwind_exception, see DbConnection::busy_callback_helper();
+// on R's main thread, after each call of SQLite that may wait for a lock
+void continue_busy_unwind();
+// Whether an R busy handler runs, inside a call of SQLite,
+// which must not change the connection meanwhile
+bool busy_handler_running();
+
 #endif  // __RSQLITE_SQLITE_CONNECTION__

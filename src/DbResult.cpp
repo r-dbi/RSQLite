@@ -99,7 +99,7 @@ void run_guarded(std::atomic<int>& busy, F&& body) {
 
 }  // namespace
 
-DbResult::Hold::Hold(DbResult& result, const bool in_fetch_ok)
+DbResult::Hold::Hold(DbResult& result, const bool guard)
     : result_(result), previous_(BS_NONE) {
   if (!on_main_thread()) {
     int expected = BS_NONE;
@@ -114,15 +114,18 @@ DbResult::Hold::Hold(DbResult& result, const bool in_fetch_ok)
       throw ResultInUse(thread_busy_error);
     }
     if (previous == BS_GUARDED) {
-      if (!in_fetch_ok) {
+      if (guard) {
         throw ResultInUse(fetch_busy_error);
       }
       break;
     }
-    if (previous == BS_HELD) {
+    if (previous == BS_HELD && !guard) {
       break;
     }
-    if (result_.busy_.compare_exchange_weak(previous, BS_HELD)) {
+    if (result_.busy_.compare_exchange_weak(
+          previous,
+          guard ? BS_GUARDED : BS_HELD
+        )) {
       break;
     }
   }
@@ -355,6 +358,13 @@ bool DbResult::serialized() const {
 
 void DbResult::claim_arrow_fetch() {
   run_guarded(busy_, [&] { impl->claim_arrow_fetch(); });
+}
+
+void DbResult::prepare_arrow_stream() {
+  run_guarded(busy_, [&] {
+    impl->claim_arrow_fetch();
+    impl->read_params_to_end();
+  });
 }
 
 void DbResult::fetch_into(SqliteRowSink& sink) {

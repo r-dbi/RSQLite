@@ -216,7 +216,7 @@ bool DbResult::must_read_arrow_params_first() const {
 
 cpp11::list DbResult::fetch(
   const int n_max,
-  std::vector<std::string>& warnings
+  FetchWarnings& warnings
 ) {
   cpp11::list out;
   run_guarded(busy_, [&] {

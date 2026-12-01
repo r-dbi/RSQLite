@@ -10,6 +10,7 @@
 #include <vector>
 #include "sqlite3-cpp.h"
 #include "DbColumnDataType.h"
+#include "DbFetchWarnings.h"
 #include "SqliteArrowCoercion.h"
 #include "SqliteArrowKind.h"
 
@@ -151,7 +152,7 @@ public:
   // Moves the warnings about the values to `warnings`,
   // for the caller to raise once the fetch has returned,
   // see SqliteDataFrameSink
-  cpp11::list fetch(const int n_max, std::vector<std::string>& warnings);
+  cpp11::list fetch(const int n_max, FetchWarnings& warnings);
   // Reads at most `n_max` rows, all of them if negative,
   // into a struct array and its schema, see SqliteArrowChunkSink.h,
   // and keeps them as the next chunk until take_arrow_chunk() hands it out.
@@ -199,7 +200,7 @@ private:
 
   void check_ready() const;
   void claim_fetch_kind(FETCH_KIND kind);
-  cpp11::list fetch_rows(int n_max, std::vector<std::string>& warnings);
+  cpp11::list fetch_rows(int n_max, FetchWarnings& warnings);
   void read_into(SqliteRowSink& sink);
   void step();
   void read_ahead();

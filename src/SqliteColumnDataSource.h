@@ -1,8 +1,8 @@
 #ifndef RSQLITE_SQLITECOLUMNDATASOURCE_H
 #define RSQLITE_SQLITECOLUMNDATASOURCE_H
 
-#include <vector>
 #include "sqlite3-cpp.h"
+#include "DbFetchWarnings.h"
 #include "DbColumnDataSource.h"
 
 class SqliteColumnDataSource : public DbColumnDataSource {
@@ -12,10 +12,10 @@ class SqliteColumnDataSource : public DbColumnDataSource {
   // Text and blob values that fetch_string() replaced by NA
   mutable int64_t n_invalid_strings;
   // The warnings about the values that fetch_date(), fetch_time() and
-  // fetch_datetime_local() replaced by NA, one for each value,
+  // fetch_datetime_local() replaced by NA, one for each value, counted in runs,
   // shared by the columns of a data frame and raised after the fetch,
-  // see SqliteDataFrameSink
-  std::vector<const char*>* value_warnings;
+  // see SqliteDataFrameSink and DbFetchWarnings.h
+  FetchWarnings* value_warnings;
 
 public:
   SqliteColumnDataSource(
@@ -23,7 +23,7 @@ public:
     const int j,
     bool with_alt_types,
     bool check_utf8,
-    std::vector<const char*>* value_warnings
+    FetchWarnings* value_warnings
   );
 
 public:

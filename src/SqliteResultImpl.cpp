@@ -275,7 +275,7 @@ void SqliteResultImpl::start_bind(SqliteParamSource* params) {
 
 cpp11::list SqliteResultImpl::fetch(
   const int n_max,
-  std::vector<std::string>& warnings
+  FetchWarnings& warnings
 ) {
   check_ready();
 
@@ -487,7 +487,7 @@ void SqliteResultImpl::after_bind(bool params_have_rows) {
 
 cpp11::list SqliteResultImpl::fetch_rows(
   const int n_max,
-  std::vector<std::string>& warnings
+  FetchWarnings& warnings
 ) {
   SqliteDataFrameSink
     sink(stmt, cache.names_, n_max, types_, with_alt_types_, check_utf8_);
@@ -511,7 +511,14 @@ cpp11::list SqliteResultImpl::fetch_rows(
     );
   }
 
-  read_into(sink);
+  try {
+    read_into(sink);
+  } catch (const SqliteError&) {
+    // The warnings about the values of the rows read before the error,
+    // raised before it, see result_fetch()
+    sink.take_warnings(warnings);
+    throw;
+  }
   sink.take_warnings(warnings);
   return sink.get_data();
 }
@@ -806,7 +813,7 @@ bool SqliteResultImpl::step_done() {
 
 cpp11::list SqliteResultImpl::peek_first_row() {
   // Stays empty: no value is read
-  std::vector<const char*> value_warnings;
+  FetchWarnings value_warnings;
   SqliteDataFrame data(
     stmt,
     cache.names_,

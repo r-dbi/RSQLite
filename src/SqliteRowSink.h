@@ -66,7 +66,7 @@ public:
   // Called last, after the last row the sink takes,
   // also when an SQLite error ends the fetch:
   // `failed` is true then, and fetch_into() throws the error after finish().
-  // The sink then leaves out the warnings about the values,
+  // The sink then leaves out the warnings about the columns,
   // since a warning made an error would replace the SQLite error.
   // Returns the rows read before the error, which the error carries to R
   // (see SqliteError), or R's NULL; fetch_into() ignores it unless `failed`.

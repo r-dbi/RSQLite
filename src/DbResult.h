@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "DbFetchWarnings.h"
 #include "DbResultImplDecl.h"
 #include "SqliteArrowCoercion.h"
 
@@ -96,7 +97,7 @@ public:
     const std::vector<int>& indexes
   );
   // See SqliteResultImpl::fetch()
-  cpp11::list fetch(int n_max, std::vector<std::string>& warnings);
+  cpp11::list fetch(int n_max, FetchWarnings& warnings);
   // The next Arrow chunk of at most `n_max` rows, all of them if negative,
   // kept until it is handed out, see SqliteResultImpl::fetch_arrow_chunk()
   void fetch_arrow_chunk(int64_t n_max);

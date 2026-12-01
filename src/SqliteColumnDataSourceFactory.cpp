@@ -6,7 +6,7 @@ SqliteColumnDataSourceFactory::SqliteColumnDataSourceFactory(
   sqlite3_stmt* stmt_,
   bool with_alt_types_,
   bool check_utf8_,
-  std::vector<const char*>* value_warnings_
+  FetchWarnings* value_warnings_
 )
     : stmt(stmt_),
       with_alt_types(with_alt_types_),

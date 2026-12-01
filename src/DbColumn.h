@@ -4,9 +4,9 @@
 #include <cpp11.hpp>
 #include <set>
 #include <string>
-#include <vector>
 
 #include "DbColumnDataType.h"
+#include "DbFetchWarnings.h"
 #include "DbColumnDataSourceFactory.h"
 #include <boost/shared_ptr.hpp>
 #include <boost/ptr_container/ptr_vector.hpp>
@@ -40,11 +40,11 @@ public:
   // Appends the warnings about the values of the column to `warnings`
   void add_type_conflict_warning(
     const std::string& name,
-    std::vector<std::string>& warnings
+    FetchWarnings& warnings
   ) const;
   void add_invalid_string_warning(
     const std::string& name,
-    std::vector<std::string>& warnings
+    FetchWarnings& warnings
   ) const;
 
   operator SEXP() const;

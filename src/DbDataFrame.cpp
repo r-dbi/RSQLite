@@ -39,7 +39,7 @@ bool DbDataFrame::advance() {
 
 cpp11::list DbDataFrame::get_data(
   std::vector<DATA_TYPE>& types_,
-  std::vector<std::string>* warnings
+  FetchWarnings* warnings
 ) {
   // Trim back to what we actually used
   finalize_cols();

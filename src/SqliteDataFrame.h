@@ -14,7 +14,7 @@ public:
     const std::vector<DATA_TYPE>& types,
     bool with_alt_types,
     bool check_utf8,
-    std::vector<const char*>* value_warnings
+    FetchWarnings* value_warnings
   );
   virtual ~SqliteDataFrame();
 };
@@ -31,9 +31,8 @@ class SqliteDataFrameSink : public SqliteRowSink {
   const int n_max;
   int n;
   std::vector<DATA_TYPE>& types;
-  // Before `data`, whose columns append to it
-  std::vector<const char*> value_warnings;
-  std::vector<std::string> warnings;
+  // Before `data`, whose columns add to it
+  FetchWarnings warnings;
   SqliteDataFrame data;
   cpp11::list out;
 
@@ -50,15 +49,15 @@ public:
   // SqliteRowSink
   void append();
   int64_t remaining() const;
-  // Makes the data frame, and the warnings about the values unless `failed`
+  // Makes the data frame, and the warnings about the columns unless `failed`
   cpp11::sexp finish(bool failed);
 
   // The data frame made by finish()
   cpp11::list get_data() const;
-  // Moves the warnings made by finish() to `out`:
+  // Moves the warnings to `out`:
   // one for each value that a date or time column couldn't convert,
-  // row by row, then those about the columns
-  void take_warnings(std::vector<std::string>& out);
+  // row by row, then those about the columns, made by finish()
+  void take_warnings(FetchWarnings& out);
 };
 
 #endif  // RSQLITE_SQLITEDATAFRAME_H

@@ -9,7 +9,7 @@ SqliteDataFrame::SqliteDataFrame(
   const std::vector<DATA_TYPE>& types,
   bool with_alt_types,
   bool check_utf8,
-  std::vector<const char*>* value_warnings
+  FetchWarnings* value_warnings
 )
     : DbDataFrame(
         new SqliteColumnDataSourceFactory(
@@ -43,7 +43,7 @@ SqliteDataFrameSink::SqliteDataFrameSink(
         types_,
         with_alt_types,
         check_utf8,
-        &value_warnings
+        &warnings
       ) {}
 
 void SqliteDataFrameSink::append() {
@@ -60,9 +60,6 @@ int64_t SqliteDataFrameSink::remaining() const {
 }
 
 cpp11::sexp SqliteDataFrameSink::finish(bool failed) {
-  if (!failed) {
-    warnings.assign(value_warnings.begin(), value_warnings.end());
-  }
   out = data.get_data(types, failed ? NULL : &warnings);
   return out;
 }
@@ -71,6 +68,6 @@ cpp11::list SqliteDataFrameSink::get_data() const {
   return out;
 }
 
-void SqliteDataFrameSink::take_warnings(std::vector<std::string>& out_) {
+void SqliteDataFrameSink::take_warnings(FetchWarnings& out_) {
   out_.swap(warnings);
 }

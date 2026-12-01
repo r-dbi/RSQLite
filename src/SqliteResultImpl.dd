@@ -5,6 +5,7 @@ SqliteResultImpl.o: \
   DbColumnStorage.h \
   DbConnection.h \
   DbDataFrame.h \
+  DbFetchWarnings.h \
   DbResult.h \
   DbResultImplDecl.h \
   RSQLite.h \

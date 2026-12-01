@@ -4,6 +4,7 @@
 #include <boost/container/stable_vector.hpp>
 #include <boost/scoped_ptr.hpp>
 #include "DbColumnDataType.h"
+#include "DbFetchWarnings.h"
 
 class DbColumn;
 class DbColumnDataSourceFactory;
@@ -28,11 +29,11 @@ public:
   void set_col_values();
   bool advance();
 
-  // Appends the warnings about the values to `warnings`, unless NULL,
+  // Appends the warnings about the columns to `warnings`, unless NULL,
   // as for the rows of a fetch that fails
   cpp11::list get_data(
     std::vector<DATA_TYPE>& types,
-    std::vector<std::string>* warnings
+    FetchWarnings* warnings
   );
   // A data frame of zero rows, with the column types that set_col_values()
   // would give the columns for the current row,

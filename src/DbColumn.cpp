@@ -46,7 +46,7 @@ void DbColumn::finalize(const int n_) {
 
 void DbColumn::add_type_conflict_warning(
   const std::string& name,
-  std::vector<std::string>& warnings
+  FetchWarnings& warnings
 ) const {
   std::set<DATA_TYPE> my_data_types_seen = data_types_seen;
   DATA_TYPE dt = get_last_storage()->get_data_type();
@@ -89,12 +89,12 @@ void DbColumn::add_type_conflict_warning(
     ss << format_data_type(*it);
   }
 
-  warnings.push_back(ss.str());
+  add_fetch_warning(warnings, ss.str().c_str());
 }
 
 void DbColumn::add_invalid_string_warning(
   const std::string& name,
-  std::vector<std::string>& warnings
+  FetchWarnings& warnings
 ) const {
   const int64_t n_invalid = source->get_n_invalid_strings();
   if (n_invalid == 0) {
@@ -110,7 +110,7 @@ void DbColumn::add_invalid_string_warning(
   }
   ss << ", NA is returned";
 
-  warnings.push_back(ss.str());
+  add_fetch_warning(warnings, ss.str().c_str());
 }
 
 DbColumn::operator SEXP() const {

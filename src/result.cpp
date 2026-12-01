@@ -114,6 +114,15 @@ bool result_valid(cpp11::external_pointer<DbResultPtr> res_) {
   return *res && (*res)->is_active();
 }
 
+// Each message as many times as it arose
+static void raise_fetch_warnings(const FetchWarnings& warnings) {
+  for (size_t i = 0; i < warnings.size(); ++i) {
+    for (int64_t k = 0; k < warnings[i].count; ++k) {
+      cpp11::warning("%s", warnings[i].message.c_str());
+    }
+  }
+}
+
 // The SQLite error of a fetch, with the rows that the fetch read before it,
 // is returned as a list of class "RSQLite_fetch_error"
 // rather than raised through with_sqlite_errors(),
@@ -128,23 +137,24 @@ bool result_valid(cpp11::external_pointer<DbResultPtr> res_) {
 // A warning made an error, as with options(warn = 2), or a handler that exits
 // drops the rows of this fetch, which count as fetched,
 // and the next fetch goes on after them.
+// Before an SQLite error, the warnings about the values of the rows
+// read before it come first.
 [[cpp11::register]]
 cpp11::list result_fetch(DbResult* res, const int n) {
   std::string message;
   int extended_code = SQLITE_ERROR;
   std::unique_ptr<cpp11::sexp> rows;
+  FetchWarnings warnings;
   try {
-    std::vector<std::string> warnings;
     cpp11::list out = res->fetch(n, warnings);
-    for (size_t i = 0; i < warnings.size(); ++i) {
-      cpp11::warning("%s", warnings[i].c_str());
-    }
+    raise_fetch_warnings(warnings);
     return out;
   } catch (SqliteError& e) {
     message = e.what();
     extended_code = e.extended_code();
     rows = e.take_rows();
   }
+  raise_fetch_warnings(warnings);
 
   using namespace cpp11::literals;
   cpp11::writable::list out(

@@ -24,12 +24,25 @@
 // an integer in a double column becomes the nearest double,
 // exact up to 2^53 in magnitude;
 // a real in an int64 column is truncated toward zero,
-// and NULL beyond the range of int64;
-// any value in a column of the null type is NULL.
+// and NULL beyond the range of int64, infinities included;
+// any integer or real value in a column of the null type is NULL.
+//
+// These conversions are silent until the conversion reports (F4a) exist;
+// the chunks are fetched only through unexported entry points until then.
+// Two examples, pinned in tests/testthat/test-arrow-column-types.R:
+// - A column declared FLOATING POINT has INTEGER affinity,
+//   and keeps a real such as 3.9 that it can't store as an integer.
+//   With the rows NULL and 3.9 fetched one chunk at a time,
+//   the first chunk types the column int64 and the second gives 3.
+// - An expression has no declared type:
+//   in `SELECT CASE WHEN id > 1 THEN 2.5 END`,
+//   a first chunk of only NULL values types the column as the null type,
+//   and every later value becomes NULL.
 // TODO: Report the values that these conversions change,
 // and the integers that change when an int64 column widens to double.
 //
 // Text and blob values are not supported yet: either fails the chunk,
+// also in a column of the null type,
 // as does a column of NULL values whose declared affinity is TEXT or BLOB.
 class SqliteArrowColumn {
   sqlite3_stmt* stmt;

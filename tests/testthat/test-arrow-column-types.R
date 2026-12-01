@@ -78,7 +78,7 @@ test_that("the first chunk fixes the types for the later chunks", {
   # A real in an int64 column is truncated toward zero,
   # and NULL beyond the range of int64;
   # an integer in a double column becomes the nearest double;
-  # a value in a column of the null type is NULL
+  # an integer or real value in a column of the null type is NULL
   rest <- fetch_arrow_chunk(res)
   expect_equal(arrow_formats(rest), formats)
   values <- arrow_values(rest, bit64::integer64())
@@ -91,6 +91,98 @@ test_that("the first chunk fixes the types for the later chunks", {
 
   # Also in a chunk of no rows
   expect_equal(arrow_formats(fetch_arrow_chunk(res)), formats)
+})
+
+test_that("reals in an int64 column truncate toward zero, or become NULL", {
+  skip_if_not_installed("nanoarrow")
+  skip_if_not_installed("bit64")
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (id INTEGER, x)")
+  dbExecute(con, paste(
+    "INSERT INTO t VALUES (1, 1), (2, 9.223372036854775807e18),",
+    "(3, 1e999), (4, -1e999), (5, -0.0), (6, 4.9e-324), (7, -2.5)"
+  ))
+  res <- local_arrow_result(con, "SELECT x FROM t ORDER BY id")
+
+  expect_equal(arrow_formats(fetch_arrow_chunk(res, 1)), c(x = "l"))
+  rest <- fetch_arrow_chunk(res)
+  expect_equal(arrow_formats(rest), c(x = "l"))
+
+  # 9.223372036854775807e18 is 2^63 as a double, beyond the range of int64
+  values <- arrow_values(rest, bit64::integer64())
+  expect_equal(as.character(values$x), c(NA, NA, NA, "0", "0", "-2"))
+})
+
+# Silent until the conversion reports (F4a) exist,
+# which will change the expectations here
+test_that("values convert silently after the first chunk fixed the type", {
+  skip_if_not_installed("nanoarrow")
+  skip_if_not_installed("bit64")
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (id INTEGER, c FLOATING POINT)")
+  dbExecute(con, "INSERT INTO t VALUES (1, NULL), (2, 3.9)")
+
+  # FLOATING POINT has INTEGER affinity, and keeps 3.9 as a real
+  res <- local_arrow_result(con, "SELECT c FROM t ORDER BY id")
+  expect_equal(arrow_formats(fetch_arrow_chunk(res, 1)), c(c = "l"))
+  rest <- fetch_arrow_chunk(res)
+  expect_equal(arrow_formats(rest), c(c = "l"))
+  expect_equal(as.character(arrow_values(rest, bit64::integer64())$c), "3")
+  dbClearResult(res)
+
+  # An expression has no declared type
+  res <- local_arrow_result(
+    con,
+    "SELECT CASE WHEN id > 1 THEN 2.5 END AS e FROM t ORDER BY id"
+  )
+  expect_equal(arrow_formats(fetch_arrow_chunk(res, 1)), c(e = "n"))
+  rest <- fetch_arrow_chunk(res)
+  expect_equal(arrow_formats(rest), c(e = "n"))
+  expect_identical(arrow_values(rest)$e, NA)
+})
+
+test_that("text in a column of the null type fails the chunk", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (id INTEGER)")
+  dbExecute(con, "INSERT INTO t VALUES (1), (2)")
+  res <- local_arrow_result(
+    con,
+    "SELECT CASE WHEN id > 1 THEN 'a' END AS e FROM t ORDER BY id"
+  )
+
+  expect_equal(arrow_formats(fetch_arrow_chunk(res, 1)), c(e = "n"))
+  expect_error(
+    fetch_arrow_chunk(res),
+    "Column `e`: Arrow arrays of text values are not supported yet.",
+    fixed = TRUE
+  )
+  expect_true(dbHasCompleted(res))
+})
+
+test_that("declared types take their affinity by SQLite's rules", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbExecute(con, paste(
+    "CREATE TABLE t (a FLOATING POINT, b CHARINT, c STRING,",
+    "d DOUBLE PRECISION, e NUMERIC(10,2), v VARCHAR)"
+  ))
+  dbExecute(con, "INSERT INTO t VALUES (NULL, NULL, NULL, NULL, NULL, NULL)")
+
+  # As dbFetch() types these columns
+  chunks <- expect_same_chunks(con, "SELECT a, b, c, d, e FROM t", -1)
+  expect_equal(
+    arrow_formats(chunks[[1]]),
+    c(a = "l", b = "l", c = "g", d = "g", e = "g")
+  )
+
+  # VARCHAR has TEXT affinity
+  res <- local_arrow_result(con, "SELECT v FROM t")
+  expect_error(
+    fetch_arrow_chunk(res),
+    "Column `v`: Arrow arrays of text values are not supported yet.",
+    fixed = TRUE
+  )
 })
 
 test_that("integers in a double column agree with dbFetch() up to 2^53", {

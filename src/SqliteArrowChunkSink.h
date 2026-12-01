@@ -15,7 +15,8 @@
 // into an Arrow struct array with one child array per column.
 //
 // The first chunk of an execution types the columns by their values,
-// and the later chunks keep these types, see SqliteArrowColumn.h.
+// and the later chunks keep these types, see SqliteArrowColumn.h:
+// the values that they convert to fit are not reported yet.
 // A chunk that the sink builds fixes the types in `kinds`, kept by the result,
 // unless an earlier chunk of the execution did: `kinds` is empty until then.
 // Text and blob values are not supported yet:

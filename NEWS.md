@@ -15,7 +15,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   as `dbFetch()` warns about values it converts: one warning per column and kind of change in each chunk, raised once the chunk is complete.
   It reports text, blobs and numbers read as another type, integers that a double doesn't hold exactly, reals truncated to an integer,
   and the values that become NULL: text that isn't valid UTF-8, dates and times that don't parse or that the type can't hold,
-  values beyond the range of the type, and values in a column that the first chunk typed as the null type.
+  values beyond the range of the type, and values in a column that the first chunk typed as the null type (#961).
 
 ## Bug fixes
 

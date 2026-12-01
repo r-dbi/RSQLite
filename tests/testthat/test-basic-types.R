@@ -193,3 +193,25 @@ test_that("text beyond 32 bits in an integer column turns it into integer64 (#95
   )
   expect_identical(out$x, c(1L, -12L))
 })
+
+test_that("the smallest 32-bit integer is read as integer64, not as NA", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  # -2147483648 is NA_integer_ in R.
+  out <- dbGetQuery(con, "SELECT -2147483648 AS x")
+  expect_identical(out$x, bit64::as.integer64("-2147483648"))
+
+  out <- dbGetQuery(con, "SELECT 1 AS x UNION ALL SELECT -2147483648")
+  expect_identical(out$x, bit64::as.integer64(c("1", "-2147483648")))
+
+  expect_warning(
+    out <- dbGetQuery(con, "SELECT 1 AS x UNION ALL SELECT '-2147483648'"),
+    "Column `x`: mixed type, first seen values of type integer64, coercing other values of type string",
+    fixed = TRUE
+  )
+  expect_identical(out$x, bit64::as.integer64(c("1", "-2147483648")))
+
+  out <- dbGetQuery(con, "SELECT -2147483647 AS x")
+  expect_identical(out$x, -2147483647L)
+})

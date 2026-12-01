@@ -23,33 +23,37 @@ void signal_sqlite_error(const std::string& message, int extended_code) {
   throw std::runtime_error(message);  // # nocov
 }
 
-// `is_statement` is TRUE for dbSendStatement(), see SqliteResultImpl::step()
+// `is_statement` is TRUE for dbSendStatement(), see SqliteResultImpl::step().
+// The external pointer owns a shared pointer to the result,
+// as that of a connection owns one to the connection.
+// It is R's share of the result, dropped by dbClearResult() or the finalizer.
 [[cpp11::register]]
-cpp11::external_pointer<DbResult> result_create(
+cpp11::external_pointer<DbResultPtr> result_create(
   DbConnectionPtr* con,
   std::string sql,
   bool is_statement
 ) {
   return with_sqlite_errors([&] {
     (*con)->check_connection();
-    DbResult* res =
-      SqliteResult::create_and_send_query(*con, sql, is_statement);
-    cpp11::external_pointer<DbResult> res_(res, true);
+    DbResultPtr* res = new DbResultPtr(
+      SqliteResult::create_and_send_query(*con, sql, is_statement)
+    );
+    cpp11::external_pointer<DbResultPtr> res_(res, true);
     R_SetExternalPtrTag(res_, result_tag());
     return res_;
   });
 }
 
 [[cpp11::register]]
-void result_release(cpp11::external_pointer<DbResult> res) {
-  DbResult* ptr = res.get();
+void result_release(cpp11::external_pointer<DbResultPtr> res) {
+  DbResultPtr* ptr = res.get();
   // Already cleared, also without the tag, as with new("SQLiteResult")
   // or a result saved by an RSQLite that didn't tag its results
   if (ptr == NULL) {
     return;
   }
   check_result_tag(res);
-  if (ptr->busy()) {
+  if (*ptr && (*ptr)->busy()) {
     // Freeing it would pull the statement from under the running fetch.
     // A C++ exception, not cpp11::stop(), so that the cpp11 entry point
     // unwinds the C++ frames also with cpp11 < 0.4.6.
@@ -63,14 +67,14 @@ void result_release(cpp11::external_pointer<DbResult> res) {
 }
 
 [[cpp11::register]]
-bool result_valid(cpp11::external_pointer<DbResult> res_) {
-  DbResult* res = res_.get();
+bool result_valid(cpp11::external_pointer<DbResultPtr> res_) {
+  DbResultPtr* res = res_.get();
   // Expired, also without the tag, as in result_release()
   if (res == NULL) {
     return false;
   }
   check_result_tag(res_);
-  return res->is_active();
+  return *res && (*res)->is_active();
 }
 
 // The SQLite error of a fetch, with the rows that the fetch read before it,

@@ -108,6 +108,7 @@ sqlite3_stmt* SqliteResultImpl::prepare(sqlite3* conn, const std::string& sql) {
   const char* tail = NULL;
 
   std::unique_ptr<SqliteError> error;
+  check_no_busy_unwind();
   {
     // See ConnectionMutex
     ConnectionMutex lock(conn);
@@ -869,6 +870,7 @@ void SqliteResultImpl::read_ahead() {
 bool SqliteResultImpl::step_run() {
   int rc;
   std::unique_ptr<SqliteError> error;
+  check_no_busy_unwind();
   {
     ConnectionMutex lock(conn);
     rc = sqlite3_step(stmt);

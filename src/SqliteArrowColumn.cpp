@@ -133,7 +133,8 @@ void SqliteArrowColumn::move_to(struct ArrowArray* out) {
   array.move(out);
 }
 
-void SqliteArrowColumn::append_coercions(std::vector<ArrowCoercion>& out
+void SqliteArrowColumn::append_coercions(
+  std::vector<ArrowCoercion>& out
 ) const {
   coercions.append_to(out, name, type_name());
 }

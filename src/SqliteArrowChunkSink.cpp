@@ -103,7 +103,8 @@ cpp11::sexp SqliteArrowChunkSink::finish(const bool failed) {
   return R_NilValue;
 }
 
-void SqliteArrowChunkSink::append_coercions(std::vector<ArrowCoercion>& out
+void SqliteArrowChunkSink::append_coercions(
+  std::vector<ArrowCoercion>& out
 ) const {
   for (size_t j = 0; j < columns.size(); ++j) {
     columns[j].append_coercions(out);

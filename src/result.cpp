@@ -193,7 +193,8 @@ static std::string format_storage_classes(const unsigned classes) {
 // The values of a chunk that the column types changed, for warn_coercions(),
 // as a list of the vectors `column`, `type`, `kind`, `classes` and `count`
 // with one element for each column and kind; NULL if there are none
-static cpp11::sexp coercions_as_list(const std::vector<ArrowCoercion>& coercions
+static cpp11::sexp coercions_as_list(
+  const std::vector<ArrowCoercion>& coercions
 ) {
   if (coercions.empty()) {
     return R_NilValue;
@@ -216,11 +217,13 @@ static cpp11::sexp coercions_as_list(const std::vector<ArrowCoercion>& coercions
   }
 
   using namespace cpp11::literals;
-  return cpp11::writable::list({ "column"_nm = column,
-                                 "type"_nm = type,
-                                 "kind"_nm = kind,
-                                 "classes"_nm = classes,
-                                 "count"_nm = count });
+  return cpp11::writable::list(
+    { "column"_nm = column,
+      "type"_nm = type,
+      "kind"_nm = kind,
+      "classes"_nm = classes,
+      "count"_nm = count }
+  );
 }
 
 // At most `n` rows, all of them for -1, as a nanoarrow_array of a struct type,

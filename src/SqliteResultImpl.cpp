@@ -193,20 +193,12 @@ void SqliteResultImpl::bind(const cpp11::list& params) {
 }
 
 cpp11::list SqliteResultImpl::fetch(const int n_max) {
-  if (!ready_) {
-    cpp11::stop("Query needs to be bound before fetching");
-  }
-
-  int n = 0;
-  cpp11::list out;
+  check_ready();
 
   if (n_max != 0) {
-    out = fetch_rows(n_max, n);
-  } else {
-    out = peek_first_row();
+    return fetch_rows(n_max);
   }
-
-  return out;
+  return peek_first_row();
 }
 
 cpp11::list SqliteResultImpl::get_column_info() {
@@ -274,6 +266,12 @@ bool SqliteResultImpl::bind_row() {
   return params_->bind_next_row(stmt);
 }
 
+void SqliteResultImpl::check_ready() const {
+  if (!ready_) {
+    cpp11::stop("Query needs to be bound before fetching");
+  }
+}
+
 void SqliteResultImpl::after_bind(bool params_have_rows) {
   init(params_have_rows);
   if (params_have_rows) {
@@ -281,13 +279,11 @@ void SqliteResultImpl::after_bind(bool params_have_rows) {
   }
 }
 
-cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
-  n = (n_max < 0) ? 100 : n_max;
+cpp11::list SqliteResultImpl::fetch_rows(const int n_max) {
+  SqliteDataFrameSink
+    sink(stmt, cache.names_, n_max, types_, with_alt_types_, check_utf8_);
 
-  SqliteDataFrame
-    data(stmt, cache.names_, n_max, types_, with_alt_types_, check_utf8_);
-
-  if (complete_ && data.get_ncols() == 0) {
+  if (complete_ && cache.ncols_ == 0) {
     // Through cpp11, so that an error made of it unwinds the C++ frames
     cpp11::warning(
       "%s",
@@ -306,13 +302,24 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
     );
   }
 
+  read_into(sink);
+  return sink.get_data();
+}
+
+void SqliteResultImpl::fetch_into(SqliteRowSink& sink) {
+  check_ready();
+  read_into(sink);
+}
+
+// fetch_into() after the check that the result is bound,
+// which fetch() makes once for both of its paths
+void SqliteResultImpl::read_into(SqliteRowSink& sink) {
   // Rows count as fetched once they are returned,
   // also in the condition of an SQLite error that ends the fetch:
   // not if their conversion fails
   int64_t n_fetched = 0;
-  cpp11::list out;
   // An SQLite error of a step or the kept error,
-  // raised after the rows read before it are made a data frame
+  // raised after the sink has finished with the rows read before it
   bool failed = false;
   std::string error_message;
   int error_code = SQLITE_OK;
@@ -327,6 +334,7 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
     std::exception_ptr cpp_error;
     cpp11::unwind_protect([&] {
       try {
+        sink.begin(cache.names_, types_);
         if (error_kept_) {
           // The step past the rows of the previous fetch failed:
           // this fetch has no rows
@@ -334,13 +342,16 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
           error_message = kept_error_;
           error_code = kept_error_code_;
         }
-        while (!failed && !complete_) {
-          data.set_col_values();
+        while (!failed && !complete_ && sink.remaining() != 0 &&
+               sink.takes_row()) {
+          sink.append();
           ++n_fetched;
-          bool more = data.advance();
+          if (n_fetched % 1024 == 0) {
+            cpp11::check_user_interrupt();
+          }
           try {
             // The step past the last row of a full fetch only reads ahead
-            if (more) {
+            if (sink.remaining() != 0) {
               step();
             } else {
               read_ahead();
@@ -351,17 +362,11 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
             error_message = e.what();
             error_code = e.extended_code();
           }
-          if (!more) {
-            break;
-          }
         }
 
-        // Without the warnings about the values if the fetch failed:
-        // a warning made an error or left by a handler would replace
-        // the SQLite error, and its rows with it
-        out = data.get_data(types_, !failed);
+        cpp11::sexp rows = sink.finish(failed);
         if (failed) {
-          error_rows = static_cast<SEXP>(out);
+          error_rows = rows;
         }
       } catch (...) {
         cpp_error = std::current_exception();
@@ -376,7 +381,7 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
     }
   } catch (...) {
     // An error that unwinds through the C++ frames of a fetch ends the
-    // execution: a failed step or a kept error, an error that the conversion
+    // execution: a failed step or a kept error, an error that the sink
     // raises, a warning raised through cpp11 that becomes an error
     // or that a handler leaves the fetch on, or an interrupt.
     // Stepping again would silently restart a statement that failed,
@@ -395,7 +400,6 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
   }
 
   nrows_ += n_fetched;
-  return out;
 }
 
 // A failed step ends the execution for every caller, and its error,

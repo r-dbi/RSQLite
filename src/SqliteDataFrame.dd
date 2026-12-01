@@ -7,6 +7,7 @@ SqliteDataFrame.o: \
   SqliteColumnDataSourceFactory.h \
   SqliteDataFrame.cpp \
   SqliteDataFrame.h \
+  SqliteRowSink.h \
   pch.h \
   sqlite3-cpp.h \
   .Rconfig

@@ -73,6 +73,10 @@
 // also on the last row of a chunk, whose error the next step would only keep,
 // and so do utf8 or binary values of one chunk that exceed the 2^31 - 1 bytes
 // that the 32-bit offsets of these arrays can address.
+// SQLite tells only by the error code of the connection that reading a blob
+// as a real ran out of memory; on the first row of a chunk,
+// when a call on the connection since the previous fetch left that code,
+// the blob reads as 0 and the next step fails instead.
 class SqliteArrowColumn {
   sqlite3_stmt* stmt;
   int j;

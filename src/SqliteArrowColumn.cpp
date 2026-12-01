@@ -310,7 +310,7 @@ void SqliteArrowColumn::append_int64(const int column_type) {
 // so a row that the chunk doesn't take reads alike in the next one.
 bool SqliteArrowColumn::fits(const int64_t max_bytes) {
   const int column_type = sqlite3_column_type(stmt, j);
-  const ARROW_KIND bytes_kind = kind != AK_UNDECIDED ? kind
+  const ARROW_KIND bytes_kind = kind != AK_UNDECIDED         ? kind
                                 : column_type == SQLITE_TEXT ? AK_STRING
                                 : column_type == SQLITE_BLOB ? AK_BINARY
                                                              : AK_UNDECIDED;

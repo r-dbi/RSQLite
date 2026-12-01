@@ -247,13 +247,8 @@ void SqliteResultImpl::fetch_arrow_chunk(const int64_t n_max) {
   // Allocated before rows are read, so that a failed allocation loses none
   std::unique_ptr<KeptArrowChunk> chunk(new KeptArrowChunk());
   arrow_chunks_.reserve(1);
-  SqliteArrowChunkSink sink(
-    stmt,
-    n_max,
-    with_alt_types_,
-    arrow_max_bytes_,
-    arrow_kinds_
-  );
+  SqliteArrowChunkSink
+    sink(stmt, n_max, with_alt_types_, arrow_max_bytes_, arrow_kinds_);
   read_into(sink);
   sink.move_to(chunk->array.get(), chunk->schema.get());
   arrow_chunks_.push_back(std::move(chunk));

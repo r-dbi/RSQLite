@@ -51,11 +51,15 @@ public:
   // The next Arrow chunk of at most `n_max` rows, all of them if negative,
   // kept until it is handed out, see SqliteResultImpl::fetch_arrow_chunk()
   void fetch_arrow_chunk(int64_t n_max);
-  const std::vector<ArrowCoercion>& arrow_chunk_coercions() const;
-  void take_arrow_chunk(struct ArrowArray* array, struct ArrowSchema* schema);
+  void take_arrow_chunk(
+    struct ArrowArray* array,
+    struct ArrowSchema* schema,
+    std::vector<ArrowCoercion>& coercions
+  );
   void keep_arrow_chunk(
     struct ArrowArray* array,
     struct ArrowSchema* schema,
+    std::vector<ArrowCoercion>& coercions,
     int64_t execution
   );
   int64_t executions() const;

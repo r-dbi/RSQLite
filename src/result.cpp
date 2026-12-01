@@ -7,6 +7,7 @@
 #include <new>
 #include <stdexcept>
 #include "nanoarrow/nanoarrow.h"
+#include "nanoarrow/nanoarrow.hpp"
 
 // #include "DbResult.h"
 
@@ -243,37 +244,63 @@ static cpp11::sexp coercions_as_list(
 // Internal for now: no DBI method calls it yet.
 // Its SQLite error has no `rows` field, see SqliteArrowChunkSink.h.
 [[cpp11::register]]
-SEXP result_fetch_arrow_chunk(DbResult* res, const int n) {
+SEXP result_fetch_arrow_chunk(SEXP res, const int n) {
   if (n == 0 || n < -1) {
     cpp11::stop("`n` must be positive, or -1 for all rows.");
   }
-  with_sqlite_errors([&] { res->fetch_arrow_chunk(n); });
+  // A share of the result, which keeps it alive while R allocates below:
+  // a finalizer that R runs then may clear it
+  check_result_tag(res);
+  DbResultPtr* ptr = static_cast<DbResultPtr*>(R_ExternalPtrAddr(res));
+  if (ptr == NULL || !*ptr) {
+    cpp11::stop("Invalid result set");
+  }
+  // Declared first, so that it protects the value it returns
+  // while the share of the result is dropped, which may free the result
+  cpp11::sexp out_sexp;
+  const DbResultPtr result = *ptr;
+  with_sqlite_errors([&] { result->fetch_arrow_chunk(n); });
 
-  // Everything R allocates comes before the chunk is taken from the result,
-  // so that a failed allocation leaves it there for the next fetch
-  cpp11::sexp array_xptr(
-    arrow_owning_xptr<struct ArrowArray>("nanoarrow_array")
-  );
-  cpp11::sexp schema_xptr(
-    arrow_owning_xptr<struct ArrowSchema>("nanoarrow_schema")
-  );
-  using namespace cpp11::literals;
-  cpp11::writable::list out(
-    { "chunk"_nm = R_NilValue,
-      "coercions"_nm = coercions_as_list(res->arrow_chunk_coercions()),
-      // Exact up to 2^53
-      "execution"_nm = static_cast<double>(res->executions()) }
-  );
+  // Taken from the result before R allocates, as a finalizer may also fetch,
+  // and owned here until it moves to the external pointers
+  const int64_t execution = result->executions();
+  nanoarrow::UniqueArray array;
+  nanoarrow::UniqueSchema schema;
+  std::vector<ArrowCoercion> coercions;
+  result->take_arrow_chunk(array.get(), schema.get(), coercions);
+  try {
+    cpp11::sexp array_xptr(
+      arrow_owning_xptr<struct ArrowArray>("nanoarrow_array")
+    );
+    cpp11::sexp schema_xptr(
+      arrow_owning_xptr<struct ArrowSchema>("nanoarrow_schema")
+    );
+    using namespace cpp11::literals;
+    cpp11::writable::list out({ "chunk"_nm = R_NilValue,
+                                "coercions"_nm = coercions_as_list(coercions),
+                                // Exact up to 2^53
+                                "execution"_nm =
+                                  static_cast<double>(execution) });
+    out_sexp = out;
 
-  res->take_arrow_chunk(
-    static_cast<struct ArrowArray*>(R_ExternalPtrAddr(array_xptr)),
-    static_cast<struct ArrowSchema*>(R_ExternalPtrAddr(schema_xptr))
-  );
-  // The schema of a nanoarrow_array lives in the tag of its external pointer,
-  // which keeps it alive as long as the array
-  R_SetExternalPtrTag(array_xptr, schema_xptr);
-  SET_VECTOR_ELT(out, 0, array_xptr);
-  return out;
+    array.move(static_cast<struct ArrowArray*>(R_ExternalPtrAddr(array_xptr)));
+    schema.move(static_cast<struct ArrowSchema*>(R_ExternalPtrAddr(schema_xptr))
+    );
+    // The schema of a nanoarrow_array lives in the tag of its external
+    // pointer, which keeps it alive as long as the array
+    R_SetExternalPtrTag(array_xptr, schema_xptr);
+    SET_VECTOR_ELT(out_sexp, 0, array_xptr);
+    return out_sexp;
+  } catch (...) {
+    // A failed allocation hands the chunk back to the result,
+    // with the values to report, for the next fetch.
+    // Through no R API: the R error may still be unwinding.
+    // If that fails too, the chunk is released here.
+    try {
+      result->keep_arrow_chunk(array.get(), schema.get(), coercions, execution);
+    } catch (...) {}
+    throw;
+  }
 }
 
 // Hands a chunk of result_fetch_arrow_chunk() back to the result `res`,
@@ -300,7 +327,14 @@ void result_keep_arrow_chunk(SEXP res, SEXP chunk, const double execution) {
       schema->release == NULL) {
     cpp11::stop("`chunk` must be a chunk of `result_fetch_arrow_chunk()`.");
   }
-  (*ptr)->keep_arrow_chunk(array, schema, static_cast<int64_t>(execution));
+  // A chunk reports its values once, see fetch_arrow_chunk_warn()
+  std::vector<ArrowCoercion> coercions;
+  (*ptr)->keep_arrow_chunk(
+    array,
+    schema,
+    coercions,
+    static_cast<int64_t>(execution)
+  );
 }
 
 [[cpp11::register]]

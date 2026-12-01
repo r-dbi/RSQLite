@@ -132,24 +132,27 @@ void DbResult::fetch_arrow_chunk(const int64_t n_max) {
   });
 }
 
-const std::vector<ArrowCoercion>& DbResult::arrow_chunk_coercions() const {
-  return impl->arrow_chunk_coercions();
-}
-
 void DbResult::take_arrow_chunk(
   struct ArrowArray* array,
-  struct ArrowSchema* schema
+  struct ArrowSchema* schema,
+  std::vector<ArrowCoercion>& coercions
 ) {
-  impl->take_arrow_chunk(array, schema);
+  impl->take_arrow_chunk(array, schema, coercions);
 }
 
-// Not while a fetch runs, which may be adding a chunk
+// Calls no R API, so that it can run while an R error unwinds,
+// see result_fetch_arrow_chunk().
+// Not while a fetch runs, which may be adding a chunk:
+// the chunk stays with its owner then.
 void DbResult::keep_arrow_chunk(
   struct ArrowArray* array,
   struct ArrowSchema* schema,
+  std::vector<ArrowCoercion>& coercions,
   const int64_t execution
 ) {
-  run_guarded(busy_, [&] { impl->keep_arrow_chunk(array, schema, execution); });
+  if (!busy_) {
+    impl->keep_arrow_chunk(array, schema, coercions, execution);
+  }
 }
 
 int64_t DbResult::executions() const {

@@ -123,10 +123,10 @@ extern "C" SEXP _RSQLite_result_fetch(SEXP res, SEXP n) {
   END_CPP11
 }
 // result.cpp
-SEXP result_fetch_arrow_chunk(DbResult* res, const int n);
+SEXP result_fetch_arrow_chunk(SEXP res, const int n);
 extern "C" SEXP _RSQLite_result_fetch_arrow_chunk(SEXP res, SEXP n) {
   BEGIN_CPP11
-    return cpp11::as_sexp(result_fetch_arrow_chunk(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res), cpp11::as_cpp<cpp11::decay_t<const int>>(n)));
+    return cpp11::as_sexp(result_fetch_arrow_chunk(cpp11::as_cpp<cpp11::decay_t<SEXP>>(res), cpp11::as_cpp<cpp11::decay_t<const int>>(n)));
   END_CPP11
 }
 // result.cpp

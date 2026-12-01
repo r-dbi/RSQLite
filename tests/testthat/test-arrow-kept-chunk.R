@@ -21,7 +21,6 @@ test_that("a chunk whose warning is made an error comes with the next fetch", {
 
   # Whole, whatever `n`, and without warning again
   chunk <- expect_warnings(fetch_arrow_chunk(res, 1))
-  expect_valid_chunk(chunk)
   expect_identical(arrow_values(chunk)$x, c(1, 0))
   expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 2L)
@@ -30,6 +29,18 @@ test_that("a chunk whose warning is made an error comes with the next fetch", {
   expect_identical(arrow_values(chunk)$x, c(3, 4))
   expect_true(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 4L)
+})
+
+test_that("a kept chunk is a valid Arrow array", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(con, "SELECT column1 AS x FROM (VALUES (1), ('a'))")
+
+  expect_identical(
+    tryCatch(fetch_arrow_chunk(res), warning = function(w) "exited"),
+    "exited"
+  )
+  expect_valid_chunk(fetch_arrow_chunk(res))
 })
 
 test_that("a chunk of all rows is kept until it is handed out", {

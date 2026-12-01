@@ -6,7 +6,8 @@ copied from the `src/` directory of the nanoarrow R package's CRAN sources (`nan
 
 The single delta is the line `#define NANOARROW_NAMESPACE RSQLite` in `nanoarrow.h` (upstream: `RPkg`), marked there with a comment,
 which prefixes the library's symbols so that they cannot collide with the copy inside the nanoarrow package or arrow's.
-`-DNANOARROW_DLL=` in `src/Makevars` additionally keeps them out of the shared object's exports.
+`-DNANOARROW_DLL=` in `src/Makevars` additionally keeps them out of the shared object's exports on Linux and macOS;
+on Windows, R's generated `.def` file exports all global symbols, which the `RSQLite` prefix keeps from clashing.
 Copies of `LICENSE.txt` and `NOTICE.txt` are installed from `inst/licenses/`, and `inst/COPYRIGHTS` describes the bundled code.
 
 To update:

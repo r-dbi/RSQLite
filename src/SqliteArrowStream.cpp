@@ -430,13 +430,15 @@ cpp11::integers arrow_stream_error_codes() {
 }
 
 // Claims the result for Arrow fetches first,
-// so that a data frame fetch fails before the stream reads a row
+// so that a data frame fetch fails before the stream reads a row,
+// and a request of types that the result refuses fails at once
 void init_arrow_stream(
   struct ArrowArrayStream* stream,
   const DbResultPtr& result,
-  const int64_t n_max
+  const int64_t n_max,
+  const std::vector<ARROW_KIND>* requested
 ) {
-  result->claim_arrow_fetch();
+  result->claim_arrow_fetch(requested);
   stream->private_data = new StreamState(result, n_max);
   stream->get_schema = &stream_get_schema;
   stream->get_next = &stream_get_next;

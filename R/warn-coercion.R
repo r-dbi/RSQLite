@@ -2,6 +2,9 @@
 # as a nanoarrow_array of a struct type, see result_fetch_arrow_chunk(),
 # with one warning for each column and kind of the values
 # that the types of the columns changed, see src/SqliteArrowColumn.h.
+# `schema`, a nanoarrow_schema of a struct type, requests the types
+# of the columns by position, see requested_arrow_kinds() in src/result.cpp;
+# with NULL, the first chunk of the execution decides them.
 #
 # The warnings come once the fetch has returned and the chunk is complete,
 # as plain warnings without a call, like those of dbFetch().
@@ -11,8 +14,8 @@
 # a handler that exits, or a failure to build the warnings
 # hands the chunk back to the result, see result_keep_arrow_chunk():
 # the next fetch returns it, without warning again.
-fetch_arrow_chunk_warn <- function(ptr, n) {
-  out <- result_fetch_arrow_chunk(ptr, n)
+fetch_arrow_chunk_warn <- function(ptr, n, schema = NULL) {
+  out <- result_fetch_arrow_chunk(ptr, n, schema)
   if (!is.null(out$coercions)) {
     returned <- FALSE
     on.exit(
@@ -62,7 +65,7 @@ format_coercion <- function(column, type, kind, classes, count) {
   outcome <- switch(
     kind,
     converted = paste0("converted to ", type),
-    rounded = "rounded to the nearest double",
+    rounded = paste0("rounded to the nearest ", type),
     truncated = paste0("truncated to ", type),
     out_of_range = paste0("out of the range of ", type, ", NULL is returned"),
     unparsable = paste0("can't be read as ", type, ", NULL is returned"),

@@ -292,9 +292,14 @@ cpp11::list SqliteResultImpl::fetch(const int n_max, FetchWarnings& warnings) {
 // which returns it whole, whatever `n_max`.
 // Until it is handed out, its rows don't count as fetched,
 // and the result isn't complete.
-void SqliteResultImpl::fetch_arrow_chunk(const int64_t n_max) {
+void SqliteResultImpl::fetch_arrow_chunk(
+  const int64_t n_max,
+  const std::vector<ARROW_KIND>* requested
+) {
   check_ready();
+  check_arrow_request(requested);
   claim_fetch_kind(FK_ARROW);
+  request_arrow_kinds(requested);
   if (!arrow_chunks_.empty()) {
     return;
   }
@@ -372,9 +377,52 @@ ArrowFetchInterrupted::ArrowFetchInterrupted()
         "An interrupt has ended the Arrow fetches of this result."
       ) {}
 
-void SqliteResultImpl::claim_arrow_fetch() {
+void SqliteResultImpl::claim_arrow_fetch(
+  const std::vector<ARROW_KIND>* requested
+) {
   check_ready();
+  check_arrow_request(requested);
   claim_fetch_kind(FK_ARROW);
+  request_arrow_kinds(requested);
+}
+
+// Fails for requested types that request_arrow_kinds() would refuse,
+// before the fetch claims the result:
+// a refused request leaves the result as it was
+void SqliteResultImpl::check_arrow_request(
+  const std::vector<ARROW_KIND>* requested
+) const {
+  if (requested == NULL) {
+    return;
+  }
+  if (requested->size() != cache.ncols_) {
+    const std::string columns = requested->size() == 1 ? " column" : " columns";
+    throw std::runtime_error(
+      "The requested Arrow schema has " + std::to_string(requested->size()) +
+      columns + ", the result has " + std::to_string(cache.ncols_) + "."
+    );
+  }
+  if (!arrow_kinds_.empty() && arrow_kinds_ != *requested) {
+    throw std::runtime_error(
+      "Can't request other Arrow types than those that the first chunk "
+      "of this execution has fixed."
+    );
+  }
+}
+
+// Fixes the Arrow types of the columns for the current execution
+// as `requested` requests them, one for each column, unless it is NULL,
+// see SqliteArrowColumn.h:
+// the first chunk of the execution takes them instead of deciding them.
+// The types of a later execution are decided anew, unless requested again.
+// A request after the first chunk must request the types that it has fixed,
+// see check_arrow_request().
+void SqliteResultImpl::request_arrow_kinds(
+  const std::vector<ARROW_KIND>* requested
+) {
+  if (requested != NULL && arrow_kinds_.empty()) {
+    arrow_kinds_ = *requested;
+  }
 }
 
 cpp11::list SqliteResultImpl::get_column_info() {

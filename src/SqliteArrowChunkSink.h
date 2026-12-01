@@ -20,7 +20,8 @@
 // and the later chunks keep these types, see SqliteArrowColumn.h.
 // The values that the types change are counted, see append_coercions().
 // A chunk that the sink builds fixes the types in `kinds`, kept by the result,
-// unless an earlier chunk of the execution did: `kinds` is empty until then.
+// unless an earlier chunk of the execution did, or a fetch requested them,
+// see SqliteResultImpl::request_arrow_kinds(): `kinds` is empty until then.
 // The chunk ends before a row whose text or blobs would take the data of a
 // utf8 or binary column beyond `max_bytes`, see takes_row():
 // the 2^31 - 1 bytes that the 32-bit offsets of these arrays can address,

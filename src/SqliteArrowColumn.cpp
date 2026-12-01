@@ -3,6 +3,7 @@
 #include "SqliteColumnDataSource.h"
 #include "affinity.h"
 #include "utf8.h"
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -13,6 +14,55 @@ static bool double_holds(const int64_t value) {
   const double real = static_cast<double>(value);
   // 2^63 is beyond int64, and casting it back would be undefined
   return real < 9223372036854775808.0 && static_cast<int64_t>(real) == value;
+}
+
+// Whether a float holds `value` exactly, as it does up to 2^24 in magnitude
+static bool float_holds(const int64_t value) {
+  const float real = static_cast<float>(value);
+  return real < 9223372036854775808.0f && static_cast<int64_t>(real) == value;
+}
+
+// The Arrow type of a kind, see set_schema()
+static enum ArrowType arrow_type(const ARROW_KIND kind) {
+  switch (kind) {
+  case AK_NA:
+    return NANOARROW_TYPE_NA;
+  case AK_BOOL:
+    return NANOARROW_TYPE_BOOL;
+  case AK_INT8:
+    return NANOARROW_TYPE_INT8;
+  case AK_INT16:
+    return NANOARROW_TYPE_INT16;
+  case AK_INT32:
+    return NANOARROW_TYPE_INT32;
+  case AK_INT64:
+    return NANOARROW_TYPE_INT64;
+  case AK_UINT8:
+    return NANOARROW_TYPE_UINT8;
+  case AK_UINT16:
+    return NANOARROW_TYPE_UINT16;
+  case AK_UINT32:
+    return NANOARROW_TYPE_UINT32;
+  case AK_UINT64:
+    return NANOARROW_TYPE_UINT64;
+  case AK_FLOAT:
+    return NANOARROW_TYPE_FLOAT;
+  case AK_DOUBLE:
+    return NANOARROW_TYPE_DOUBLE;
+  case AK_STRING:
+    return NANOARROW_TYPE_STRING;
+  case AK_BINARY:
+    return NANOARROW_TYPE_BINARY;
+  case AK_DATE32:
+    return NANOARROW_TYPE_DATE32;
+  case AK_TIME64:
+    return NANOARROW_TYPE_TIME64;
+  case AK_TIMESTAMP:
+    return NANOARROW_TYPE_TIMESTAMP;
+  case AK_UNDECIDED:
+  default:
+    throw std::runtime_error("Internal error: Arrow type not decided.");
+  }
 }
 
 SqliteArrowColumn::SqliteArrowColumn(
@@ -93,37 +143,7 @@ void SqliteArrowColumn::finish() {
 }
 
 void SqliteArrowColumn::set_schema(struct ArrowSchema* schema) const {
-  enum ArrowType type;
-  switch (kind) {
-  case AK_NA:
-    type = NANOARROW_TYPE_NA;
-    break;
-  case AK_INT64:
-    type = NANOARROW_TYPE_INT64;
-    break;
-  case AK_DOUBLE:
-    type = NANOARROW_TYPE_DOUBLE;
-    break;
-  case AK_STRING:
-    type = NANOARROW_TYPE_STRING;
-    break;
-  case AK_BINARY:
-    type = NANOARROW_TYPE_BINARY;
-    break;
-  case AK_DATE32:
-    type = NANOARROW_TYPE_DATE32;
-    break;
-  case AK_TIME64:
-    type = NANOARROW_TYPE_TIME64;
-    break;
-  case AK_TIMESTAMP:
-    type = NANOARROW_TYPE_TIMESTAMP;
-    break;
-  case AK_UNDECIDED:
-  default:
-    throw std::runtime_error("Internal error: Arrow type not decided.");
-  }
-
+  const enum ArrowType type = arrow_type(kind);
   if (kind == AK_TIME64 || kind == AK_TIMESTAMP) {
     check_arrow(
       ArrowSchemaSetTypeDateTime(
@@ -193,14 +213,10 @@ ARROW_KIND SqliteArrowColumn::temporal_kind_from_decltype() const {
 // Starts the array of the decided kind with the NULL values seen before,
 // in the storage type of the Arrow type that set_schema() gives
 void SqliteArrowColumn::start(const ARROW_KIND kind_) {
-  enum ArrowType type = kind_ == AK_INT64       ? NANOARROW_TYPE_INT64
-                        : kind_ == AK_DOUBLE    ? NANOARROW_TYPE_DOUBLE
-                        : kind_ == AK_STRING    ? NANOARROW_TYPE_STRING
-                        : kind_ == AK_BINARY    ? NANOARROW_TYPE_BINARY
-                        : kind_ == AK_DATE32    ? NANOARROW_TYPE_INT32
-                        : kind_ == AK_TIME64    ? NANOARROW_TYPE_INT64
-                        : kind_ == AK_TIMESTAMP ? NANOARROW_TYPE_INT64
-                                                : NANOARROW_TYPE_NA;
+  const enum ArrowType type = kind_ == AK_DATE32 ? NANOARROW_TYPE_INT32
+                              : (kind_ == AK_TIME64 || kind_ == AK_TIMESTAMP)
+                                ? NANOARROW_TYPE_INT64
+                                : arrow_type(kind_);
   check_arrow(
     ArrowArrayInitFromType(array.get(), type),
     "Can't allocate Arrow array"
@@ -222,7 +238,26 @@ void SqliteArrowColumn::start(const ARROW_KIND kind_) {
 void SqliteArrowColumn::append_value(const int column_type) {
   switch (kind) {
   case AK_INT64:
-    append_int64(column_type);
+    if (fixed) {
+      append_integer(column_type);
+    } else {
+      append_int64(column_type);
+    }
+    break;
+
+  case AK_BOOL:
+  case AK_INT8:
+  case AK_INT16:
+  case AK_INT32:
+  case AK_UINT8:
+  case AK_UINT16:
+  case AK_UINT32:
+  case AK_UINT64:
+    append_integer(column_type);
+    break;
+
+  case AK_FLOAT:
+    append_float(column_type);
     break;
 
   case AK_DOUBLE:
@@ -265,38 +300,30 @@ void SqliteArrowColumn::append_value(const int column_type) {
   }
 }
 
+// Appends a value to an int64 column of the first chunk,
+// whose type is still open: a real widens it to double.
+// A fixed int64 column appends with append_integer().
 void SqliteArrowColumn::append_int64(const int column_type) {
   if (column_type == SQLITE_FLOAT) {
-    const double value = sqlite3_column_double(stmt, j);
-    if (fixed) {
-      append_truncated(value);
-    } else {
-      // The type is still open: a real widens the column
-      promote_to_double();
-      append_double(value);
-    }
+    promote_to_double();
+    append_double(sqlite3_column_double(stmt, j));
     return;
   }
 
-  int64_t value = sqlite3_column_int64(stmt, j);
+  const int64_t value = sqlite3_column_int64(stmt, j);
   bool fits = true;
   if (column_type != SQLITE_INTEGER) {
     fits = leading_integer_fits(value);
-    const COERCION_KIND outcome = fits ? CK_CONVERTED : CK_OUT_OF_RANGE;
-    if (fixed) {
-      coercions.record(outcome, column_type);
-    } else {
-      // Counted once the type is final, see finish()
-      open_texts.record(outcome, column_type);
-      // The reading as a real, for a real that may widen the column later
-      // in this chunk, where it differs from the reading as an integer,
-      // or where the widening would count the integer as rounded
-      const double real = value_real(column_type);
-      const double integer = static_cast<double>(value);
-      if (!fits || !double_holds(value) ||
-          std::memcmp(&real, &integer, sizeof(double)) != 0) {
-        text_reals.push_back(std::make_pair(array->length, real));
-      }
+    // Counted once the type is final, see finish()
+    open_texts.record(fits ? CK_CONVERTED : CK_OUT_OF_RANGE, column_type);
+    // The reading as a real, for a real that may widen the column later
+    // in this chunk, where it differs from the reading as an integer,
+    // or where the widening would count the integer as rounded
+    const double real = value_real(column_type);
+    const double integer = static_cast<double>(value);
+    if (!fits || !double_holds(value) ||
+        std::memcmp(&real, &integer, sizeof(double)) != 0) {
+      text_reals.push_back(std::make_pair(array->length, real));
     }
   }
 
@@ -597,47 +624,74 @@ void SqliteArrowColumn::append_double(const double value) {
   );
 }
 
-// Appends a real to an int64 column, truncated toward zero as SQLite does it,
-// but NULL where SQLite would saturate:
-// casting a value outside the range, an infinity included, would be undefined
-void SqliteArrowColumn::append_truncated(const double value) {
-  // -2^63 and 2^63, both exact as doubles
-  const double min = -9223372036854775808.0;
-  const double max = 9223372036854775808.0;
-  const double truncated = std::trunc(value);
-  if (!(truncated >= min && truncated < max)) {
-    coercions.record(CK_OUT_OF_RANGE, SQLITE_FLOAT);
-    append_null();
+// The smallest and the largest value of an integer kind,
+// bool as the integers 0 and 1
+static void integer_range(const ARROW_KIND kind, int64_t& min, uint64_t& max) {
+  switch (kind) {
+  case AK_BOOL:
+    min = 0;
+    max = 1;
     return;
+  case AK_INT8:
+    min = INT8_MIN;
+    max = INT8_MAX;
+    return;
+  case AK_INT16:
+    min = INT16_MIN;
+    max = INT16_MAX;
+    return;
+  case AK_INT32:
+    min = INT32_MIN;
+    max = INT32_MAX;
+    return;
+  case AK_INT64:
+    min = INT64_MIN;
+    max = INT64_MAX;
+    return;
+  case AK_UINT8:
+    min = 0;
+    max = UINT8_MAX;
+    return;
+  case AK_UINT16:
+    min = 0;
+    max = UINT16_MAX;
+    return;
+  case AK_UINT32:
+    min = 0;
+    max = UINT32_MAX;
+    return;
+  case AK_UINT64:
+    min = 0;
+    max = UINT64_MAX;
+    return;
+  default:
+    throw std::runtime_error("Internal error: not an integer Arrow type.");
   }
-  if (truncated != value) {
-    coercions.record(CK_TRUNCATED, SQLITE_FLOAT);
-  }
-  check_arrow(
-    ArrowArrayAppendInt(array.get(), static_cast<int64_t>(truncated)),
-    "Can't append to Arrow array"
-  );
 }
 
-// Whether the magnitude of the integer at the start of `text` fits int64,
-// read as SQLite reads text into an integer: after spaces and a sign,
-// the digits up to the first other character
-static bool digits_fit_int64(const char* text, const int size) {
+// The magnitude of the integer at the start of `size` bytes of `text`,
+// and its sign, read as SQLite reads text into an integer:
+// after spaces and a sign, the digits up to the first other character.
+// False if the magnitude is beyond the 2^64 - 1 of uint64.
+static bool leading_magnitude(
+  const char* text,
+  const int size,
+  bool& negative,
+  uint64_t& magnitude
+) {
   const char* end = text + size;
   while (text < end && (*text == ' ' || (*text >= '\t' && *text <= '\r'))) {
     ++text;
   }
-  bool negative = false;
+  negative = false;
   if (text < end && (*text == '-' || *text == '+')) {
     negative = (*text == '-');
     ++text;
   }
-  // A negative integer reaches the magnitude of INT64_MIN
-  const uint64_t limit = negative ? UINT64_C(9223372036854775808) : INT64_MAX;
-  uint64_t magnitude = 0;
+  magnitude = 0;
   for (; text < end && *text >= '0' && *text <= '9'; ++text) {
     const unsigned digit = static_cast<unsigned>(*text - '0');
-    if (magnitude > (limit - digit) / 10) {
+    if (magnitude > (UINT64_MAX - digit) / 10) {
       return false;
     }
     magnitude = magnitude * 10 + digit;
@@ -652,8 +706,131 @@ bool SqliteArrowColumn::leading_integer_fits(const int64_t value) const {
     return true;
   }
   // SQLite reads the digits as text in the encoding of the database
-  const char* text = value_text();
-  return digits_fit_int64(text, sqlite3_column_bytes(stmt, j));
+  bool negative;
+  uint64_t magnitude;
+  return leading_magnitude(
+           value_text(),
+           sqlite3_column_bytes(stmt, j),
+           negative,
+           magnitude
+         ) &&
+         magnitude <= (negative ? UINT64_C(9223372036854775808)
+                                : static_cast<uint64_t>(INT64_MAX));
+}
+
+// Appends a value that is not NULL to a column of a fixed integer kind,
+// int64 included, or bool, which holds the integers 0 and 1 as false and true:
+// - an integer as it is;
+// - a real truncated toward zero as SQLite does it, also into bool;
+// - text and blobs as their leading integer, as for CAST(),
+//   read in full where SQLite would saturate it,
+//   so that uint64 takes text beyond 2^63 - 1.
+// A value beyond the range of the kind is NULL,
+// a negative one in an unsigned column too.
+void SqliteArrowColumn::append_integer(const int column_type) {
+  int64_t min;
+  uint64_t max;
+  integer_range(kind, min, max);
+
+  // The value in the bits of a uint64 where `negative` is false,
+  // of an int64 otherwise
+  uint64_t bits = 0;
+  bool negative = false;
+  bool fits = false;
+  bool truncated = false;
+  if (column_type == SQLITE_FLOAT) {
+    const double real = sqlite3_column_double(stmt, j);
+    const double whole = std::trunc(real);
+    // Casting a value beyond the range, an infinity included, is undefined.
+    // max + 1 is a power of two, exact as a double:
+    // half of it is computed first, so that it doesn't overflow
+    const double end = static_cast<double>(max / 2 + 1) * 2.0;
+    fits = whole >= static_cast<double>(min) && whole < end;
+    if (fits) {
+      negative = whole < 0;
+      bits = negative ? static_cast<uint64_t>(static_cast<int64_t>(whole))
+                      : static_cast<uint64_t>(whole);
+      truncated = whole != real;
+    }
+  } else {
+    const int64_t value = sqlite3_column_int64(stmt, j);
+    negative = value < 0;
+    bits = static_cast<uint64_t>(value);
+    fits = true;
+    if (column_type != SQLITE_INTEGER &&
+        (value == INT64_MAX || value == INT64_MIN)) {
+      // SQLite saturates the leading integer, read in the encoding
+      // of the database
+      uint64_t magnitude;
+      fits = leading_magnitude(
+        value_text(),
+        sqlite3_column_bytes(stmt, j),
+        negative,
+        magnitude
+      );
+      if (negative) {
+        // -2^63 at most
+        fits = fits && magnitude <= UINT64_C(9223372036854775808);
+      } else {
+        bits = magnitude;
+      }
+    }
+  }
+  if (fits) {
+    fits = negative ? static_cast<int64_t>(bits) >= min : bits <= max;
+  }
+
+  if (!fits) {
+    coercions.record(CK_OUT_OF_RANGE, column_type);
+    append_null();
+    return;
+  }
+  if (truncated) {
+    coercions.record(CK_TRUNCATED, column_type);
+  } else if (column_type != SQLITE_INTEGER && column_type != SQLITE_FLOAT) {
+    coercions.record(CK_CONVERTED, column_type);
+  }
+  check_arrow(
+    negative ? ArrowArrayAppendInt(array.get(), static_cast<int64_t>(bits))
+             : ArrowArrayAppendUInt(array.get(), bits),
+    "Can't append to Arrow array"
+  );
+}
+
+// Appends a value that is not NULL to a float column:
+// an integer as the nearest float, exact up to 2^24 in magnitude,
+// and a real, text and blobs as the nearest float to their real,
+// read as for a double column.
+// A real beyond the range of float is NULL, an infinity keeps its sign.
+void SqliteArrowColumn::append_float(const int column_type) {
+  if (column_type == SQLITE_INTEGER) {
+    const int64_t value = sqlite3_column_int64(stmt, j);
+    if (!float_holds(value)) {
+      coercions.record(CK_ROUNDED, column_type);
+    }
+    append_double(static_cast<float>(value));
+    return;
+  }
+
+  const double real = value_real(column_type);
+  // 2^128 - 2^103, halfway between the largest float and 2^128:
+  // a real of this magnitude or more rounds to an infinity
+  const double limit = 340282356779733661637539395458142568448.0;
+  if (std::isfinite(real) && !(std::fabs(real) < limit)) {
+    coercions.record(CK_OUT_OF_RANGE, column_type);
+    append_null();
+    return;
+  }
+  if (column_type != SQLITE_FLOAT) {
+    coercions.record(CK_CONVERTED, column_type);
+  }
+  // Converting a double to float beyond FLT_MAX is undefined:
+  // the reals between FLT_MAX and the limit round to it
+  append_double(
+    std::fabs(real) > FLT_MAX && std::isfinite(real)
+      ? std::copysign(FLT_MAX, real)
+      : static_cast<float>(real)
+  );
 }
 
 // The current value as UTF-8 text, as SQLite converts it.
@@ -738,8 +915,26 @@ const char* SqliteArrowColumn::type_name() const {
   switch (kind) {
   case AK_NA:
     return "null";
+  case AK_BOOL:
+    return "bool";
+  case AK_INT8:
+    return "int8";
+  case AK_INT16:
+    return "int16";
+  case AK_INT32:
+    return "int32";
   case AK_INT64:
     return "int64";
+  case AK_UINT8:
+    return "uint8";
+  case AK_UINT16:
+    return "uint16";
+  case AK_UINT32:
+    return "uint32";
+  case AK_UINT64:
+    return "uint64";
+  case AK_FLOAT:
+    return "float";
   case AK_DOUBLE:
     return "double";
   case AK_STRING:

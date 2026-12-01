@@ -66,6 +66,30 @@
 // and NULL beyond the range of int64, infinities included;
 // any value in a column of the null type is NULL.
 //
+// A fetch can request the types of all columns instead,
+// see SqliteResultImpl::request_arrow_kinds():
+// they are fixed from the first chunk on,
+// as if an earlier chunk had decided them,
+// whatever the values and the declared types.
+// Besides the types that a first chunk decides,
+// a fetch can request the integer types int8 to int64 and uint8 to uint64,
+// bool, and float; other types fail before any row is read,
+// see requested_arrow_kinds() in result.cpp:
+// - an integer column takes integers as they are,
+//   reals truncated toward zero as in an int64 column,
+//   and text and blobs as their leading integer, as for CAST(),
+//   read in full where SQLite would saturate it, so that uint64 takes 2^64 - 1;
+//   a value beyond the range of the type is NULL,
+//   a negative one in an unsigned column too;
+// - bool takes the values of an integer column whose range is 0 to 1:
+//   0 is false and 1 true, a real such as 0.5 or 1.5 is truncated,
+//   and -1 or 2 are beyond the range, NULL;
+//   text such as 'true' reads as 0, as for CAST(), and is false;
+// - float takes the nearest float, as double takes the nearest double:
+//   integers beyond 2^24 in magnitude that the float doesn't hold exactly
+//   are counted as rounded, reals aren't, also those that become 0;
+//   a real beyond the range of float is NULL, an infinity stays one.
+//
 // The column counts the values that these rules change or make NULL,
 // by kind, see SqliteArrowCoercion.h,
 // and R warns once per column and kind after the chunk is complete,
@@ -73,8 +97,9 @@
 // - values read as another storage class, such as text in an int64 column,
 //   a number in a utf8 column, or a blob in a utf8 column;
 // - integers in a double column that the double doesn't hold exactly,
-//   also those of an int64 column that a real widens;
-// - reals with a fraction in an int64 column, truncated;
+//   also those of an int64 column that a real widens,
+//   and in a float column that the float doesn't hold exactly;
+// - reals with a fraction in an integer or bool column, truncated;
 // - every NULL that the rules give for a value that isn't NULL.
 // Integers that a double holds, reals without a fraction in an int64 column,
 // and numbers that a date or time column reads as days or seconds
@@ -177,9 +202,10 @@ private:
   void append_bytes(int column_type);
   void append_date(int column_type);
   void append_time(int column_type);
+  void append_integer(int column_type);
+  void append_float(int column_type);
   void append_null();
   void append_double(double value);
-  void append_truncated(double value);
   bool leading_integer_fits(int64_t value) const;
   const char* value_text() const;
   double value_real(int column_type) const;

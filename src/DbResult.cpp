@@ -225,12 +225,15 @@ cpp11::list DbResult::fetch(const int n_max, FetchWarnings& warnings) {
   return out;
 }
 
-void DbResult::fetch_arrow_chunk(const int64_t n_max) {
+void DbResult::fetch_arrow_chunk(
+  const int64_t n_max,
+  const std::vector<ARROW_KIND>* requested
+) {
   run_guarded(busy_, [&] {
     if (!is_active()) {
       cpp11::stop("Inactive result set");
     }
-    impl->fetch_arrow_chunk(n_max);
+    impl->fetch_arrow_chunk(n_max, requested);
   });
 }
 
@@ -266,8 +269,8 @@ int64_t DbResult::executions() const {
   return impl->executions();
 }
 
-void DbResult::claim_arrow_fetch() {
-  run_guarded(busy_, [&] { impl->claim_arrow_fetch(); });
+void DbResult::claim_arrow_fetch(const std::vector<ARROW_KIND>* requested) {
+  run_guarded(busy_, [&] { impl->claim_arrow_fetch(requested); });
 }
 
 void DbResult::fetch_into(SqliteRowSink& sink) {

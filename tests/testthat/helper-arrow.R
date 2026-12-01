@@ -18,9 +18,10 @@ local_arrow_result <- function(con, sql, envir = parent.frame()) {
 
 # The next chunk of at most `n` rows of `res`, all of them for -1,
 # as a nanoarrow_array of a struct type,
-# with the warnings about the values that the column types changed
-fetch_arrow_chunk <- function(res, n = -1L) {
-  fetch_arrow_chunk_warn(res@ptr, n)
+# with the warnings about the values that the column types changed,
+# and the column types that `schema` requests, if any
+fetch_arrow_chunk <- function(res, n = -1L, schema = NULL) {
+  fetch_arrow_chunk_warn(res@ptr, n, schema)
 }
 
 # Evaluates `expr`, expects its warnings to be `messages` in this order,
@@ -446,4 +447,46 @@ arrow_dictionary_array <- function(indexes, values, index, size) {
     list(dictionary = values),
     validate = FALSE
   )
+}
+
+# A table `t` with a column `x` without a declared type,
+# whose rows hold the SQL literals `values` in this order
+write_values_table <- function(con, values) {
+  dbExecute(con, "CREATE TABLE t (id INTEGER PRIMARY KEY, x)")
+  dbExecute(con, paste0(
+    "INSERT INTO t (x) VALUES ",
+    paste0("(", values, ")", collapse = ", ")
+  ))
+}
+
+# The column `x` of the table of write_values_table() as the array
+# of one chunk of the requested Arrow type `type`,
+# checked with expect_valid_chunk(); the chunk must warn with `warnings`
+fetch_requested <- function(con, type, warnings = character()) {
+  res <- dbSendQuery(con, "SELECT x FROM t ORDER BY id")
+  on.exit(dbClearResult(res))
+  schema <- nanoarrow::na_struct(list(x = type))
+  chunk <- expect_warnings(fetch_arrow_chunk(res, schema = schema), warnings)
+  expect_valid_chunk(chunk)
+  expect_equal(arrow_formats(chunk), c(x = type$format))
+  chunk$children$x
+}
+
+# The values of `array`, of a 64-bit integer type, as hexadecimal strings
+# of their bits, NA for NULL: exact for int64 and uint64,
+# which bit64 and nanoarrow can't convert to R exactly
+arrow_hex64 <- function(array) {
+  bytes <- as.raw(array$buffers[[2]])
+  bytes <- matrix(bytes[seq_len(8 * array$length)], nrow = 8)
+  hex <- apply(bytes, 2, function(value) {
+    if (.Platform$endian == "little") value <- rev(value)
+    paste(format(value), collapse = "")
+  })
+  hex[is.na(suppressWarnings(nanoarrow::convert_array(array, double())))] <- NA
+  hex
+}
+
+# `x` rounded to the nearest float, as a double
+as_float <- function(x) {
+  readBin(writeBin(x, raw(), size = 4), "double", n = length(x), size = 4)
 }

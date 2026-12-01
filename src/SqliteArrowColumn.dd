@@ -3,6 +3,7 @@ SqliteArrowColumn.o: \
   DbArrow.h \
   DbColumnDataSource.h \
   DbColumnDataType.h \
+  DbFetchWarnings.h \
   RSQLite.h \
   SqliteArrowCoercion.h \
   SqliteArrowColumn.cpp \

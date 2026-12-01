@@ -273,10 +273,7 @@ void SqliteResultImpl::start_bind(SqliteParamSource* params) {
   }
 }
 
-cpp11::list SqliteResultImpl::fetch(
-  const int n_max,
-  FetchWarnings& warnings
-) {
+cpp11::list SqliteResultImpl::fetch(const int n_max, FetchWarnings& warnings) {
   check_ready();
 
   // A fetch of no rows returns no row, as dbColumnInfo(),

@@ -31,10 +31,7 @@ public:
 
   // Appends the warnings about the columns to `warnings`, unless NULL,
   // as for the rows of a fetch that fails
-  cpp11::list get_data(
-    std::vector<DATA_TYPE>& types,
-    FetchWarnings* warnings
-  );
+  cpp11::list get_data(std::vector<DATA_TYPE>& types, FetchWarnings* warnings);
   // A data frame of zero rows, with the column types that set_col_values()
   // would give the columns for the current row,
   // or that they have if the statement is on no row.

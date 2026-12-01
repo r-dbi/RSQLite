@@ -214,10 +214,7 @@ bool DbResult::must_read_arrow_params_first() const {
          impl->other_statement_reading();
 }
 
-cpp11::list DbResult::fetch(
-  const int n_max,
-  FetchWarnings& warnings
-) {
+cpp11::list DbResult::fetch(const int n_max, FetchWarnings& warnings) {
   cpp11::list out;
   run_guarded(busy_, [&] {
     if (!is_active()) {

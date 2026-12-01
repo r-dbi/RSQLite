@@ -4,12 +4,17 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 
 ## Features
 
-- Errors from SQLite in `dbSendQuery()`, `dbBind()` and `dbFetch()` are rlang conditions of class `"RSQLite_error"`
-  and of a subclass for SQLite's primary result code, such as `"RSQLite_error_constraint"`.
-  They carry SQLite's result codes in the fields `code`, `extended_code` and `code_name`, and name the DBI method as their call.
+- Errors from SQLite in `dbSendQuery()`, `dbBind()` and `dbFetch()`, in opening the database in `dbConnect()`,
+  in `sqliteCopyDatabase()` and in loading extensions are rlang conditions of class `"RSQLite_error"`
+  and of a subclass for SQLite's primary result code, such as `"RSQLite_error_constraint"` or `"RSQLite_error_cantopen"`.
+  They carry SQLite's result codes in the fields `code`, `extended_code`, `code_name` and `extended_code_name`,
+  and name the DBI method or the RSQLite function as their call.
   Their messages are unchanged, see `?"RSQLite-conditions"` (#943).
 
 ## Bug fixes
+
+- `sqliteCopyDatabase()` fails with SQLite's error when SQLite can't start the copy, such as for the same connection as source and destination,
+  instead of crashing R (#943).
 
 - `dbBind()` binds parameters whose names are all empty by position for anonymous (`?`) and numbered (`?NNN`) placeholders,
   as unnamed parameters, instead of refusing them as named (#927).

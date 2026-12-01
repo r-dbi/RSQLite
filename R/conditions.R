@@ -2,8 +2,9 @@
 #'
 #' @description
 #' When SQLite reports an error,
-#' RSQLite raises an [rlang::abort()] condition
-#' that carries SQLite's result code.
+#' RSQLite raises an error condition that carries SQLite's result code.
+#' It is created with [rlang::error_cnd()] and has no backtrace,
+#' so that handling it costs little.
 #' The class vector of the condition is
 #' `c("RSQLite_error_<name>", "RSQLite_error", "rlang_error", "error", "condition")`,
 #' where `<name>` is the name of the primary result code in lowercase,
@@ -16,16 +17,22 @@
 #' These errors are raised when SQLite fails to prepare a statement,
 #' fails to bind a parameter,
 #' or fails to run a statement or to read its next row.
+#' They are also raised when SQLite fails to open the database in [DBI::dbConnect()],
+#' to copy it in [sqliteCopyDatabase()],
+#' or to load an extension in [initExtension()] or with `dbConnect(default.extensions = TRUE)`.
 #' The message is SQLite's own message, as returned by `sqlite3_errmsg()`;
 #' for a parameter that fails to bind,
 #' it names the parameter and the row of the parameters.
+#' For the errors of opening, copying and loading,
+#' SQLite's message follows a description of the step, such as `"Could not connect to database:"`.
 #' A parameter of a type that RSQLite cannot bind raises an error with the
 #' code `SQLITE_ERROR`.
 #' An error that SQLite reports while reading ahead past the rows of a fetch
 #' is raised by the next fetch, with the same code.
 #'
-#' The error names the DBI method that ran into it,
-#' [DBI::dbSendQuery()], [DBI::dbBind()] or [DBI::dbFetch()].
+#' The error names the DBI method or the RSQLite function that ran into it,
+#' such as [DBI::dbSendQuery()], [DBI::dbBind()], [DBI::dbFetch()], [DBI::dbConnect()],
+#' [sqliteCopyDatabase()] or [initExtension()].
 #' That can be a method DBI calls internally:
 #' an error in [DBI::dbGetQuery()] or [DBI::dbExecute()] names `dbSendQuery()`,
 #' or `dbBind()` when `params` are given.
@@ -39,13 +46,17 @@
 #'   for `SQLITE_CONSTRAINT_UNIQUE`.
 #'   It equals `code` when SQLite has no extended code for the error.
 #' - `code_name`: the name of the primary result code, such as `"SQLITE_CONSTRAINT"`.
+#' - `extended_code_name`: the name of the extended result code, such as `"SQLITE_CONSTRAINT_UNIQUE"`.
+#'   It equals `code_name` when SQLite has no extended code for the error.
+#'
+#' A name is `NA` for a code that this version of RSQLite doesn't know;
+#' an unknown primary result code also gets no `RSQLite_error_<name>` subclass.
 #'
 #' See <https://www.sqlite.org/rescode.html> for the codes.
 #'
 #' # Other errors
 #'
-#' Errors raised by [DBI::dbConnect()], by [sqliteCopyDatabase()], by loading extensions,
-#' by using a connection after [DBI::dbDisconnect()] or a result after [DBI::dbClearResult()],
+#' Errors raised by using a connection after [DBI::dbDisconnect()] or a result after [DBI::dbClearResult()],
 #' by using a result from a handler while one of its fetches or binds runs,
 #' by converting the values of a row,
 #' and by checks of the arguments in R or C++
@@ -70,6 +81,7 @@
 #' cnd$code
 #' cnd$extended_code
 #' cnd$code_name
+#' cnd$extended_code_name
 #'
 #' dbDisconnect(con)
 #' @name RSQLite-conditions
@@ -85,29 +97,37 @@ NULL
 # so it runs detached from the caller's frames and cannot find the user-facing call.
 # The error is therefore raised with `call = NULL`,
 # and `rethrow()` around the C++ entry points fills in the call.
+# `stop()` with a condition from `rlang::error_cnd()` rather than `rlang::abort()`,
+# which would capture a backtrace on every error:
+# it costs about a millisecond, and from this detached frame it shows nothing useful.
 signal_sqlite_error <- function(message, extended_code) {
   extended_code <- as.integer(extended_code)
   code <- bitwAnd(extended_code, 255L)
   name <- sqlite_code_names[code + 1L]
-  if (is.na(name)) {
-    # A code that this version of RSQLite doesn't know yet
-    name <- NULL
+  code_name <- if (is.na(name)) NA_character_ else paste0("SQLITE_", name)
+
+  if (extended_code == code) {
+    extended_name <- code_name
+  } else {
+    extended_name <- names(sqlite_extended_codes)[match(extended_code, sqlite_extended_codes)]
   }
 
-  # rlang::abort() appends "rlang_error", "error", and "condition" itself.
+  # rlang::error_cnd() appends "rlang_error", "error", and "condition" itself;
+  # a code that this version of RSQLite doesn't know yet gets no subclass.
   classes <- c(
-    if (!is.null(name)) paste0("RSQLite_error_", tolower(name)),
+    if (!is.na(name)) paste0("RSQLite_error_", tolower(name)),
     "RSQLite_error"
   )
 
-  rlang::abort(
-    message,
-    class = classes,
+  stop(rlang::error_cnd(
+    classes,
+    message = message,
     call = NULL,
     code = code,
     extended_code = extended_code,
-    code_name = if (!is.null(name)) paste0("SQLITE_", name)
-  )
+    code_name = code_name,
+    extended_code_name = extended_name
+  ))
 }
 
 # The primary result codes from 0 (SQLITE_OK) to 28 (SQLITE_WARNING),
@@ -144,6 +164,92 @@ sqlite_code_names <- c(
   "WARNING"
 )
 
+# The extended result codes, from sqlite3.h,
+# as the primary result code plus a number shifted left by eight bits.
+# SQLite has no function that returns the name of an extended code.
+sqlite_extended_codes <- c(
+  SQLITE_ERROR_MISSING_COLLSEQ = 1L + 1L * 256L,
+  SQLITE_ERROR_RETRY = 1L + 2L * 256L,
+  SQLITE_ERROR_SNAPSHOT = 1L + 3L * 256L,
+  SQLITE_ERROR_RESERVESIZE = 1L + 4L * 256L,
+  SQLITE_ERROR_KEY = 1L + 5L * 256L,
+  SQLITE_ERROR_UNABLE = 1L + 6L * 256L,
+  SQLITE_IOERR_READ = 10L + 1L * 256L,
+  SQLITE_IOERR_SHORT_READ = 10L + 2L * 256L,
+  SQLITE_IOERR_WRITE = 10L + 3L * 256L,
+  SQLITE_IOERR_FSYNC = 10L + 4L * 256L,
+  SQLITE_IOERR_DIR_FSYNC = 10L + 5L * 256L,
+  SQLITE_IOERR_TRUNCATE = 10L + 6L * 256L,
+  SQLITE_IOERR_FSTAT = 10L + 7L * 256L,
+  SQLITE_IOERR_UNLOCK = 10L + 8L * 256L,
+  SQLITE_IOERR_RDLOCK = 10L + 9L * 256L,
+  SQLITE_IOERR_DELETE = 10L + 10L * 256L,
+  SQLITE_IOERR_BLOCKED = 10L + 11L * 256L,
+  SQLITE_IOERR_NOMEM = 10L + 12L * 256L,
+  SQLITE_IOERR_ACCESS = 10L + 13L * 256L,
+  SQLITE_IOERR_CHECKRESERVEDLOCK = 10L + 14L * 256L,
+  SQLITE_IOERR_LOCK = 10L + 15L * 256L,
+  SQLITE_IOERR_CLOSE = 10L + 16L * 256L,
+  SQLITE_IOERR_DIR_CLOSE = 10L + 17L * 256L,
+  SQLITE_IOERR_SHMOPEN = 10L + 18L * 256L,
+  SQLITE_IOERR_SHMSIZE = 10L + 19L * 256L,
+  SQLITE_IOERR_SHMLOCK = 10L + 20L * 256L,
+  SQLITE_IOERR_SHMMAP = 10L + 21L * 256L,
+  SQLITE_IOERR_SEEK = 10L + 22L * 256L,
+  SQLITE_IOERR_DELETE_NOENT = 10L + 23L * 256L,
+  SQLITE_IOERR_MMAP = 10L + 24L * 256L,
+  SQLITE_IOERR_GETTEMPPATH = 10L + 25L * 256L,
+  SQLITE_IOERR_CONVPATH = 10L + 26L * 256L,
+  SQLITE_IOERR_VNODE = 10L + 27L * 256L,
+  SQLITE_IOERR_AUTH = 10L + 28L * 256L,
+  SQLITE_IOERR_BEGIN_ATOMIC = 10L + 29L * 256L,
+  SQLITE_IOERR_COMMIT_ATOMIC = 10L + 30L * 256L,
+  SQLITE_IOERR_ROLLBACK_ATOMIC = 10L + 31L * 256L,
+  SQLITE_IOERR_DATA = 10L + 32L * 256L,
+  SQLITE_IOERR_CORRUPTFS = 10L + 33L * 256L,
+  SQLITE_IOERR_IN_PAGE = 10L + 34L * 256L,
+  SQLITE_IOERR_BADKEY = 10L + 35L * 256L,
+  SQLITE_IOERR_CODEC = 10L + 36L * 256L,
+  SQLITE_LOCKED_SHAREDCACHE = 6L + 1L * 256L,
+  SQLITE_LOCKED_VTAB = 6L + 2L * 256L,
+  SQLITE_BUSY_RECOVERY = 5L + 1L * 256L,
+  SQLITE_BUSY_SNAPSHOT = 5L + 2L * 256L,
+  SQLITE_BUSY_TIMEOUT = 5L + 3L * 256L,
+  SQLITE_CANTOPEN_NOTEMPDIR = 14L + 1L * 256L,
+  SQLITE_CANTOPEN_ISDIR = 14L + 2L * 256L,
+  SQLITE_CANTOPEN_FULLPATH = 14L + 3L * 256L,
+  SQLITE_CANTOPEN_CONVPATH = 14L + 4L * 256L,
+  SQLITE_CANTOPEN_DIRTYWAL = 14L + 5L * 256L,
+  SQLITE_CANTOPEN_SYMLINK = 14L + 6L * 256L,
+  SQLITE_CORRUPT_VTAB = 11L + 1L * 256L,
+  SQLITE_CORRUPT_SEQUENCE = 11L + 2L * 256L,
+  SQLITE_CORRUPT_INDEX = 11L + 3L * 256L,
+  SQLITE_READONLY_RECOVERY = 8L + 1L * 256L,
+  SQLITE_READONLY_CANTLOCK = 8L + 2L * 256L,
+  SQLITE_READONLY_ROLLBACK = 8L + 3L * 256L,
+  SQLITE_READONLY_DBMOVED = 8L + 4L * 256L,
+  SQLITE_READONLY_CANTINIT = 8L + 5L * 256L,
+  SQLITE_READONLY_DIRECTORY = 8L + 6L * 256L,
+  SQLITE_ABORT_ROLLBACK = 4L + 2L * 256L,
+  SQLITE_CONSTRAINT_CHECK = 19L + 1L * 256L,
+  SQLITE_CONSTRAINT_COMMITHOOK = 19L + 2L * 256L,
+  SQLITE_CONSTRAINT_FOREIGNKEY = 19L + 3L * 256L,
+  SQLITE_CONSTRAINT_FUNCTION = 19L + 4L * 256L,
+  SQLITE_CONSTRAINT_NOTNULL = 19L + 5L * 256L,
+  SQLITE_CONSTRAINT_PRIMARYKEY = 19L + 6L * 256L,
+  SQLITE_CONSTRAINT_TRIGGER = 19L + 7L * 256L,
+  SQLITE_CONSTRAINT_UNIQUE = 19L + 8L * 256L,
+  SQLITE_CONSTRAINT_VTAB = 19L + 9L * 256L,
+  SQLITE_CONSTRAINT_ROWID = 19L + 10L * 256L,
+  SQLITE_CONSTRAINT_PINNED = 19L + 11L * 256L,
+  SQLITE_CONSTRAINT_DATATYPE = 19L + 12L * 256L,
+  SQLITE_NOTICE_RECOVER_WAL = 27L + 1L * 256L,
+  SQLITE_NOTICE_RECOVER_ROLLBACK = 27L + 2L * 256L,
+  SQLITE_NOTICE_RBU = 27L + 3L * 256L,
+  SQLITE_WARNING_AUTOINDEX = 28L + 1L * 256L,
+  SQLITE_AUTH_USER = 23L + 1L * 256L
+)
+
 # Restores the user-facing call on errors raised from C++.
 #
 # SQLite errors are signaled by `signal_sqlite_error()`,
@@ -158,7 +264,7 @@ sqlite_code_names <- c(
 # which jumps to the user's handler or to the top level.
 # cpp11's unwind protection intercepts that jump at the C++ frames,
 # runs their destructors, and resumes it past the `.Call()` boundary.
-# The class, the fields and the backtrace captured by `rlang::abort()` stay as they were;
+# The class and the fields stay as they were;
 # only the `call` changes.
 #
 # `rethrow()` wraps the cpp11 entry points that can raise an `RSQLite_error`.
@@ -178,11 +284,16 @@ rethrow <- function(expr, call = dbi_call(parent.frame())) {
 # S4 wraps a method that has extra formals, such as `dbFetch()`'s `row.names`,
 # in a `.local()` closure; the call above that one is the DBI verb.
 dbi_call <- function(env) {
-  i <- which(vapply(sys.frames(), identical, logical(1), env))
-  if (length(i) == 0L) {
+  # The innermost frame of `env`, searched from the top of the stack,
+  # where it normally sits a few frames down
+  frames <- sys.frames()
+  i <- length(frames)
+  while (i > 0L && !identical(frames[[i]], env)) {
+    i <- i - 1L
+  }
+  if (i == 0L) {
     return(NULL)
   }
-  i <- max(i)
   call <- sys.call(i)
   if (is.call(call) && identical(call[[1L]], quote(.local))) {
     call <- sys.call(sys.parents()[[i]])

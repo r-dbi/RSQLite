@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "DbConnection.h"
+#include "SqliteError.h"
 
 DbConnection::DbConnection(
   const std::string& path,
@@ -26,11 +27,15 @@ DbConnection::DbConnection(
     // SQLite usually allocates a handle even when opening fails,
     // and the destructor does not run when the constructor throws,
     // so close the handle here.
-    // The message comes from the handle and must be read first.
-    std::string msg = getException();
+    // The message and the code come from the handle and must be read first.
+    SqliteError error = SqliteError::from_connection(
+      "Could not connect to database:\n" + getException(),
+      pConn_,
+      rc
+    );
     sqlite3_close_v2(pConn_);
     pConn_ = NULL;
-    cpp11::stop("Could not connect to database:\n%s", msg.c_str());
+    throw error;
   }
   if (allow_ext) {
     sqlite3_enable_load_extension(pConn_, 1);
@@ -78,16 +83,36 @@ std::string DbConnection::getException() const {
 
 void DbConnection::copy_to(const DbConnectionPtr& pDest) {
   check_connection();
-  sqlite3_backup* backup =
-    sqlite3_backup_init(pDest->conn(), "main", pConn_, "main");
+  sqlite3* dest = pDest->conn();
+  sqlite3_backup* backup = sqlite3_backup_init(dest, "main", pConn_, "main");
+  if (backup == NULL) {
+    // SQLite reports the error on the destination,
+    // for instance when it is the same connection as the source.
+    throw SqliteError::from_connection(
+      std::string("Could not start copy:\n") + sqlite3_errmsg(dest),
+      dest,
+      sqlite3_errcode(dest)
+    );
+  }
 
   int rc = sqlite3_backup_step(backup, -1);
   if (rc != SQLITE_DONE) {
-    cpp11::stop("Failed to copy all data:\n%s", getException().c_str());
+    SqliteError error = SqliteError::from_connection(
+      "Failed to copy all data:\n" + getException(),
+      pConn_,
+      rc
+    );
+    // Releases the backup and its locks; the error was read above.
+    sqlite3_backup_finish(backup);
+    throw error;
   }
   rc = sqlite3_backup_finish(backup);
   if (rc != SQLITE_OK) {
-    cpp11::stop("Could not finish copy:\n%s", getException().c_str());
+    throw SqliteError::from_connection(
+      "Could not finish copy:\n" + getException(),
+      pConn_,
+      rc
+    );
   }
 }
 

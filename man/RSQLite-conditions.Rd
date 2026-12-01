@@ -5,8 +5,9 @@
 \title{RSQLite error conditions}
 \description{
 When SQLite reports an error,
-RSQLite raises an \code{\link[rlang:abort]{rlang::abort()}} condition
-that carries SQLite's result code.
+RSQLite raises an error condition that carries SQLite's result code.
+It is created with \code{\link[rlang:error_cnd]{rlang::error_cnd()}} and has no backtrace,
+so that handling it costs little.
 The class vector of the condition is
 \code{c("RSQLite_error_<name>", "RSQLite_error", "rlang_error", "error", "condition")},
 where \verb{<name>} is the name of the primary result code in lowercase,
@@ -19,16 +20,22 @@ which may change between versions of SQLite.
 These errors are raised when SQLite fails to prepare a statement,
 fails to bind a parameter,
 or fails to run a statement or to read its next row.
+They are also raised when SQLite fails to open the database in \code{\link[DBI:dbConnect]{DBI::dbConnect()}},
+to copy it in \code{\link[=sqliteCopyDatabase]{sqliteCopyDatabase()}},
+or to load an extension in \code{\link[=initExtension]{initExtension()}} or with \code{dbConnect(default.extensions = TRUE)}.
 The message is SQLite's own message, as returned by \code{sqlite3_errmsg()};
 for a parameter that fails to bind,
 it names the parameter and the row of the parameters.
+For the errors of opening, copying and loading,
+SQLite's message follows a description of the step, such as \code{"Could not connect to database:"}.
 A parameter of a type that RSQLite cannot bind raises an error with the
 code \code{SQLITE_ERROR}.
 An error that SQLite reports while reading ahead past the rows of a fetch
 is raised by the next fetch, with the same code.
 
-The error names the DBI method that ran into it,
-\code{\link[DBI:dbSendQuery]{DBI::dbSendQuery()}}, \code{\link[DBI:dbBind]{DBI::dbBind()}} or \code{\link[DBI:dbFetch]{DBI::dbFetch()}}.
+The error names the DBI method or the RSQLite function that ran into it,
+such as \code{\link[DBI:dbSendQuery]{DBI::dbSendQuery()}}, \code{\link[DBI:dbBind]{DBI::dbBind()}}, \code{\link[DBI:dbFetch]{DBI::dbFetch()}}, \code{\link[DBI:dbConnect]{DBI::dbConnect()}},
+\code{\link[=sqliteCopyDatabase]{sqliteCopyDatabase()}} or \code{\link[=initExtension]{initExtension()}}.
 That can be a method DBI calls internally:
 an error in \code{\link[DBI:dbGetQuery]{DBI::dbGetQuery()}} or \code{\link[DBI:dbExecute]{DBI::dbExecute()}} names \code{dbSendQuery()},
 or \code{dbBind()} when \code{params} are given.
@@ -41,14 +48,18 @@ The following fields are attached to the condition object:
 for \code{SQLITE_CONSTRAINT_UNIQUE}.
 It equals \code{code} when SQLite has no extended code for the error.
 \item \code{code_name}: the name of the primary result code, such as \code{"SQLITE_CONSTRAINT"}.
+\item \code{extended_code_name}: the name of the extended result code, such as \code{"SQLITE_CONSTRAINT_UNIQUE"}.
+It equals \code{code_name} when SQLite has no extended code for the error.
 }
+
+A name is \code{NA} for a code that this version of RSQLite doesn't know;
+an unknown primary result code also gets no \verb{RSQLite_error_<name>} subclass.
 
 See \url{https://www.sqlite.org/rescode.html} for the codes.
 }
 
 \section{Other errors}{
-Errors raised by \code{\link[DBI:dbConnect]{DBI::dbConnect()}}, by \code{\link[=sqliteCopyDatabase]{sqliteCopyDatabase()}}, by loading extensions,
-by using a connection after \code{\link[DBI:dbDisconnect]{DBI::dbDisconnect()}} or a result after \code{\link[DBI:dbClearResult]{DBI::dbClearResult()}},
+Errors raised by using a connection after \code{\link[DBI:dbDisconnect]{DBI::dbDisconnect()}} or a result after \code{\link[DBI:dbClearResult]{DBI::dbClearResult()}},
 by using a result from a handler while one of its fetches or binds runs,
 by converting the values of a row,
 and by checks of the arguments in R or C++
@@ -74,6 +85,7 @@ cnd <- tryCatch(
 cnd$code
 cnd$extended_code
 cnd$code_name
+cnd$extended_code_name
 
 dbDisconnect(con)
 }

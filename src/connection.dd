@@ -5,6 +5,7 @@ connection.o: \
   DbResultImplDecl.h \
   RSQLite.h \
   RSQLite_types.h \
+  SqliteError.h \
   SqliteResult.h \
   connection.cpp \
   pch.h \

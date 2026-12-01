@@ -334,11 +334,8 @@ void DbResult::keep_arrow_chunk(
 }
 
 void DbResult::add_thread_coercions(std::vector<ArrowCoercion>& coercions) {
-  thread_coercions_.insert(
-    thread_coercions_.end(),
-    coercions.begin(),
-    coercions.end()
-  );
+  thread_coercions_
+    .insert(thread_coercions_.end(), coercions.begin(), coercions.end());
   coercions.clear();
 }
 

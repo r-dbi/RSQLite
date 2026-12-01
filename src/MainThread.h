@@ -2,10 +2,9 @@
 #define RSQLITE_MAINTHREAD_H
 
 // Whether the calling thread is R's main thread,
-// which R loads the package on, see init_main_thread() in SqliteArrowStream.cpp.
-// Only R's main thread may call R's API.
-// An Arrow stream of a result may be read on another thread,
-// as arrow's scanner or Acero do:
+// which R loads the package on, see init_main_thread() in
+// SqliteArrowStream.cpp. Only R's main thread may call R's API. An Arrow stream
+// of a result may be read on another thread, as arrow's scanner or Acero do:
 // the code that such a read runs checks this before it calls R.
 bool on_main_thread();
 

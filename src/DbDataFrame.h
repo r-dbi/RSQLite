@@ -32,10 +32,17 @@ public:
   // `warn = false` leaves out the warnings about the values,
   // for the rows of a fetch that fails
   cpp11::list get_data(std::vector<DATA_TYPE>& types, bool warn = true);
+  // A data frame of zero rows, with the column types that set_col_values()
+  // would give the columns for the current row,
+  // or that they have if the statement is on no row.
+  // Reads no value: reading converts it, which can raise warnings
+  // and change the storage class SQLite reports to the fetch that returns it.
+  cpp11::list peek_data(std::vector<DATA_TYPE>& types, bool has_row);
   size_t get_ncols() const;
 
 private:
   void finalize_cols();
+  cpp11::list make_data_frame(cpp11::writable::list out) const;
 };
 
 #endif  // DB_DATAFRAME_H

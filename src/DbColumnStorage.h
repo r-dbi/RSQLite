@@ -26,6 +26,9 @@ public:
 
   DATA_TYPE get_item_data_type() const;
   DATA_TYPE get_data_type() const;
+  // The type of the storage that append_col() puts the current value in,
+  // which is not NULL, decided without reading the value
+  DATA_TYPE get_value_data_type() const;
   static SEXP allocate(const R_xlen_t length, DATA_TYPE dt);
   int copy_to(SEXP x, DATA_TYPE dt, const int pos) const;
 

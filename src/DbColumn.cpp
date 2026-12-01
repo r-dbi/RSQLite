@@ -32,6 +32,14 @@ void DbColumn::set_col_value() {
   }
 }
 
+DATA_TYPE DbColumn::peek_type() const {
+  const DbColumnStorage* last = get_last_storage();
+  if (source->is_null()) {
+    return last->get_data_type();
+  }
+  return last->get_value_data_type();
+}
+
 void DbColumn::finalize(const int n_) {
   n = n_;
 }
@@ -86,12 +94,6 @@ void DbColumn::warn_type_conflicts(const cpp11::r_string& name) const {
 // The name is taken as the UTF-8 bytes from sqlite3_column_name(),
 // so that nothing is allocated unless there is something to warn about
 void DbColumn::warn_invalid_strings(const std::string& name) const {
-  // A peek with dbFetch(n = 0) or dbColumnInfo() reads a row without
-  // returning it: the fetch that returns the row warns about it
-  if (n == 0) {
-    return;
-  }
-
   const int64_t n_invalid = source->get_n_invalid_strings();
   if (n_invalid == 0) {
     return;

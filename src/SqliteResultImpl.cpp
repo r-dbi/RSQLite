@@ -505,14 +505,8 @@ cpp11::list SqliteResultImpl::peek_first_row() {
   // Before a bind, after a failed bind, and after a failed step,
   // the statement is on no row:
   // the kept error is left for the next fetch that reads rows.
-  // An error while converting the row leaves the result as it is,
-  // because peeking reads no row.
-  if (ready_ && !complete_ && !error_kept_) {
-    data.set_col_values();
-  }
-  // Not calling data.advance(), remains a zero-row data frame
-
-  return data.get_data(types_);
+  const bool has_row = ready_ && !complete_ && !error_kept_;
+  return data.peek_data(types_, has_row);
 }
 
 // Throws a C++ exception rather than an R error:

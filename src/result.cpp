@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "RSQLite_types.h"
+#include <stdexcept>
 
 // #include "DbResult.h"
 
@@ -23,6 +24,17 @@ cpp11::external_pointer<DbResult> result_create(
 
 [[cpp11::register]]
 void result_release(cpp11::external_pointer<DbResult> res) {
+  DbResult* ptr = res.get();
+  if (ptr != NULL && ptr->busy()) {
+    // Freeing it would pull the statement from under the running fetch.
+    // A C++ exception, not cpp11::stop(), so that the cpp11 entry point
+    // unwinds the C++ frames also with cpp11 < 0.4.6.
+    throw std::runtime_error(
+      "Can't clear a result, or send a query on its connection, "
+      "while one of its fetches or binds is running, "
+      "as from a warning or busy handler."
+    );
+  }
   res.reset();
 }
 

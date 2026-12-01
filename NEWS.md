@@ -7,7 +7,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 - Errors from SQLite in `dbSendQuery()`, `dbBind()` and `dbFetch()` are rlang conditions of class `"RSQLite_error"`
   and of a subclass for SQLite's primary result code, such as `"RSQLite_error_constraint"`.
   They carry SQLite's result codes in the fields `code`, `extended_code` and `code_name`, and name the DBI method as their call.
-  Their messages are unchanged, see `?"RSQLite-conditions"`.
+  Their messages are unchanged, see `?"RSQLite-conditions"` (#943).
 
 ## Bug fixes
 

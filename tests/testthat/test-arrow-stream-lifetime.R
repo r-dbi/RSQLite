@@ -62,7 +62,10 @@ test_that("a stream fails once its result is cleared, and frees it", {
   dbWriteTable(con, "t", data.frame(x = 1:3))
   other <- dbConnect(SQLite(), path)
   withr::defer(dbDisconnect(other))
-  cleared <- "[22] Can't read an Arrow stream after its result has been cleared."
+  cleared <- stream_error(
+    "EINVAL",
+    "Can't read an Arrow stream after its result has been cleared."
+  )
 
   # The statement of a stream that has started holds a read lock,
   # so another connection can't write

@@ -4,6 +4,8 @@
 #include "SqliteRowSink.h"
 #include <memory>
 #include <stdexcept>
+// The external pointers of the nanoarrow package, see result_fetch_arrow_chunk()
+#include <nanoarrow/r.h>
 
 // #include "DbResult.h"
 
@@ -127,6 +129,28 @@ cpp11::list result_fetch(DbResult* res, const int n) {
   );
   out.attr("class") = "RSQLite_fetch_error";
   return out;
+}
+
+// At most `n` rows, all of them for -1, as a nanoarrow_array of a struct type,
+// see SqliteArrowChunkSink.h.
+// Internal for now: no DBI method calls it yet.
+// Its SQLite error has no `rows` field, see SqliteArrowChunkSink.h.
+[[cpp11::register]]
+SEXP result_fetch_arrow_chunk(DbResult* res, const int n) {
+  if (n == 0 || n < -1) {
+    cpp11::stop("`n` must be positive, or -1 for all rows.");
+  }
+  // Allocated before the fetch, so that a failed allocation loses no rows
+  cpp11::sexp array_xptr(cpp11::safe[nanoarrow_array_owning_xptr]());
+  cpp11::sexp schema_xptr(cpp11::safe[nanoarrow_schema_owning_xptr]());
+  struct ArrowArray* array =
+    cpp11::safe[nanoarrow_output_array_from_xptr](array_xptr);
+  struct ArrowSchema* schema =
+    cpp11::safe[nanoarrow_output_schema_from_xptr](schema_xptr);
+  with_sqlite_errors([&] { res->fetch_arrow_chunk(array, schema, n); });
+  // The schema of a nanoarrow_array lives in the tag of its external pointer
+  R_SetExternalPtrTag(array_xptr, schema_xptr);
+  return array_xptr;
 }
 
 [[cpp11::register]]

@@ -12,6 +12,10 @@ class DbConnection;
 typedef boost::shared_ptr<DbConnection> DbConnectionPtr;
 class SqliteParamSource;
 class SqliteRowSink;
+// Declared only, so that the files that include this header
+// don't compile the nanoarrow headers
+struct ArrowArray;
+struct ArrowSchema;
 
 class SqliteResultImpl : public boost::noncopyable {
 private:
@@ -79,11 +83,21 @@ public:
   void set_rows_affected(int64_t n);
   void bind(const cpp11::list& params);
   cpp11::list fetch(const int n_max);
+  // Fetches at most `n_max` rows, all of them if negative,
+  // into a struct array and its schema, see SqliteArrowChunkSink.h
+  void fetch_arrow_chunk(
+    struct ArrowArray* array,
+    struct ArrowSchema* schema,
+    int64_t n_max
+  );
   // Reads rows into `sink` until it has enough or the result is complete,
   // see SqliteRowSink.h
   void fetch_into(SqliteRowSink& sink);
 
   cpp11::list get_column_info();
+
+  // Fails unless the result is bound, for a fetch
+  void check_ready() const;
 
 public:
   cpp11::strings get_placeholder_names() const;
@@ -92,7 +106,6 @@ private:
   bool bind_row();
   void after_bind(bool params_have_rows);
 
-  void check_ready() const;
   cpp11::list fetch_rows(int n_max);
   void read_into(SqliteRowSink& sink);
   void step();

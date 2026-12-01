@@ -1,6 +1,7 @@
 #include <cpp11.hpp>
 #include "pch.h"
 #include "SqliteResultImpl.h"
+#include "SqliteArrowChunkSink.h"
 #include "SqliteDataFrame.h"
 #include "DbColumnStorage.h"
 #include "DbConnection.h"
@@ -199,6 +200,17 @@ cpp11::list SqliteResultImpl::fetch(const int n_max) {
     return fetch_rows(n_max);
   }
   return peek_first_row();
+}
+
+void SqliteResultImpl::fetch_arrow_chunk(
+  struct ArrowArray* array,
+  struct ArrowSchema* schema,
+  const int64_t n_max
+) {
+  check_ready();
+  SqliteArrowChunkSink sink(stmt, n_max);
+  read_into(sink);
+  sink.move_to(array, schema);
 }
 
 cpp11::list SqliteResultImpl::get_column_info() {

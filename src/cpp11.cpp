@@ -12,6 +12,13 @@ extern "C" SEXP _RSQLite_arrow_stream_error_codes() {
     return cpp11::as_sexp(arrow_stream_error_codes());
   END_CPP11
 }
+// SqliteArrowStream.cpp
+cpp11::list result_arrow_stream_on_thread(SEXP stream, std::string callback);
+extern "C" SEXP _RSQLite_result_arrow_stream_on_thread(SEXP stream, SEXP callback) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(result_arrow_stream_on_thread(cpp11::as_cpp<cpp11::decay_t<SEXP>>(stream), cpp11::as_cpp<cpp11::decay_t<std::string>>(callback)));
+  END_CPP11
+}
 // connection.cpp
 cpp11::external_pointer<DbConnectionPtr> connection_connect(const std::string& path, const bool allow_ext, const int flags, const std::string& vfs, bool with_alt_types, bool check_utf8);
 extern "C" SEXP _RSQLite_connection_connect(SEXP path, SEXP allow_ext, SEXP flags, SEXP vfs, SEXP with_alt_types, SEXP check_utf8) {
@@ -288,6 +295,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_connection_release",              (DL_FUNC) &_RSQLite_connection_release,              1},
     {"_RSQLite_connection_valid",                (DL_FUNC) &_RSQLite_connection_valid,                1},
     {"_RSQLite_extension_load",                  (DL_FUNC) &_RSQLite_extension_load,                  3},
+    {"_RSQLite_result_arrow_stream_on_thread",   (DL_FUNC) &_RSQLite_result_arrow_stream_on_thread,   2},
     {"_RSQLite_result_bind",                     (DL_FUNC) &_RSQLite_result_bind,                     2},
     {"_RSQLite_result_bind_arrow_stream",        (DL_FUNC) &_RSQLite_result_bind_arrow_stream,        3},
     {"_RSQLite_result_check_arrow_params",       (DL_FUNC) &_RSQLite_result_check_arrow_params,       3},
@@ -320,8 +328,11 @@ static const R_CallMethodDef CallEntries[] = {
 };
 }
 
+void init_main_thread(DllInfo* dll);
+
 extern "C" attribute_visible void R_init_RSQLite(DllInfo* dll){
   R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);
+  init_main_thread(dll);
   R_forceSymbols(dll, TRUE);
 }

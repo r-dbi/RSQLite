@@ -4,6 +4,10 @@ arrow_stream_error_codes <- function() {
   .Call(`_RSQLite_arrow_stream_error_codes`)
 }
 
+result_arrow_stream_on_thread <- function(stream, callback) {
+  .Call(`_RSQLite_result_arrow_stream_on_thread`, stream, callback)
+}
+
 connection_connect <- function(path, allow_ext, flags, vfs, with_alt_types, check_utf8) {
   .Call(`_RSQLite_connection_connect`, path, allow_ext, flags, vfs, with_alt_types, check_utf8)
 }

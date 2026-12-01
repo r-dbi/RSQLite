@@ -282,6 +282,16 @@ test_that("unloading RSQLite releases the streams that R no longer holds", {
     suppressWarnings(DBI::dbDisconnect(con))
     rm(stream, con)
 
+    # A stream released on another thread, which unloading deletes,
+    # see R_unload_RSQLite()
+    stream <- RSQLite:::read_arrow_stream(
+      DBI::dbSendQuery(DBI::dbConnect(SQLite()), sql),
+      1
+    )
+    stream$get_next()
+    RSQLite:::result_arrow_stream_on_thread(stream, "release")
+    rm(stream)
+
     detach("package:RSQLite", unload = TRUE)
     gc()
     !"RSQLite" %in% loadedNamespaces()

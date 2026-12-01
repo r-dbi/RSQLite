@@ -19,6 +19,10 @@ void init_arrow_stream(
   int64_t n_max
 );
 
+// Deletes the streams released on a thread other than R's main thread,
+// see stream_release() in SqliteArrowStream.cpp; on R's main thread only
+void release_deferred_arrow_streams();
+
 // The values that the column types changed in a chunk, as a list for
 // warn_coercions() in R, or NULL; defined in result.cpp
 cpp11::sexp coercions_as_list(const std::vector<ArrowCoercion>& coercions);

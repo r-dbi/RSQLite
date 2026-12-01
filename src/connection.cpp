@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "RSQLite_types.h"
+#include "SqliteArrowStream.h"
 #include "SqliteError.h"
 
 extern "C" {
@@ -50,6 +51,8 @@ bool connection_valid(cpp11::external_pointer<DbConnectionPtr> con_) {
 
 [[cpp11::register]]
 void connection_release(cpp11::external_pointer<DbConnectionPtr> con_) {
+  // A stream released on another thread no longer counts
+  release_deferred_arrow_streams();
   if (!connection_valid(con_)) {
     Rf_warning("Already disconnected");
     return;

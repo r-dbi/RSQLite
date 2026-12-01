@@ -256,8 +256,7 @@ stream_convert_error <- function(code, message) {
 arrow_int_array <- function(values, schema, size) {
   valid <- !is.na(values)
   bytes <- unlist(lapply(values, function(value) {
-    value <- if (is.na(value)) 0 else value %% 2^(8 * size)
-    as.raw(floor(value / 256^(seq_len(size) - 1)) %% 256)
+    arrow_int_bytes(if (is.na(value)) 0 else value, size)
   }))
   validity <- if (all(valid)) NULL else arrow_validity(valid)
   nanoarrow::nanoarrow_array_modify(
@@ -268,6 +267,22 @@ arrow_int_array <- function(values, schema, size) {
       buffers = list(validity, bytes)
     )
   )
+}
+
+# The `size` bytes of the whole number `value`, little-endian,
+# in two's complement if negative.
+# Eight bytes are made of two halves of four,
+# since 2^64 plus a small negative value is beyond double precision.
+arrow_int_bytes <- function(value, size) {
+  if (size == 8) {
+    high <- floor(value / 2^32)
+    return(c(
+      arrow_int_bytes(value - high * 2^32, 4),
+      arrow_int_bytes(high, 4)
+    ))
+  }
+  value <- value %% 2^(8 * size)
+  as.raw(floor(value / 256^(seq_len(size) - 1)) %% 256)
 }
 
 # An array of the null type of length `n`
@@ -330,4 +345,45 @@ arrow_utf8_bytes <- function(bytes) {
       buffers = list(NULL, c(0L, length(bytes)), bytes)
     )
   )
+}
+
+# Binds `column`, an array, with bind_arrow_stream(),
+# and the R vector that nanoarrow converts it to with dbBind(),
+# each into a table with a column `x` of the declared type `type`,
+# and expects the same storage class and value in every row.
+# Returns the rows bound from Arrow, `typeof(x)` as `t` and `x`.
+expect_bound_as_dbBind <- function(con, column, type = "") {
+  sql <- "SELECT typeof(x) AS t, x FROM %s ORDER BY i"
+  for (table in c("arrow_bound", "df_bound")) {
+    dbExecute(con, sprintf("CREATE TABLE %s (i INTEGER PRIMARY KEY, x %s)", table, type))
+  }
+  on.exit({
+    dbExecute(con, "DROP TABLE arrow_bound")
+    dbExecute(con, "DROP TABLE df_bound")
+  })
+  n <- column$length
+
+  res <- dbSendStatement(con, "INSERT INTO arrow_bound VALUES ($i, $x)")
+  bind_arrow_stream(
+    res,
+    arrow_struct(i = nanoarrow::as_nanoarrow_array(seq_len(n)), x = column)
+  )
+  dbClearResult(res)
+
+  res <- dbSendStatement(con, "INSERT INTO df_bound VALUES ($i, $x)")
+  dbBind(res, list(i = seq_len(n), x = nanoarrow::convert_array(column)))
+  dbClearResult(res)
+
+  arrow_bound <- dbGetQuery(con, sprintf(sql, "arrow_bound"))
+  expect_identical(arrow_bound, dbGetQuery(con, sprintf(sql, "df_bound")))
+  # Also the exact values, whatever the declared type converts them to in R
+  expect_identical(
+    dbGetQuery(
+      con,
+      "SELECT count(*) AS n FROM arrow_bound a JOIN df_bound d USING (i)
+       WHERE a.x IS NOT d.x OR typeof(a.x) != typeof(d.x)"
+    )$n,
+    0L
+  )
+  arrow_bound
 }

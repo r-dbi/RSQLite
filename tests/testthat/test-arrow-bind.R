@@ -65,6 +65,278 @@ test_that("text and blobs bind as text and blobs, also when empty", {
   }
 })
 
+test_that("half floats bind as reals, as dbBind() binds their conversion", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  column <- nanoarrow::as_nanoarrow_array(
+    c(1.5, NA, -65504),
+    schema = nanoarrow::na_half_float()
+  )
+  out <- expect_bound_as_dbBind(con, column)
+  expect_identical(out$x, c(1.5, NA, -65504))
+  expect_identical(out$t, c("real", "null", "real"))
+})
+
+test_that("dates, times, timestamps and durations of every unit bind as dbBind() binds their conversion", {
+  skip_if_not_installed("nanoarrow")
+  # The type, the size of its values in bytes, two values in its unit,
+  # and the factor that converts them to the numbers of Date (days),
+  # POSIXct (seconds since the epoch), hms (seconds since midnight)
+  # and difftime (seconds) that nanoarrow converts them to.
+  # 9 ms, 5 us and 3 ns are values whose seconds differ in the last bit
+  # between a multiplication by the factor, as nanoarrow converts them,
+  # and a division by the units per second.
+  cases <- list(
+    list(nanoarrow::na_date32(), 4, c(18263, -1), 1),
+    list(nanoarrow::na_date64(), 8, c(1577923200009, -86400000), 1e-3),
+    list(nanoarrow::na_time32("s"), 4, c(45296, 0), 1),
+    list(nanoarrow::na_time32("ms"), 4, c(45296009, 9), 1e-3),
+    list(nanoarrow::na_time64("us"), 8, c(45296000005, 5), 1e-6),
+    list(nanoarrow::na_time64("ns"), 8, c(45296000000003, 3), 1e-9)
+  )
+  units <- c(s = 1, ms = 1e-3, us = 1e-6, ns = 1e-9)
+  values <- c(s = 1577923200, ms = 9, us = 5, ns = 3)
+  for (unit in names(units)) {
+    for (tz in c("", "UTC", "Europe/Zurich")) {
+      cases[[length(cases) + 1]] <- list(
+        nanoarrow::na_timestamp(unit, timezone = tz),
+        8,
+        c(values[[unit]], -3),
+        units[[unit]]
+      )
+    }
+    cases[[length(cases) + 1]] <- list(
+      nanoarrow::na_duration(unit),
+      8,
+      c(5400 / units[[unit]], -9),
+      units[[unit]]
+    )
+  }
+
+  for (extended_types in c(FALSE, TRUE)) {
+    con <- local_arrow_con(extended_types = extended_types)
+    for (case in cases) {
+      info <- paste(case[[1]]$format, extended_types)
+      column <- arrow_int_array(c(case[[3]][1], NA, case[[3]][2]), case[[1]], case[[2]])
+      # The type of the column that dbWriteTable() would create
+      type <- dbDataType(con, nanoarrow::convert_array(column))
+      for (declared in c("", type)) {
+        out <- expect_bound_as_dbBind(con, column, declared)
+        expect_identical(out$t[2], "null", info = info)
+      }
+      if (!extended_types) {
+        # Untyped, read back as stored
+        out <- expect_bound_as_dbBind(con, column)
+        expect_identical(out$x, c(case[[3]][1], NA, case[[3]][2]) * case[[4]], info = info)
+        expect_identical(out$t, c("real", "null", "real"), info = info)
+      }
+    }
+  }
+})
+
+test_that("a duration binds as seconds, as dbBind() binds a difftime in seconds", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  minutes <- as.difftime(c(90, NA), units = "mins")
+  column <- nanoarrow::as_nanoarrow_array(
+    minutes,
+    schema = nanoarrow::na_duration("ms")
+  )
+  expect_identical(bind_arrow_values(con, column)$x, c(5400, NA))
+  # dbBind() binds the bare number of a difftime in other units
+  res <- local_arrow_result(con, "SELECT $x AS x")
+  dbBind(res, list(x = minutes))
+  expect_identical(dbFetch(res)$x, c(90, NA))
+  dbBind(res, list(x = nanoarrow::convert_array(column)))
+  expect_identical(dbFetch(res)$x, c(5400, NA))
+})
+
+test_that("dates, times and timestamps of the read path bind back as they were stored", {
+  skip_if_not_installed("nanoarrow")
+  skip_if_not_installed("hms")
+  con <- local_arrow_con(extended_types = TRUE)
+  columns <- "(a INTEGER, b REAL, c TEXT, d BLOB, e DATE, f TIME, g TIMESTAMP)"
+  dbExecute(con, paste("CREATE TABLE t", columns))
+  df <- data.frame(
+    a = c(1L, NA, 3L),
+    b = c(1.5, 2, NA),
+    c = c("x", NA, ""),
+    d = blob::blob(as.raw(1:2), NULL, raw()),
+    e = as.Date(c("2020-01-01", NA, "1960-05-06")),
+    f = hms::hms(c(1.5, NA, 3600)),
+    g = .POSIXct(c(0.5, NA, 1e9), tz = "UTC")
+  )
+  res <- dbSendStatement(con, "INSERT INTO t VALUES (:a, :b, :c, :d, :e, :f, :g)")
+  bind_arrow_stream(res, df)
+  expect_equal(dbGetRowsAffected(res), 3)
+  dbClearResult(res)
+  expect_equal(dbGetQuery(con, "SELECT * FROM t"), df, ignore_attr = "class")
+
+  # The int64, double, utf8, binary, date32, time64 and timestamp columns
+  # of a chunk of the read path
+  chunk <- fetch_arrow_all(con, "SELECT * FROM t")
+  expect_identical(
+    unname(arrow_formats(chunk)),
+    c("l", "g", "u", "z", "tdD", "ttu", "tsu:UTC")
+  )
+  dbExecute(con, paste("CREATE TABLE t2", columns))
+  res <- dbSendStatement(con, "INSERT INTO t2 VALUES (:a, :b, :c, :d, :e, :f, :g)")
+  bind_arrow_stream(res, chunk)
+  dbClearResult(res)
+  sql <- "SELECT %s FROM %s"
+  all_typeof <- paste0("typeof(", letters[1:7], ")", collapse = ", ")
+  for (what in c("*", all_typeof)) {
+    expect_identical(
+      dbGetQuery(con, sprintf(sql, what, "t2")),
+      dbGetQuery(con, sprintf(sql, what, "t"))
+    )
+  }
+})
+
+test_that("a dictionary binds the values its indices point to", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+
+  # A factor, with an unused level
+  column <- nanoarrow::as_nanoarrow_array(
+    factor(c("b", NA, "a", "b"), levels = c("a", "b", "c"))
+  )
+  out <- expect_bound_as_dbBind(con, column)
+  expect_identical(out$x, c("b", NA, "a", "b"))
+  expect_identical(out$t, c("text", "null", "text", "text"))
+
+  # Indices of every integer type, with a null index and a null value
+  values <- arrow_int_array(c(18263, 0, NA), nanoarrow::na_date32(), 4)
+  indexes <- list(
+    list(nanoarrow::na_int8(), 1),
+    list(nanoarrow::na_uint8(), 1),
+    list(nanoarrow::na_int16(), 2),
+    list(nanoarrow::na_uint16(), 2),
+    list(nanoarrow::na_int32(), 4),
+    list(nanoarrow::na_uint32(), 4),
+    list(nanoarrow::na_int64(), 8),
+    list(nanoarrow::na_uint64(), 8)
+  )
+  for (index in indexes) {
+    schema <- nanoarrow::na_dictionary(nanoarrow::na_date32(), index[[1]])
+    column <- nanoarrow::nanoarrow_array_modify(
+      arrow_int_array(c(1, NA, 0, 2), schema, index[[2]]),
+      list(dictionary = values)
+    )
+    out <- expect_bound_as_dbBind(con, column)
+    expect_identical(out$x, c(0, NA, 18263, NA), info = index[[1]]$format)
+    expect_identical(out$t, c("real", "null", "real", "null"))
+  }
+
+  # A sliced dictionary array over a sliced dictionary
+  column <- nanoarrow::nanoarrow_array_modify(
+    arrow_int_array(
+      c(0, 1, 0, 2),
+      nanoarrow::na_dictionary(nanoarrow::na_string()),
+      4
+    ),
+    list(
+      offset = 1,
+      length = 3,
+      dictionary = nanoarrow::nanoarrow_array_modify(
+        nanoarrow::as_nanoarrow_array(c("a", "b", "c", "d")),
+        list(offset = 1, length = 3)
+      )
+    )
+  )
+  out <- expect_bound_as_dbBind(con, column)
+  expect_identical(out$x, c("c", "b", "d"))
+})
+
+test_that("a dictionary index out of range or of values that can't be bound fails", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(con, "SELECT $x AS x")
+
+  column <- nanoarrow::nanoarrow_array_modify(
+    arrow_int_array(c(0, 2), nanoarrow::na_dictionary(nanoarrow::na_string()), 4),
+    list(dictionary = nanoarrow::as_nanoarrow_array(c("a", "b"))),
+    validate = FALSE
+  )
+  params <- nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(
+      nanoarrow::na_struct(list(x = nanoarrow::infer_nanoarrow_schema(column)))
+    ),
+    list(length = 2, children = list(x = column)),
+    validate = FALSE
+  )
+  expect_error(
+    bind_arrow_stream(res, nanoarrow::basic_array_stream(list(params), validate = FALSE)),
+    "Invalid Arrow parameters: [1] Expected dictionary index >= 0 and < 2 but found value 2",
+    fixed = TRUE,
+    class = "RSQLite_error"
+  )
+  expect_error(dbFetch(res), "Query needs to be bound before fetching")
+
+  struct <- nanoarrow::na_struct(list(y = nanoarrow::na_int32()))
+  column <- nanoarrow::nanoarrow_array_init(nanoarrow::na_dictionary(struct))
+  expect_error(
+    bind_arrow_stream(res, arrow_struct(x = column)),
+    "Can't bind parameter 1 ($x) of Arrow type dictionary(int32)<struct<y: int32>>.",
+    fixed = TRUE,
+    class = "RSQLite_error"
+  )
+})
+
+test_that("sliced struct arrays and sliced columns bind their own rows", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  values <- function(array) {
+    res <- dbSendQuery(con, "SELECT :x AS x, :y AS y, :z AS z, :b AS b, :d AS d")
+    on.exit(dbClearResult(res))
+    bind_arrow_stream(res, nanoarrow::basic_array_stream(list(array)))
+    dbFetch(res)
+  }
+  array <- nanoarrow::as_nanoarrow_array(data.frame(
+    x = c(10L, 20L, 30L, 40L, 50L),
+    y = c("a", NA, "ccc", "", "e"),
+    # Booleans and validity bitmaps start at a bit offset
+    z = c(TRUE, FALSE, FALSE, TRUE, NA),
+    b = blob::blob(as.raw(1), NULL, raw(), as.raw(4), as.raw(5)),
+    d = as.Date("2020-01-01") + 0:4
+  ))
+  expected <- function(x, y, z, b, d) {
+    data.frame(x = x, y = y, z = z, b = blob::as_blob(b), d = d + 18262)
+  }
+
+  # The offset of the struct array applies to its columns,
+  # also with a validity bitmap of its own
+  sliced <- nanoarrow::nanoarrow_array_modify(array, list(offset = 1, length = 3))
+  expect_identical(
+    values(sliced),
+    expected(c(20L, 30L, 40L), c(NA, "ccc", ""), c(0L, 0L, 1L), list(NULL, raw(), as.raw(4)), 1:3)
+  )
+  validity <- arrow_validity(c(TRUE, TRUE, FALSE, TRUE, TRUE))
+  sliced <- nanoarrow::nanoarrow_array_modify(
+    array,
+    list(offset = 1, length = 3, null_count = 1, buffers = list(validity))
+  )
+  expect_identical(
+    values(sliced),
+    expected(c(20L, NA, 40L), c(NA, NA, ""), c(0L, NA, 1L), list(NULL, NULL, as.raw(4)), c(1, NA, 3))
+  )
+
+  # Columns with offsets of their own, inside a sliced struct array
+  columns <- lapply(
+    array$children,
+    nanoarrow::nanoarrow_array_modify,
+    list(offset = 1, length = 4)
+  )
+  sliced <- nanoarrow::nanoarrow_array_modify(
+    array,
+    list(offset = 2, length = 2, children = columns)
+  )
+  expect_identical(
+    values(sliced),
+    expected(c(40L, 50L), c("", "e"), c(1L, NA), list(as.raw(4), as.raw(5)), 3:4)
+  )
+})
+
 test_that("the null type and a null row of the struct array bind NULL", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
@@ -137,10 +409,14 @@ test_that("parameters that don't match fail as with dbBind(), and keep the previ
   bind_arrow_stream(res, data.frame(a = 1:3))
   expect_identical(dbFetch(res, n = 1), data.frame(a = 1L))
 
-  stream <- nanoarrow::as_nanoarrow_array_stream(data.frame(a = Sys.Date()))
+  # A nested data frame, a struct column
+  params <- data.frame(b = 1)
+  params$a <- data.frame(y = 1L)
+  params$b <- NULL
+  stream <- nanoarrow::as_nanoarrow_array_stream(params)
   expect_error(
     bind_arrow_stream(res, stream),
-    "Can't bind parameter 1 ($a) of Arrow type date32.",
+    "Can't bind parameter 1 ($a) of Arrow type struct<y: int32>.",
     fixed = TRUE,
     class = "RSQLite_error"
   )
@@ -158,7 +434,7 @@ test_that("parameters that don't match fail as with dbBind(), and keep the previ
     fixed = TRUE
   )
   expect_identical(dbFetch(res), data.frame(a = 2:3))
-  expect_identical(nanoarrow::convert_array_stream(stream)$a, Sys.Date())
+  expect_identical(nanoarrow::convert_array_stream(stream)$a, data.frame(y = 1L))
   dbClearResult(res)
 })
 
@@ -320,25 +596,7 @@ test_that("checks that need only the schema come before a stream is read to the 
   con <- local_arrow_con(extended_types = TRUE)
   dbWriteTable(con, "t", data.frame(a = 1:3, d = Sys.Date() + 0:2))
 
-  # A type that can't be bound
-  other <- local_second_result(con, "SELECT d FROM t")
-  stream <- read_arrow_stream(other, 1)
-  res <- dbSendStatement(con, "INSERT INTO t (d) VALUES ($d)")
-  expect_error(
-    bind_arrow_stream(res, stream),
-    "Can't bind parameter 1 ($d) of Arrow type date32.",
-    fixed = TRUE,
-    class = "RSQLite_error"
-  )
-  expect_equal(dbGetRowCount(other), 0)
-  expect_identical(
-    nanoarrow::convert_array_stream(stream)$d,
-    Sys.Date() + 0:2
-  )
-  dbClearResult(res)
-  dbClearResult(other)
-
-  # The number of parameters
+  # The number of parameters; every type of a stream of RSQLite can be bound
   other <- local_second_result(con, "SELECT a AS '', a AS '' FROM t")
   stream <- read_arrow_stream(other, 1)
   res <- dbSendStatement(con, "INSERT INTO t (a) VALUES (?)")

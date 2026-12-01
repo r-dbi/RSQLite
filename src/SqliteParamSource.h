@@ -75,6 +75,16 @@ private:
   ) const;
 };
 
+// How the values of an Arrow parameter bind:
+// `type` is the type of the values, the type of the dictionary's values
+// for a dictionary array, and `scale` the factor that converts a temporal
+// value to the number that nanoarrow converts it to in R,
+// such as seconds for a timestamp in milliseconds, see bind_parameter()
+struct SqliteArrowParamType {
+  enum ArrowType type;
+  double scale;
+};
+
 // Parameters given as an Arrow array stream of struct arrays,
 // one set per row: placeholder k + 1 takes the values of child `indexes[k]`.
 // The constructor checks the schema and only then takes the stream over,
@@ -91,7 +101,7 @@ class SqliteArrowParamSource : public SqliteParamSource {
   nanoarrow::UniqueSchema schema;
   std::vector<int> indexes;
   // The types of the children that `indexes` names, in the same order
-  std::vector<enum ArrowType> types;
+  std::vector<SqliteArrowParamType> types;
   nanoarrow::UniqueArray array;
   nanoarrow::UniqueArrayView view;
   // The row of the current array to bind next
@@ -109,7 +119,7 @@ public:
   // The types of the children that `indexes` names in the struct `schema`,
   // or a SqliteError that names the first placeholder of `stmt`
   // whose type can't be bound
-  static std::vector<enum ArrowType> check_types(
+  static std::vector<SqliteArrowParamType> check_types(
     sqlite3_stmt* stmt,
     const struct ArrowSchema* schema,
     const std::vector<int>& indexes

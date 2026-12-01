@@ -15,7 +15,8 @@
 // Per fetch_into(), the calls come in this order:
 // begin() once, then takes_row() and append() for each row,
 // with remaining() asked before and after each append(),
-// then finish() once.
+// then finish() once when the rows end, the sink has enough or declines a row,
+// or an SQLite error ends the fetch.
 // fetch_into() checks for user interrupts every 1024 rows,
 // so a sink does not check for them itself.
 //
@@ -24,6 +25,8 @@
 // all calls run inside the fetch's protected region,
 // so any of them ends the execution, which fetch_into() completes and resets,
 // and the caller of fetch_into() discards the sink.
+// Such an error, or an interrupt, skips the calls that are left, finish() too:
+// a sink frees what it holds in its destructor, which runs in any case.
 // R code that a sink runs, such as a handler of its warning,
 // can't use the result: it is busy, see run_guarded() in DbResult.cpp.
 class SqliteRowSink {
@@ -51,16 +54,22 @@ public:
 
   // Rows the sink still accepts, -1 for unbounded.
   // When it returns 0 after an append(), the fetch steps past that row
-  // only to read ahead, see SqliteResultImpl::read_ahead(), and ends.
+  // only to read ahead, see SqliteResultImpl::read_ahead(), and ends:
+  // an SQLite error of a read-only statement is kept for the next fetch.
+  // Otherwise the step must reach the next row for takes_row() to see it,
+  // so its error ends this fetch, also if the sink would decline that row.
+  // A sink that knows it is full before the next row returns 0 here.
   virtual int64_t remaining() const = 0;
 
-  // Called last, also when an SQLite error ends the fetch:
+  // Called last, after the last row the sink takes,
+  // also when an SQLite error ends the fetch:
   // `failed` is true then, and fetch_into() throws the error after finish().
   // The sink then leaves out what could raise an R condition,
   // such as the warnings about the values,
   // since a warning made an error would replace the SQLite error.
   // Returns the rows read before the error, which the error carries to R
   // (see SqliteError), or R's NULL; fetch_into() ignores it unless `failed`.
+  // Not called when a call to the sink or an interrupt ends the fetch.
   virtual cpp11::sexp finish(bool failed) = 0;
 };
 

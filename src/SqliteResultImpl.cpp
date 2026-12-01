@@ -302,13 +302,18 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max) {
     );
   }
 
-  fetch_into(sink);
+  read_into(sink);
   return sink.get_data();
 }
 
 void SqliteResultImpl::fetch_into(SqliteRowSink& sink) {
   check_ready();
+  read_into(sink);
+}
 
+// fetch_into() after the check that the result is bound,
+// which fetch() makes once for both of its paths
+void SqliteResultImpl::read_into(SqliteRowSink& sink) {
   // Rows count as fetched once they are returned,
   // also in the condition of an SQLite error that ends the fetch:
   // not if their conversion fails

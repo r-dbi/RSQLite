@@ -94,6 +94,7 @@ private:
 
   void check_ready() const;
   cpp11::list fetch_rows(int n_max);
+  void read_into(SqliteRowSink& sink);
   void step();
   void read_ahead();
   bool step_run();

@@ -56,7 +56,6 @@ void SqliteArrowColumn::append() {
     } else {
       append_null();
     }
-    bytes_read = false;
     return;
   }
 
@@ -69,8 +68,6 @@ void SqliteArrowColumn::append() {
     );
   }
   append_value(column_type);
-  // The bytes that fits() read are for this row only
-  bytes_read = false;
 }
 
 void SqliteArrowColumn::finish() {
@@ -306,18 +303,20 @@ void SqliteArrowColumn::append_int64(const int column_type) {
 // within `max_bytes`, for a utf8 or binary column, also one that the value
 // would decide.
 // The bytes are read here and kept for append().
-// Only what append() adds counts:
+// Toward the data of the chunk, only what append() adds counts:
 // nothing for NULL, and nothing for text or a blob that a utf8 column makes
 // NULL as not valid UTF-8.
-// Text or a blob beyond `max_bytes` on its own doesn't fit either
-// in a column of the null type, which a first chunk that ended before it
-// may have fixed: the value fails in the next chunk rather than becoming NULL.
+// Text or a blob whose bytes alone exceed `max_bytes` never fits,
+// valid UTF-8 or not, also in a column of the null type,
+// which a first chunk that ended before it may have fixed:
+// the value fails in the chunk that it starts rather than becoming NULL.
 // The other columns read text and blobs as numbers, dates or times,
 // and take every value.
 // Reading numbers as text doesn't change their storage class,
 // and reading a blob doesn't convert it,
 // so a row that the chunk doesn't take reads alike in the next one.
 bool SqliteArrowColumn::fits(const int64_t max_bytes) {
+  // append() of this row reads the bytes itself unless read_bytes() runs below
   bytes_read = false;
   const int column_type = sqlite3_column_type(stmt, j);
   if (column_type == SQLITE_NULL) {
@@ -345,14 +344,13 @@ bool SqliteArrowColumn::fits(const int64_t max_bytes) {
 
   read_bytes(column_type, bytes_kind);
   value_size = bytes.size_bytes;
+  if (value_size > max_bytes) {
+    return false;
+  }
   // The data of the chunk so far, none while the column is undecided
   const int64_t data_bytes =
     kind == AK_UNDECIDED ? 0 : ArrowArrayBuffer(array.get(), 2)->size_bytes;
-  return !bytes_valid || bytes.size_bytes <= max_bytes - data_bytes;
-}
-
-void SqliteArrowColumn::forget_bytes() {
-  bytes_read = false;
+  return !bytes_valid || value_size <= max_bytes - data_bytes;
 }
 
 void SqliteArrowColumn::stop_too_long(const int64_t max_bytes) const {

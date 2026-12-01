@@ -41,10 +41,6 @@ bool SqliteArrowChunkSink::takes_row() {
       if (n == 0) {
         columns[j].stop_too_long(max_bytes);
       }
-      // The next chunk reads the row anew
-      for (size_t k = 0; k < columns.size(); ++k) {
-        columns[k].forget_bytes();
-      }
       return false;
     }
   }

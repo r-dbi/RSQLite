@@ -53,7 +53,7 @@ const char* const list_type_error =
 
 std::string vector_type_error(SEXP value) {
   return std::string("Don't know how to handle parameter of type ") +
-    Rf_type2char(TYPEOF(value)) + ".";
+         Rf_type2char(TYPEOF(value)) + ".";
 }
 
 }  // namespace

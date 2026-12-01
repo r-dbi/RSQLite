@@ -100,7 +100,8 @@ test_that("reals in an int64 column truncate toward zero, or become NULL", {
   dbExecute(con, "CREATE TABLE t (id INTEGER, x)")
   dbExecute(con, paste(
     "INSERT INTO t VALUES (1, 1), (2, 9.223372036854775807e18),",
-    "(3, 1e999), (4, -1e999), (5, -0.0), (6, 4.9e-324), (7, -2.5)"
+    "(3, 1e999), (4, -1e999), (5, -0.0), (6, 4.9e-324), (7, -2.5),",
+    "(8, -9.223372036854775808e18), (9, 9.223372036854774784e18)"
   ))
   res <- local_arrow_result(con, "SELECT x FROM t ORDER BY id")
 
@@ -108,9 +109,15 @@ test_that("reals in an int64 column truncate toward zero, or become NULL", {
   rest <- fetch_arrow_chunk(res)
   expect_equal(arrow_formats(rest), c(x = "l"))
 
-  # 9.223372036854775807e18 is 2^63 as a double, beyond the range of int64
+  # 9.223372036854775807e18 is 2^63 as a double, beyond the range of int64;
+  # -2^63 and the largest double below 2^63 are within it
   values <- arrow_values(rest, bit64::integer64())
-  expect_equal(as.character(values$x), c(NA, NA, NA, "0", "0", "-2"))
+  expect_equal(
+    as.character(values$x),
+    c(NA, NA, NA, "0", "0", "-2", NA, "9223372036854774784")
+  )
+  # bit64 reads -2^63 as NA, but only the first three values are NULL
+  expect_equal(rest$children$x$null_count, 3)
 })
 
 # Silent until the conversion reports (F4a) exist,
@@ -170,7 +177,12 @@ test_that("declared types take their affinity by SQLite's rules", {
   dbExecute(con, "INSERT INTO t VALUES (NULL, NULL, NULL, NULL, NULL, NULL)")
 
   # As dbFetch() types these columns
-  chunks <- expect_same_chunks(con, "SELECT a, b, c, d, e FROM t", -1)
+  sql <- "SELECT a, b, c, d, e FROM t"
+  expect_equal(
+    vapply(dbGetQuery(con, sql), class, ""),
+    c(a = "integer", b = "integer", c = "numeric", d = "numeric", e = "numeric")
+  )
+  chunks <- expect_same_chunks(con, sql, -1)
   expect_equal(
     arrow_formats(chunks[[1]]),
     c(a = "l", b = "l", c = "g", d = "g", e = "g")

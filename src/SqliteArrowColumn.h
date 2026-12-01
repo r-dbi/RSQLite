@@ -37,7 +37,7 @@
 // - An expression has no declared type:
 //   in `SELECT CASE WHEN id > 1 THEN 2.5 END`,
 //   a first chunk of only NULL values types the column as the null type,
-//   and every later value becomes NULL.
+//   and every later integer or real becomes NULL.
 // TODO: Report the values that these conversions change,
 // and the integers that change when an int64 column widens to double.
 //

@@ -159,6 +159,10 @@ void DbResult::keep_arrow_chunk(
   }
 }
 
+bool DbResult::arrow_interrupted() const {
+  return impl->arrow_interrupted();
+}
+
 int64_t DbResult::executions() const {
   return impl->executions();
 }

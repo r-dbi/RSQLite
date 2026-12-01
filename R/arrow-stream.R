@@ -43,10 +43,11 @@ warn_coercions_stream <- function(coercions, conditions) {
   )
 }
 
-# An interrupt has no message
+# NA for an interrupt, which has no message:
+# the stream supplies one, see condition_message() in src/SqliteArrowStream.cpp
 stream_condition_message <- function(cnd) {
   if (inherits(cnd, "interrupt")) {
-    return("Reading an Arrow stream was interrupted.")
+    return(NA_character_)
   }
   conditionMessage(cnd)
 }

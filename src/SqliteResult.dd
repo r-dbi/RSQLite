@@ -4,6 +4,8 @@ SqliteResult.o: \
   DbResult.h \
   DbResultImplDecl.h \
   RSQLite.h \
+  SqliteArrowCoercion.h \
+  SqliteArrowKind.h \
   SqliteResult.cpp \
   SqliteResult.h \
   SqliteResultImpl.h \

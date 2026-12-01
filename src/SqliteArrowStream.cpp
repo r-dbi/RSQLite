@@ -19,7 +19,8 @@
 // when it is created, see SqliteResultImpl::executions():
 // once the result is bound to new parameters,
 // the next get_schema() or get_next() fails with an error that says so.
-// Once dbClearResult() has cleared the result, they fail too.
+// Once dbClearResult() has cleared the result, they fail too:
+// clearing finalizes the statement at once, see DbResult::drop_r_share().
 // The schema read before stays readable.
 //
 // The stream holds a share of the result, see drop_result():
@@ -29,7 +30,6 @@
 // until the last stream drops its result, see DbConnection::add_stream().
 // A stream drops its result once it has ended, failed or been released;
 // the statement is finalized when no one holds the result anymore.
-// Until then the stream keeps the statement open, with its read transaction.
 //
 // Every callback returns, also when an R condition leaves R code by a jump,
 // see warn_coercions() and run_callback().

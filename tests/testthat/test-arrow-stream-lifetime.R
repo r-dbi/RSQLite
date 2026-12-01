@@ -54,7 +54,7 @@ test_that("a stream reads on once R has collected its result and connection", {
   }
 })
 
-test_that("a stream fails once its result is cleared, and frees it", {
+test_that("clearing a result ends its stream and frees the statement at once", {
   skip_if_not_installed("nanoarrow")
   path <- withr::local_tempfile(fileext = ".sqlite")
   con <- dbConnect(SQLite(), path)
@@ -67,68 +67,65 @@ test_that("a stream fails once its result is cleared, and frees it", {
     "Can't read an Arrow stream after its result has been cleared."
   )
 
-  # The statement of a stream that has started holds a read lock,
-  # so another connection can't write
+  # The statement of a stream that has started holds a read lock:
+  # another connection can't write, and the same one couldn't drop the table,
+  # which dbExecute() can only try once the result is cleared
   writes <- function() {
     tryCatch(
+      dbExecute(other, "INSERT INTO t VALUES (0)") == 1,
+      error = function(e) FALSE
+    )
+  }
+  drops <- function() {
+    tryCatch(
       {
-        dbExecute(other, "UPDATE t SET x = x")
+        dbExecute(con, "DROP TABLE t")
+        dbWriteTable(con, "t", data.frame(x = 1:3))
         TRUE
       },
       error = function(e) FALSE
     )
   }
+  local_started_stream <- function(envir = parent.frame()) {
+    res <- dbSendQuery(con, "SELECT x FROM t ORDER BY x")
+    stream <- read_arrow_stream(res, 1)
+    expect_identical(arrow_values(stream$get_next())$x, 1)
+    expect_false(writes())
+    list(res = res, stream = stream)
+  }
 
-  # Cleared, then released
-  res <- dbSendQuery(con, "SELECT x FROM t")
-  stream <- read_arrow_stream(res, 1)
-  expect_identical(arrow_values(stream$get_next())$x, 1)
-  dbClearResult(res)
-  expect_false(writes())
-  stream$release()
+  # Cleared, then read and released
+  s <- local_started_stream()
+  dbClearResult(s$res)
   expect_true(writes())
+  expect_true(drops())
+  expect_error(s$stream$get_next(), cleared, fixed = TRUE)
+  expect_error(s$stream$get_next(), cleared, fixed = TRUE)
+  expect_identical(s$stream$get_schema()$children$x$format, "l")
+  s$stream$release()
 
-  # Cleared, then read: the stream fails and frees the statement
-  res <- dbSendQuery(con, "SELECT x FROM t")
-  stream <- read_arrow_stream(res, 1)
-  expect_identical(arrow_values(stream$get_next())$x, 1)
+  # Cleared by the next query on the connection, then collected
+  s <- local_started_stream()
+  expect_warning(
+    res <- dbSendQuery(con, "SELECT 1 AS y"),
+    "Closing open result set"
+  )
   dbClearResult(res)
-  expect_error(stream$get_next(), cleared, fixed = TRUE)
   expect_true(writes())
-  expect_error(stream$get_next(), cleared, fixed = TRUE)
-  expect_identical(stream$get_schema()$children$x$format, "l")
-  stream$release()
-
-  # Cleared, then collected
-  res <- dbSendQuery(con, "SELECT x FROM t")
-  stream <- read_arrow_stream(res, 1)
-  stream$get_next()
-  dbClearResult(res)
-  rm(stream)
+  expect_true(drops())
+  expect_error(s$stream$get_next(), cleared, fixed = TRUE)
+  rm(s)
   gc()
-  expect_true(writes())
 
-  # Released, then cleared: the result is as a stream left it
-  res <- dbSendQuery(con, "SELECT x FROM t")
-  stream <- read_arrow_stream(res, 1)
-  stream$get_next()
-  stream$release()
-  expect_true(dbIsValid(res))
+  # Released, then cleared: the result is as the stream left it
+  s <- local_started_stream()
+  s$stream$release()
+  expect_true(dbIsValid(s$res))
   expect_false(writes())
-  expect_error(dbFetch(res), class = "RSQLite_error_fetch_kind")
-  expect_identical(arrow_values(fetch_arrow_chunk(res))$x, c(2, 3))
-  dbClearResult(res)
+  expect_error(dbFetch(s$res), class = "RSQLite_error_fetch_kind")
+  expect_identical(arrow_values(fetch_arrow_chunk(s$res))$x, c(2, 3))
+  dbClearResult(s$res)
   expect_true(writes())
-
-  # A stream read to its end frees the statement before its release,
-  # unless R holds the result
-  res <- dbSendQuery(con, "SELECT x FROM t")
-  stream <- read_arrow_stream(res)
-  stream$get_next()
-  expect_null(stream$get_next())
-  dbClearResult(res)
-  expect_true(writes())
-  stream$release()
 })
 
 test_that("a stream outlives dbDisconnect(), which closes the database after it", {
@@ -147,8 +144,9 @@ test_that("a stream outlives dbDisconnect(), which closes the database after it"
   }
 
   # A transaction left open by dbDisconnect() is rolled back
-  # only once the database is closed,
-  # after the stream has dropped its result and R has cleared it
+  # only once the database is closed:
+  # after the stream has ended and R has cleared the result,
+  # or once R has cleared it
   for (stream_last in c(FALSE, TRUE)) {
     con <- dbConnect(SQLite(), path)
     dbBegin(con)
@@ -163,8 +161,10 @@ test_that("a stream outlives dbDisconnect(), which closes the database after it"
     expect_identical(arrow_values(stream$get_next())$x, c(4, 99))
     expect_false(inserts())
     if (stream_last) {
+      # Clearing finalizes the statement, and the stream no longer holds
+      # the database open
       dbClearResult(res)
-      expect_false(inserts())
+      expect_true(inserts())
       stream$release()
     } else {
       expect_null(stream$get_next())
@@ -175,6 +175,56 @@ test_that("a stream outlives dbDisconnect(), which closes the database after it"
     expect_identical(dbGetQuery(other, "SELECT COUNT(*) AS n FROM t WHERE x = 99")$n, 0L)
     rm(stream)
   }
+})
+
+test_that("dbDisconnect() releases an R busy handler while a stream lives", {
+  skip_if_not_installed("nanoarrow")
+  path <- withr::local_tempfile(fileext = ".sqlite")
+  other <- dbConnect(SQLite(), path)
+  withr::defer(dbDisconnect(other))
+  dbWriteTable(other, "t", data.frame(x = 1:3))
+  inserts <- function() {
+    tryCatch(
+      dbExecute(other, "INSERT INTO t VALUES (0)") == 1,
+      error = function(e) FALSE
+    )
+  }
+
+  # A handler that refers to the stream would keep it alive,
+  # and the database locked, if the connection kept the handler
+  read_with_handler <- function() {
+    con <- dbConnect(SQLite(), path)
+    res <- dbSendQuery(con, "SELECT x FROM t")
+    stream <- read_arrow_stream(res, 1)
+    stream$get_next()
+    sqliteSetBusyHandler(con, function(n) {
+      stream
+      0L
+    })
+    expect_warning(dbDisconnect(con), "There are 1 result in use")
+    expect_false(inserts())
+    invisible()
+  }
+  read_with_handler()
+  gc()
+  gc()
+  expect_true(inserts())
+
+  # Also without a stream: a step of a result left open by dbDisconnect()
+  # fails at once rather than call the released handler
+  calls <- 0
+  con <- dbConnect(SQLite(), path)
+  sqliteSetBusyHandler(con, function(n) {
+    calls <<- calls + 1
+    0L
+  })
+  res <- dbSendQuery(con, "SELECT x FROM t WHERE x > ?")
+  expect_warning(dbDisconnect(con), "There are 1 result in use")
+  dbExecute(other, "BEGIN EXCLUSIVE")
+  expect_error(dbBind(res, list(0)))
+  dbExecute(other, "ROLLBACK")
+  dbClearResult(res)
+  expect_identical(calls, 0)
 })
 
 test_that("a result that only a stream holds doesn't count as in use", {

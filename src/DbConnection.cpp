@@ -48,8 +48,7 @@ DbConnection::DbConnection(
 DbConnection::~DbConnection() {
   // No stream reads from it anymore, as each holds a share of it
   if (is_valid()) {
-    close_handle(pConn_);
-    pConn_ = NULL;
+    disconnect();
   }
   if (pDeferred_ != NULL) {
     close_handle(pDeferred_);
@@ -121,8 +120,17 @@ void DbConnection::copy_to(const DbConnectionPtr& pDest) {
 }
 
 void DbConnection::disconnect() {
+  // The statements of open results, also those that a stream reads,
+  // can still step the handle, which stays open or a zombie until they are
+  // finalized: they get SQLITE_BUSY at once rather than call R code.
+  // The R handler is released now, so that it holds nothing alive;
+  // a busy timeout calls no R code and stays.
+  if (busy_callback_ && !Rf_isInteger(busy_callback_)) {
+    sqlite3_busy_handler(pConn_, NULL, NULL);
+  }
+  release_callback_data();
   if (n_streams_ > 0) {
-    // With its busy handler, until the last stream drops its result
+    // Until the last stream drops its result
     pDeferred_ = pConn_;
   } else {
     close_handle(pConn_);
@@ -132,7 +140,6 @@ void DbConnection::disconnect() {
 
 void DbConnection::close_handle(sqlite3* conn) {
   sqlite3_close_v2(conn);
-  release_callback_data();
 }
 
 void DbConnection::add_stream() {

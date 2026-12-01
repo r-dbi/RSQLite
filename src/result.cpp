@@ -95,8 +95,8 @@ void result_release(cpp11::external_pointer<DbResultPtr> res) {
       "as from a warning or busy handler."
     );
   }
-  // An Arrow stream that holds the result fails from now on,
-  // and frees the statement once it drops the result
+  // Finalizes the statement also while an Arrow stream holds the result:
+  // the stream fails from now on
   if (*ptr) {
     (*ptr)->drop_r_share(true);
   }

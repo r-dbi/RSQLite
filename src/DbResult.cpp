@@ -68,7 +68,11 @@ void run_guarded(bool& busy, F&& body) {
 // Construction ////////////////////////////////////////////////////////////////
 
 DbResult::DbResult(const DbConnectionPtr& pConn)
-    : pConn_(pConn), busy_(false), r_dropped_(false), cleared_(false) {
+    : pConn_(pConn),
+      busy_(false),
+      r_dropped_(false),
+      cleared_(false),
+      n_streams_(0) {
   pConn_->check_connection();
 
   // subclass constructor can throw, the destructor will remove the
@@ -106,8 +110,17 @@ void DbResult::drop_r_share(const bool cleared) {
     r_dropped_ = true;
     pConn_->add_dropped_result(1);
   }
-  if (cleared) {
+  if (cleared && !cleared_) {
     cleared_ = true;
+    // Finalizes the statement now, ending its read,
+    // also while a stream holds the result, which reads no more rows:
+    // the stream checks cleared() before it uses the result again.
+    // Not while a fetch or bind runs, see result_release().
+    impl.reset();
+    // A disconnected connection needn't stay open for the streams
+    while (n_streams_ > 0) {
+      remove_stream();
+    }
   }
 }
 
@@ -116,11 +129,16 @@ bool DbResult::cleared() const {
 }
 
 void DbResult::add_stream() {
+  ++n_streams_;
   pConn_->add_stream();
 }
 
+// Once for each add_stream(), or none after the result was cleared
 void DbResult::remove_stream() {
-  pConn_->remove_stream();
+  if (n_streams_ > 0) {
+    --n_streams_;
+    pConn_->remove_stream();
+  }
 }
 
 int64_t DbResult::n_rows_fetched() {

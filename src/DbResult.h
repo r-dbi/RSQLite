@@ -31,6 +31,8 @@ class DbResult : boost::noncopyable {
   // Set by drop_r_share()
   bool r_dropped_;
   bool cleared_;
+  // The Arrow streams that hold the result, see add_stream()
+  int n_streams_;
 
 protected:
   boost::scoped_ptr<DbResultImpl> impl;
@@ -47,8 +49,9 @@ public:
   // For dbClearResult(), with `cleared`, and for R's garbage collector,
   // which drop R's share of the result while an Arrow stream may hold another.
   // The result no longer counts as in use for dbDisconnect().
-  // A stream fails once the result is cleared, see SqliteArrowStream.cpp,
-  // and the last share frees the statement.
+  // Clearing finalizes the statement at once,
+  // and a stream fails from then on, see SqliteArrowStream.cpp;
+  // otherwise the last share frees the statement.
   void drop_r_share(bool cleared);
   bool cleared() const;
   // An Arrow stream that holds the result keeps its connection open,

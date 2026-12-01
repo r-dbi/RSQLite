@@ -153,6 +153,21 @@ extern "C" SEXP _RSQLite_result_bind(SEXP res, SEXP params) {
   END_CPP11
 }
 // result.cpp
+void result_bind_arrow_stream(DbResult* res, SEXP stream, cpp11::integers indexes);
+extern "C" SEXP _RSQLite_result_bind_arrow_stream(SEXP res, SEXP stream, SEXP indexes) {
+  BEGIN_CPP11
+    result_bind_arrow_stream(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res), cpp11::as_cpp<cpp11::decay_t<SEXP>>(stream), cpp11::as_cpp<cpp11::decay_t<cpp11::integers>>(indexes));
+    return R_NilValue;
+  END_CPP11
+}
+// result.cpp
+bool result_arrow_stream_shares_connection(DbResult* res, SEXP stream);
+extern "C" SEXP _RSQLite_result_arrow_stream_shares_connection(SEXP res, SEXP stream) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(result_arrow_stream_shares_connection(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res), cpp11::as_cpp<cpp11::decay_t<SEXP>>(stream)));
+  END_CPP11
+}
+// result.cpp
 bool result_has_completed(DbResult* res);
 extern "C" SEXP _RSQLite_result_has_completed(SEXP res) {
   BEGIN_CPP11
@@ -249,39 +264,41 @@ extern "C" SEXP _RSQLite_utf8_valid(SEXP x) {
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
-    {"_RSQLite_connection_connect",           (DL_FUNC) &_RSQLite_connection_connect,           6},
-    {"_RSQLite_connection_copy_database",     (DL_FUNC) &_RSQLite_connection_copy_database,     2},
-    {"_RSQLite_connection_import_file",       (DL_FUNC) &_RSQLite_connection_import_file,       6},
-    {"_RSQLite_connection_in_transaction",    (DL_FUNC) &_RSQLite_connection_in_transaction,    1},
-    {"_RSQLite_connection_limit_length",      (DL_FUNC) &_RSQLite_connection_limit_length,      2},
-    {"_RSQLite_connection_release",           (DL_FUNC) &_RSQLite_connection_release,           1},
-    {"_RSQLite_connection_valid",             (DL_FUNC) &_RSQLite_connection_valid,             1},
-    {"_RSQLite_extension_load",               (DL_FUNC) &_RSQLite_extension_load,               3},
-    {"_RSQLite_result_bind",                  (DL_FUNC) &_RSQLite_result_bind,                  2},
-    {"_RSQLite_result_column_info",           (DL_FUNC) &_RSQLite_result_column_info,           1},
-    {"_RSQLite_result_create",                (DL_FUNC) &_RSQLite_result_create,                3},
-    {"_RSQLite_result_create_arrow_stream",   (DL_FUNC) &_RSQLite_result_create_arrow_stream,   2},
-    {"_RSQLite_result_fetch",                 (DL_FUNC) &_RSQLite_result_fetch,                 2},
-    {"_RSQLite_result_fetch_arrow_chunk",     (DL_FUNC) &_RSQLite_result_fetch_arrow_chunk,     2},
-    {"_RSQLite_result_fetch_declining",       (DL_FUNC) &_RSQLite_result_fetch_declining,       2},
-    {"_RSQLite_result_get_placeholder_names", (DL_FUNC) &_RSQLite_result_get_placeholder_names, 1},
-    {"_RSQLite_result_has_completed",         (DL_FUNC) &_RSQLite_result_has_completed,         1},
-    {"_RSQLite_result_keep_arrow_chunk",      (DL_FUNC) &_RSQLite_result_keep_arrow_chunk,      3},
-    {"_RSQLite_result_release",               (DL_FUNC) &_RSQLite_result_release,               1},
-    {"_RSQLite_result_rows_affected",         (DL_FUNC) &_RSQLite_result_rows_affected,         1},
-    {"_RSQLite_result_rows_fetched",          (DL_FUNC) &_RSQLite_result_rows_fetched,          1},
-    {"_RSQLite_result_set_arrow_max_bytes",   (DL_FUNC) &_RSQLite_result_set_arrow_max_bytes,   2},
-    {"_RSQLite_result_set_rows_affected",     (DL_FUNC) &_RSQLite_result_set_rows_affected,     2},
-    {"_RSQLite_result_set_rows_fetched",      (DL_FUNC) &_RSQLite_result_set_rows_fetched,      2},
-    {"_RSQLite_result_valid",                 (DL_FUNC) &_RSQLite_result_valid,                 1},
-    {"_RSQLite_rsqliteVersion",               (DL_FUNC) &_RSQLite_rsqliteVersion,               0},
-    {"_RSQLite_set_busy_handler",             (DL_FUNC) &_RSQLite_set_busy_handler,             2},
-    {"_RSQLite_sqlite_has_http_vfs",          (DL_FUNC) &_RSQLite_sqlite_has_http_vfs,          0},
-    {"_RSQLite_sqlite_heap_limits",           (DL_FUNC) &_RSQLite_sqlite_heap_limits,           2},
-    {"_RSQLite_sqlite_http_stats",            (DL_FUNC) &_RSQLite_sqlite_http_stats,            0},
-    {"_RSQLite_sqlite_httpvfs_compiled",      (DL_FUNC) &_RSQLite_sqlite_httpvfs_compiled,      0},
-    {"_RSQLite_sqlite_memory_used",           (DL_FUNC) &_RSQLite_sqlite_memory_used,           0},
-    {"_RSQLite_utf8_valid",                   (DL_FUNC) &_RSQLite_utf8_valid,                   1},
+    {"_RSQLite_connection_connect",                    (DL_FUNC) &_RSQLite_connection_connect,                    6},
+    {"_RSQLite_connection_copy_database",              (DL_FUNC) &_RSQLite_connection_copy_database,              2},
+    {"_RSQLite_connection_import_file",                (DL_FUNC) &_RSQLite_connection_import_file,                6},
+    {"_RSQLite_connection_in_transaction",             (DL_FUNC) &_RSQLite_connection_in_transaction,             1},
+    {"_RSQLite_connection_limit_length",               (DL_FUNC) &_RSQLite_connection_limit_length,               2},
+    {"_RSQLite_connection_release",                    (DL_FUNC) &_RSQLite_connection_release,                    1},
+    {"_RSQLite_connection_valid",                      (DL_FUNC) &_RSQLite_connection_valid,                      1},
+    {"_RSQLite_extension_load",                        (DL_FUNC) &_RSQLite_extension_load,                        3},
+    {"_RSQLite_result_arrow_stream_shares_connection", (DL_FUNC) &_RSQLite_result_arrow_stream_shares_connection, 2},
+    {"_RSQLite_result_bind",                           (DL_FUNC) &_RSQLite_result_bind,                           2},
+    {"_RSQLite_result_bind_arrow_stream",              (DL_FUNC) &_RSQLite_result_bind_arrow_stream,              3},
+    {"_RSQLite_result_column_info",                    (DL_FUNC) &_RSQLite_result_column_info,                    1},
+    {"_RSQLite_result_create",                         (DL_FUNC) &_RSQLite_result_create,                         3},
+    {"_RSQLite_result_create_arrow_stream",            (DL_FUNC) &_RSQLite_result_create_arrow_stream,            2},
+    {"_RSQLite_result_fetch",                          (DL_FUNC) &_RSQLite_result_fetch,                          2},
+    {"_RSQLite_result_fetch_arrow_chunk",              (DL_FUNC) &_RSQLite_result_fetch_arrow_chunk,              2},
+    {"_RSQLite_result_fetch_declining",                (DL_FUNC) &_RSQLite_result_fetch_declining,                2},
+    {"_RSQLite_result_get_placeholder_names",          (DL_FUNC) &_RSQLite_result_get_placeholder_names,          1},
+    {"_RSQLite_result_has_completed",                  (DL_FUNC) &_RSQLite_result_has_completed,                  1},
+    {"_RSQLite_result_keep_arrow_chunk",               (DL_FUNC) &_RSQLite_result_keep_arrow_chunk,               3},
+    {"_RSQLite_result_release",                        (DL_FUNC) &_RSQLite_result_release,                        1},
+    {"_RSQLite_result_rows_affected",                  (DL_FUNC) &_RSQLite_result_rows_affected,                  1},
+    {"_RSQLite_result_rows_fetched",                   (DL_FUNC) &_RSQLite_result_rows_fetched,                   1},
+    {"_RSQLite_result_set_arrow_max_bytes",            (DL_FUNC) &_RSQLite_result_set_arrow_max_bytes,            2},
+    {"_RSQLite_result_set_rows_affected",              (DL_FUNC) &_RSQLite_result_set_rows_affected,              2},
+    {"_RSQLite_result_set_rows_fetched",               (DL_FUNC) &_RSQLite_result_set_rows_fetched,               2},
+    {"_RSQLite_result_valid",                          (DL_FUNC) &_RSQLite_result_valid,                          1},
+    {"_RSQLite_rsqliteVersion",                        (DL_FUNC) &_RSQLite_rsqliteVersion,                        0},
+    {"_RSQLite_set_busy_handler",                      (DL_FUNC) &_RSQLite_set_busy_handler,                      2},
+    {"_RSQLite_sqlite_has_http_vfs",                   (DL_FUNC) &_RSQLite_sqlite_has_http_vfs,                   0},
+    {"_RSQLite_sqlite_heap_limits",                    (DL_FUNC) &_RSQLite_sqlite_heap_limits,                    2},
+    {"_RSQLite_sqlite_http_stats",                     (DL_FUNC) &_RSQLite_sqlite_http_stats,                     0},
+    {"_RSQLite_sqlite_httpvfs_compiled",               (DL_FUNC) &_RSQLite_sqlite_httpvfs_compiled,               0},
+    {"_RSQLite_sqlite_memory_used",                    (DL_FUNC) &_RSQLite_sqlite_memory_used,                    0},
+    {"_RSQLite_utf8_valid",                            (DL_FUNC) &_RSQLite_utf8_valid,                            1},
     {NULL, NULL, 0}
 };
 }

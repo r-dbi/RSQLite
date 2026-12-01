@@ -6,6 +6,7 @@
 #include <boost/scoped_ptr.hpp>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "DbResultImplDecl.h"
 #include "SqliteArrowCoercion.h"
@@ -15,11 +16,16 @@ typedef boost::shared_ptr<DbConnection> DbConnectionPtr;
 class SqliteRowSink;
 struct ArrowArray;
 struct ArrowSchema;
+struct ArrowArrayStream;
 
 // Shared by the external pointer of a result, see result_create(),
 // and the Arrow streams that read it, see SqliteArrowStream.cpp.
 class DbResult;
 typedef std::shared_ptr<DbResult> DbResultPtr;
+
+// The result that `stream` reads, if it is an Arrow stream of RSQLite
+// that hasn't ended, failed or been released, see SqliteArrowStream.cpp
+const DbResult* arrow_stream_result(const struct ArrowArrayStream* stream);
 
 // DbResult --------------------------------------------------------------------
 
@@ -63,6 +69,13 @@ public:
   int64_t n_rows_affected();
 
   void bind(const cpp11::list& params);
+  // See SqliteResultImpl::bind_arrow()
+  void bind_arrow(
+    struct ArrowArrayStream* stream,
+    const std::vector<int>& indexes
+  );
+  // Whether `other` runs on the same connection
+  bool shares_connection(const DbResult& other) const;
   cpp11::list fetch(int n_max = -1);
   // The next Arrow chunk of at most `n_max` rows, all of them if negative,
   // kept until it is handed out, see SqliteResultImpl::fetch_arrow_chunk()

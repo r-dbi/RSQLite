@@ -2,6 +2,8 @@
 #include "SqliteParamSource.h"
 #include "SqliteError.h"
 #include "integer64.h"
+#include <cstring>
+#include <string>
 
 SqliteParamSource::~SqliteParamSource() {}
 
@@ -20,14 +22,24 @@ void SqliteParamSource::check_bind(
   }
 
   sqlite3* conn = sqlite3_db_handle(stmt);
+  throw SqliteError::from_connection(
+    bind_error_prefix(stmt, pos, row) + ": " + sqlite3_errmsg(conn) + ".",
+    conn,
+    rc
+  );
+}
+
+std::string SqliteParamSource::bind_error_prefix(
+  sqlite3_stmt* stmt,
+  int pos,
+  R_xlen_t row
+) {
   std::string message = "Can't bind parameter " + std::to_string(pos);
   const char* name = sqlite3_bind_parameter_name(stmt, pos);
   if (name != NULL) {
     message += std::string(" (") + name + ")";
   }
-  message +=
-    " in row " + std::to_string(row + 1) + ": " + sqlite3_errmsg(conn) + ".";
-  throw SqliteError::from_connection(message, conn, rc);
+  return message + " in row " + std::to_string(row + 1);
 }
 
 // SqliteListParamSource ///////////////////////////////////////////////////////
@@ -128,4 +140,244 @@ void SqliteListParamSource::bind_parameter(
   }
 
   check_bind(stmt, pos, row, rc);
+}
+
+// SqliteArrowParamSource //////////////////////////////////////////////////////
+
+namespace {
+
+// Calls `callback` of `stream` and throws its error as a SqliteError
+// with SQLITE_ERROR, prefixed with `what`,
+// so that it fails like a value that can't be bound.
+// An R error that leaves the callback by a longjmp,
+// as from a stream implemented in R,
+// becomes a cpp11::unwind_exception, which unwinds the C++ frames
+// and continues at the entry point.
+template <typename Callback>
+void call_stream(
+  struct ArrowArrayStream* stream,
+  Callback callback,
+  const char* what
+) {
+  int code = 0;
+  std::string message;
+  cpp11::unwind_protect([&] {
+    code = callback();
+    if (code != 0) {
+      const char* last_error = stream->get_last_error(stream);
+      message = last_error != NULL ? last_error : strerror(code);
+    }
+  });
+  if (code != 0) {
+    throw SqliteError(std::string(what) + ": " + message, SQLITE_ERROR);
+  }
+}
+
+// The types that bind to a storage class of SQLite,
+// as dbBind() binds the R vectors that nanoarrow converts them to
+bool can_bind(enum ArrowType type) {
+  switch (type) {
+  case NANOARROW_TYPE_NA:
+  case NANOARROW_TYPE_BOOL:
+  case NANOARROW_TYPE_INT8:
+  case NANOARROW_TYPE_UINT8:
+  case NANOARROW_TYPE_INT16:
+  case NANOARROW_TYPE_UINT16:
+  case NANOARROW_TYPE_INT32:
+  case NANOARROW_TYPE_UINT32:
+  case NANOARROW_TYPE_INT64:
+  case NANOARROW_TYPE_UINT64:
+  case NANOARROW_TYPE_FLOAT:
+  case NANOARROW_TYPE_DOUBLE:
+  case NANOARROW_TYPE_STRING:
+  case NANOARROW_TYPE_LARGE_STRING:
+  case NANOARROW_TYPE_BINARY:
+  case NANOARROW_TYPE_LARGE_BINARY:
+    return true;
+  default:
+    return false;
+  }
+}
+
+}  // namespace
+
+SqliteArrowParamSource::SqliteArrowParamSource(
+  struct ArrowArrayStream* stream_,
+  const std::vector<int>& indexes_
+)
+    : indexes(indexes_), i(0), sets(0) {
+  call_stream(
+    stream_,
+    [&] { return stream_->get_schema(stream_, schema.get()); },
+    "Can't read the schema of the Arrow parameters"
+  );
+
+  // bind_arrow_stream() in R checks that the stream is of struct arrays
+  struct ArrowError error;
+  ArrowErrorInit(&error);
+  for (size_t k = 0; k < indexes.size(); ++k) {
+    if (indexes[k] < 0 || indexes[k] >= schema->n_children) {
+      throw std::runtime_error("Internal error: parameter index out of range.");
+    }
+    const struct ArrowSchema* child = schema->children[indexes[k]];
+    struct ArrowSchemaView type;
+    check_arrow(
+      ArrowSchemaViewInit(&type, child, &error),
+      "Can't read the schema of the Arrow parameters",
+      &error
+    );
+    if (!can_bind(type.type)) {
+      char name[256];
+      ArrowSchemaToString(child, name, sizeof(name), 1);
+      throw std::runtime_error(
+        "Can't bind parameter " + std::to_string(k + 1) + " of Arrow type " +
+        name + "."
+      );
+    }
+    types.push_back(type.type);
+  }
+  check_arrow(
+    ArrowArrayViewInitFromSchema(view.get(), schema.get(), &error),
+    "Can't read the schema of the Arrow parameters",
+    &error
+  );
+
+  ArrowArrayStreamMove(stream_, stream.get());
+}
+
+bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
+  // Empty arrays bind nothing
+  while (array->release == NULL || i >= array->length) {
+    if (!next_array()) {
+      return false;
+    }
+  }
+
+  // Advances before binding,
+  // so that a set that fails to bind isn't bound again by the next call
+  const int64_t row = i++;
+  const int64_t set = sets++;
+
+  sqlite3_reset(stmt);
+  sqlite3_clear_bindings(stmt);
+
+  // A null struct row binds NULL to every placeholder,
+  // as sqlite3_clear_bindings() left them
+  if (!ArrowArrayViewIsNull(view.get(), row)) {
+    for (size_t k = 0; k < indexes.size(); ++k) {
+      // sqlite parameters are 1-indexed;
+      // the offset of the struct array applies to its children,
+      // whose views add only their own offsets
+      bind_parameter(stmt, static_cast<int>(k) + 1, view->offset + row, set);
+    }
+  }
+
+  return true;
+}
+
+// Reads the next array of the stream, or returns false at its end.
+// A failure throws a SqliteError, like a value that can't be bound.
+bool SqliteArrowParamSource::next_array() {
+  array.reset();
+  i = 0;
+  struct ArrowArrayStream* s = stream.get();
+  call_stream(
+    s,
+    [&] { return s->get_next(s, array.get()); },
+    "Can't read the Arrow parameters"
+  );
+  if (array->release == NULL) {
+    return false;
+  }
+
+  struct ArrowError error;
+  ArrowErrorInit(&error);
+  if (ArrowArrayViewSetArray(view.get(), array.get(), &error) != NANOARROW_OK) {
+    throw SqliteError(
+      std::string("Invalid Arrow parameters: ") + error.message,
+      SQLITE_ERROR
+    );
+  }
+  return true;
+}
+
+// Binds the value of `row` of the child of placeholder `pos`
+// for the 0-based parameter set `set`;
+// a null leaves the NULL of sqlite3_clear_bindings().
+// A value SQLite refuses fails as for SqliteListParamSource.
+void SqliteArrowParamSource::bind_parameter(
+  sqlite3_stmt* stmt,
+  int pos,
+  int64_t row,
+  int64_t set
+) const {
+  const enum ArrowType type = types[pos - 1];
+  const struct ArrowArrayView* values = view->children[indexes[pos - 1]];
+  if (type == NANOARROW_TYPE_NA || ArrowArrayViewIsNull(values, row)) {
+    return;
+  }
+
+  int rc = SQLITE_OK;
+  switch (type) {
+  case NANOARROW_TYPE_UINT64:
+    {
+      uint64_t value = ArrowArrayViewGetUIntUnsafe(values, row);
+      if (value > static_cast<uint64_t>(INT64_MAX)) {
+        throw SqliteError(
+          bind_error_prefix(stmt, pos, set) + ": the value " +
+            std::to_string(value) +
+            " is beyond the range of a signed 64-bit integer.",
+          SQLITE_ERROR
+        );
+      }
+      rc = sqlite3_bind_int64(stmt, pos, static_cast<sqlite3_int64>(value));
+      break;
+    }
+  case NANOARROW_TYPE_FLOAT:
+  case NANOARROW_TYPE_DOUBLE:
+    rc = sqlite3_bind_double(
+      stmt,
+      pos,
+      ArrowArrayViewGetDoubleUnsafe(values, row)
+    );
+    break;
+  case NANOARROW_TYPE_STRING:
+  case NANOARROW_TYPE_LARGE_STRING:
+    {
+      struct ArrowStringView text = ArrowArrayViewGetStringUnsafe(values, row);
+      // An empty value may have no data, which would bind NULL
+      rc = sqlite3_bind_text64(
+        stmt,
+        pos,
+        text.size_bytes > 0 ? text.data : "",
+        static_cast<sqlite3_uint64>(text.size_bytes),
+        SQLITE_TRANSIENT,
+        SQLITE_UTF8
+      );
+      break;
+    }
+  case NANOARROW_TYPE_BINARY:
+  case NANOARROW_TYPE_LARGE_BINARY:
+    {
+      struct ArrowBufferView bytes = ArrowArrayViewGetBytesUnsafe(values, row);
+      if (bytes.size_bytes == 0) {
+        // An empty blob, not NULL
+        rc = sqlite3_bind_zeroblob(stmt, pos, 0);
+      } else {
+        rc = sqlite3_bind_blob64(
+          stmt,
+          pos,
+          bytes.data.data,
+          static_cast<sqlite3_uint64>(bytes.size_bytes),
+          SQLITE_TRANSIENT
+        );
+      }
+      break;
+    }
+  default:
+    // Booleans and the other integers, see can_bind()
+    rc = sqlite3_bind_int64(stmt, pos, ArrowArrayViewGetIntUnsafe(values, row));
+    break;
+  }
+  check_bind(stmt, pos, set, rc);
 }

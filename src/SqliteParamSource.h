@@ -3,7 +3,11 @@
 
 #include <cpp11.hpp>
 #include <boost/noncopyable.hpp>
+#include <cstdint>
+#include <string>
+#include <vector>
 #include "sqlite3-cpp.h"
+#include "DbArrow.h"
 
 // The parameter sets bound to a prepared statement, one at a time:
 // the statement runs once for each set.
@@ -39,6 +43,13 @@ protected:
   // the one at the 1-based position pos of the 0-based parameter set row:
   // the error names the parameter and the row.
   static void check_bind(sqlite3_stmt* stmt, int pos, R_xlen_t row, int rc);
+  // "Can't bind parameter <pos> (<name>) in row <row + 1>",
+  // the start of the message of a value that can't be bound
+  static std::string bind_error_prefix(
+    sqlite3_stmt* stmt,
+    int pos,
+    R_xlen_t row
+  );
 };
 
 // Parameters given as a list of R vectors of equal length,
@@ -61,6 +72,49 @@ private:
     int pos,
     R_xlen_t row,
     SEXP value_
+  ) const;
+};
+
+// Parameters given as an Arrow array stream of struct arrays,
+// one set per row: placeholder k + 1 takes the values of child `indexes[k]`.
+// The constructor checks the schema and only then takes the stream over,
+// so that a stream of a type that can't be bound stays with its owner,
+// and the result keeps its previous bind.
+// The arrays are read as the sets are bound, see next_array().
+// The stream's callbacks may call R:
+// an R error that leaves them by a longjmp becomes a C++ exception.
+// The source releases the stream when it is destroyed, unprotected,
+// also from dbClearResult() or a finalizer:
+// as the Arrow C stream interface expects, its release() raises no R error.
+class SqliteArrowParamSource : public SqliteParamSource {
+  nanoarrow::UniqueArrayStream stream;
+  nanoarrow::UniqueSchema schema;
+  std::vector<int> indexes;
+  // The types of the children that `indexes` names, in the same order
+  std::vector<enum ArrowType> types;
+  nanoarrow::UniqueArray array;
+  nanoarrow::UniqueArrayView view;
+  // The row of the current array to bind next
+  int64_t i;
+  // The sets bound so far, over all arrays, for the row that an error names
+  int64_t sets;
+
+public:
+  SqliteArrowParamSource(
+    struct ArrowArrayStream* stream_,
+    const std::vector<int>& indexes_
+  );
+
+public:
+  virtual bool bind_next_row(sqlite3_stmt* stmt);
+
+private:
+  bool next_array();
+  void bind_parameter(
+    sqlite3_stmt* stmt,
+    int pos,
+    int64_t row,
+    int64_t set
   ) const;
 };
 

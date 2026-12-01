@@ -187,6 +187,20 @@ cpp11::sexp arrow_owning_xptr(const char* cls) {
   return xptr;
 }
 
+// The stream of a nanoarrow_array_stream that hasn't been released,
+// as nanoarrow::as_nanoarrow_array_stream() returns it
+struct ArrowArrayStream* arrow_stream_from_xptr(SEXP xptr) {
+  struct ArrowArrayStream* stream = NULL;
+  if (TYPEOF(xptr) == EXTPTRSXP &&
+      Rf_inherits(xptr, "nanoarrow_array_stream")) {
+    stream = static_cast<struct ArrowArrayStream*>(R_ExternalPtrAddr(xptr));
+  }
+  if (stream == NULL || stream->release == NULL) {
+    cpp11::stop("`stream` must be a nanoarrow_array_stream.");
+  }
+  return stream;
+}
+
 }  // namespace
 
 // The storage classes of a bit set of ArrowCoercion, as SQLite names them,
@@ -379,6 +393,30 @@ SEXP result_create_arrow_stream(SEXP res, const int n) {
 [[cpp11::register]]
 void result_bind(DbResult* res, cpp11::list params) {
   with_sqlite_errors([&] { res->bind(params); });
+}
+
+// Binds the rows of `stream`, a nanoarrow_array_stream of struct arrays,
+// taking the child `indexes[k]`, 0-based, for placeholder k + 1.
+// The result takes the stream over, unless it refuses the stream's types.
+// Internal for now: no DBI method calls it yet, see bind_arrow_stream() in R.
+[[cpp11::register]]
+void result_bind_arrow_stream(
+  DbResult* res,
+  SEXP stream,
+  cpp11::integers indexes
+) {
+  struct ArrowArrayStream* array_stream = arrow_stream_from_xptr(stream);
+  const std::vector<int> param_indexes(indexes.begin(), indexes.end());
+  with_sqlite_errors([&] { res->bind_arrow(array_stream, param_indexes); });
+}
+
+// Whether `stream` is an Arrow stream of RSQLite
+// that reads a result on the connection of `res`,
+// see read_connection_stream() in R
+[[cpp11::register]]
+bool result_arrow_stream_shares_connection(DbResult* res, SEXP stream) {
+  const DbResult* source = arrow_stream_result(arrow_stream_from_xptr(stream));
+  return source != NULL && source->shares_connection(*res);
 }
 
 [[cpp11::register]]

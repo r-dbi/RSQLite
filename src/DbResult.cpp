@@ -138,6 +138,17 @@ void DbResult::bind(const cpp11::list& params) {
   });
 }
 
+void DbResult::bind_arrow(
+  struct ArrowArrayStream* stream,
+  const std::vector<int>& indexes
+) {
+  run_guarded(busy_, [&] { impl->bind_arrow(stream, indexes); });
+}
+
+bool DbResult::shares_connection(const DbResult& other) const {
+  return pConn_ == other.pConn_;
+}
+
 cpp11::list DbResult::fetch(const int n_max) {
   cpp11::list out;
   run_guarded(busy_, [&] {

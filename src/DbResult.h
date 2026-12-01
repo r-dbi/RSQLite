@@ -48,15 +48,17 @@ public:
 
   void bind(const cpp11::list& params);
   cpp11::list fetch(int n_max = -1);
-  // Fetches at most `n_max` rows, all of them if negative,
-  // into a struct array and its schema,
-  // and appends the values that the column types changed to `coercions`
-  void fetch_arrow_chunk(
+  // The next Arrow chunk of at most `n_max` rows, all of them if negative,
+  // kept until it is handed out, see SqliteResultImpl::fetch_arrow_chunk()
+  void fetch_arrow_chunk(int64_t n_max);
+  const std::vector<ArrowCoercion>& arrow_chunk_coercions() const;
+  void take_arrow_chunk(struct ArrowArray* array, struct ArrowSchema* schema);
+  void keep_arrow_chunk(
     struct ArrowArray* array,
     struct ArrowSchema* schema,
-    int64_t n_max,
-    std::vector<ArrowCoercion>& coercions
+    int64_t execution
   );
+  int64_t executions() const;
   // Fetches into a sink other than a data frame's, see SqliteRowSink.h,
   // without claiming the result for a kind of fetch
   void fetch_into(SqliteRowSink& sink);

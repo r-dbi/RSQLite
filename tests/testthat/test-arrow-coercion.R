@@ -1,6 +1,7 @@
 # The warnings about the values that the types of the columns of an Arrow chunk
 # change, see src/SqliteArrowColumn.h and R/warn-coercion.R.
 # The other test-arrow-*.R files expect them where their values change.
+# A warning made an error or a handler that exits keeps the chunk, see test-arrow-kept-chunk.R.
 
 test_that("integers that a double doesn't hold exactly are reported", {
   skip_if_not_installed("nanoarrow")
@@ -92,34 +93,6 @@ test_that("the warnings are plain warnings without a call, like dbFetch()'s", {
   )
 })
 
-test_that("a warning made an error leaves the result usable", {
-  skip_if_not_installed("nanoarrow")
-  con <- local_arrow_con()
-  dbExecute(con, "CREATE TABLE t (id INTEGER, x)")
-  dbExecute(con, "INSERT INTO t VALUES (1, 1), (2, 'a'), (3, 3), (4, 4)")
-  res <- local_arrow_result(con, "SELECT x FROM t ORDER BY id")
-
-  # The chunk is complete before the warning, and lost with the error:
-  # its rows count as fetched
-  withr::local_options(warn = 2)
-  expect_error(
-    fetch_arrow_chunk(res, 2),
-    "Column `x`: 1 value of type text converted to int64",
-    fixed = TRUE
-  )
-  expect_true(dbIsValid(res))
-  expect_false(dbHasCompleted(res))
-  expect_equal(dbGetRowCount(res), 2L)
-
-  chunk <- fetch_arrow_chunk(res)
-  expect_valid_chunk(chunk)
-  expect_identical(arrow_values(chunk)$x, c(3, 4))
-  expect_true(dbHasCompleted(res))
-  expect_equal(dbGetRowCount(res), 4L)
-  dbClearResult(res)
-  expect_false(dbIsValid(res))
-})
-
 test_that("a handler of the warning can clear the result or fetch from it", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
@@ -162,20 +135,6 @@ test_that("a handler of the warning can clear the result or fetch from it", {
   )
   expect_identical(arrow_values(chunk)$x, 0)
   expect_true(dbHasCompleted(res))
-  dbClearResult(res)
-
-  # A handler that exits loses the chunk, and the next fetch goes on
-  res <- local_arrow_result(con, sql)
-  expect_identical(
-    tryCatch(fetch_arrow_chunk(res, 2), warning = function(w) "exited"),
-    "exited"
-  )
-  expect_equal(dbGetRowCount(res), 2L)
-  expect_warnings(
-    chunk <- fetch_arrow_chunk(res),
-    "Column `x`: 1 value of type text converted to int64"
-  )
-  expect_identical(arrow_values(chunk)$x, c(3, 0))
 })
 
 test_that("a chunk that fails raises no warnings about its values", {

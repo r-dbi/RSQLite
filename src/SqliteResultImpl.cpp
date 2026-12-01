@@ -10,6 +10,13 @@
 #include <exception>
 #include <stdexcept>
 
+// An Arrow chunk that is read but not handed out yet, see fetch_arrow_chunk()
+struct KeptArrowChunk {
+  nanoarrow::UniqueArray array;
+  nanoarrow::UniqueSchema schema;
+  std::vector<ArrowCoercion> coercions;
+};
+
 // Construction ////////////////////////////////////////////////////////////////
 
 SqliteResultImpl::SqliteResultImpl(
@@ -35,7 +42,8 @@ SqliteResultImpl::SqliteResultImpl(
       check_utf8_(conn_->check_utf8()),
       error_kept_(false),
       kept_error_code_(SQLITE_OK),
-      fetch_kind_(FK_NONE) {
+      fetch_kind_(FK_NONE),
+      executions_(0) {
   try {
     if (cache.nparams_ == 0) {
       after_bind(true);
@@ -121,12 +129,18 @@ void SqliteResultImpl::init(bool params_have_rows) {
 
 void SqliteResultImpl::close() {}
 
+// The rows of a kept Arrow chunk count once it is handed out,
+// see fetch_arrow_chunk()
 bool SqliteResultImpl::complete() const {
-  return complete_;
+  return complete_ && arrow_chunks_.empty();
 }
 
 int64_t SqliteResultImpl::n_rows_fetched() {
-  return nrows_;
+  int64_t n = nrows_;
+  for (size_t i = 0; i < arrow_chunks_.size(); ++i) {
+    n -= arrow_chunks_[i]->array->length;
+  }
+  return n;
 }
 
 // Before the first bind, NA_INTEGER,
@@ -171,13 +185,15 @@ void SqliteResultImpl::bind(const cpp11::list& params) {
   complete_ = false;
   nrows_ = 0;
 
-  // A new execution starts: the error kept from the previous one is dropped,
-  // and its first Arrow chunk decides the types anew
+  // A new execution starts: the error and the Arrow chunks kept from the
+  // previous one are dropped, and its first Arrow chunk decides the types anew
   error_kept_ = false;
   rows_dropped_ = false;
   kept_error_.clear();
   kept_error_code_ = SQLITE_OK;
   arrow_kinds_.clear();
+  arrow_chunks_.clear();
+  ++executions_;
 
   try {
     bool has_params = bind_row();
@@ -208,18 +224,65 @@ cpp11::list SqliteResultImpl::fetch(const int n_max) {
   return peek_first_row();
 }
 
-void SqliteResultImpl::fetch_arrow_chunk(
-  struct ArrowArray* array,
-  struct ArrowSchema* schema,
-  const int64_t n_max,
-  std::vector<ArrowCoercion>& coercions
-) {
+// The chunk is kept until fetch_arrow_chunk_warn() in R has raised
+// the warnings about its values, see result_fetch_arrow_chunk():
+// a warning made an error, as with options(warn = 2), a handler that exits,
+// or a failure to build the warnings leaves the chunk for the next fetch,
+// which returns it whole, whatever `n_max`.
+// Until it is handed out, its rows don't count as fetched,
+// and the result isn't complete.
+void SqliteResultImpl::fetch_arrow_chunk(const int64_t n_max) {
   check_ready();
   claim_fetch_kind(FK_ARROW);
+  if (!arrow_chunks_.empty()) {
+    return;
+  }
+
+  // Allocated before rows are read, so that a failed allocation loses none
+  std::unique_ptr<KeptArrowChunk> chunk(new KeptArrowChunk());
+  arrow_chunks_.reserve(1);
   SqliteArrowChunkSink sink(stmt, n_max, with_alt_types_, arrow_kinds_);
   read_into(sink);
-  sink.append_coercions(coercions);
-  sink.move_to(array, schema);
+  sink.move_to(chunk->array.get(), chunk->schema.get());
+  arrow_chunks_.push_back(std::move(chunk));
+  sink.append_coercions(arrow_chunks_.back()->coercions);
+}
+
+const std::vector<ArrowCoercion>& SqliteResultImpl::arrow_chunk_coercions(
+) const {
+  return arrow_chunks_.front()->coercions;
+}
+
+void SqliteResultImpl::take_arrow_chunk(
+  struct ArrowArray* array,
+  struct ArrowSchema* schema
+) {
+  arrow_chunks_.front()->array.move(array);
+  arrow_chunks_.front()->schema.move(schema);
+  arrow_chunks_.erase(arrow_chunks_.begin());
+}
+
+// A handler of the warnings can fetch again before the chunk comes back,
+// and the chunk that comes back goes before the chunks kept meanwhile.
+// If it binds, the chunk belongs to an earlier execution, and is dropped
+// with the external pointer that holds it.
+void SqliteResultImpl::keep_arrow_chunk(
+  struct ArrowArray* array,
+  struct ArrowSchema* schema,
+  const int64_t execution
+) {
+  if (execution != executions_) {
+    return;
+  }
+  std::unique_ptr<KeptArrowChunk> chunk(new KeptArrowChunk());
+  arrow_chunks_.reserve(arrow_chunks_.size() + 1);
+  chunk->array.reset(array);
+  chunk->schema.reset(schema);
+  arrow_chunks_.insert(arrow_chunks_.begin(), std::move(chunk));
+}
+
+int64_t SqliteResultImpl::executions() const {
+  return executions_;
 }
 
 cpp11::list SqliteResultImpl::get_column_info() {

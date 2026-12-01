@@ -68,6 +68,10 @@ result_fetch_arrow_chunk <- function(res, n) {
   .Call(`_RSQLite_result_fetch_arrow_chunk`, res, n)
 }
 
+result_keep_arrow_chunk <- function(res, chunk, execution) {
+  invisible(.Call(`_RSQLite_result_keep_arrow_chunk`, res, chunk, execution))
+}
+
 result_bind <- function(res, params) {
   invisible(.Call(`_RSQLite_result_bind`, res, params))
 }

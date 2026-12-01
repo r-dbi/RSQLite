@@ -512,6 +512,34 @@ test_that("parameters that don't match fail as with dbBind(), and keep the previ
   dbClearResult(res)
 })
 
+test_that("a column of a type that can't be bound keeps the previous bind, as with dbBind()", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (a, b)")
+  res <- dbSendStatement(con, "INSERT INTO t VALUES ($a, $b)")
+  on.exit(dbClearResult(res), add = TRUE)
+
+  decimal <- nanoarrow::nanoarrow_array_init(
+    nanoarrow::na_struct(list(
+      a = nanoarrow::na_int32(),
+      b = nanoarrow::na_decimal128(10, 2)
+    ))
+  )
+  cases <- list(
+    list(dbBind, list(a = 1:2, b = list(as.raw(1), 1))),
+    list(dbBind, list(a = 1:2, b = c(1i, 2i))),
+    list(bind_arrow_stream, decimal)
+  )
+  for (case in cases) {
+    bind <- case[[1]]
+    bind(res, data.frame(a = 1:2, b = c("x", "y")))
+    expect_error(bind(res, case[[2]]), class = "RSQLite_error_error")
+    expect_true(dbHasCompleted(res))
+    expect_equal(dbGetRowsAffected(res), 2L)
+  }
+  expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 6L)
+})
+
 test_that("a row that fails to bind leaves the result unbound after the rows before it", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()

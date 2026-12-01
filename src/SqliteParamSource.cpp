@@ -46,10 +46,48 @@ std::string SqliteParamSource::bind_error_prefix(
 
 // SqliteListParamSource ///////////////////////////////////////////////////////
 
+namespace {
+
+const char* const list_type_error =
+  "Can only bind lists of raw vectors (or NULL)";
+
+std::string vector_type_error(SEXP value) {
+  return std::string("Don't know how to handle parameter of type ") +
+    Rf_type2char(TYPEOF(value)) + ".";
+}
+
+}  // namespace
+
 SqliteListParamSource::SqliteListParamSource(const cpp11::list& params_)
     : params(params_), i(0), n(0) {
   if (params.size() > 0) {
     n = Rf_xlength(params[0]);
+  }
+  for (R_xlen_t j = 0; j < params.size(); ++j) {
+    check_type(params[j]);
+  }
+}
+
+// The vectors that bind_parameter() can bind:
+// logical, integer, integer64, double, character,
+// and lists of raw vectors or NULL
+void SqliteListParamSource::check_type(SEXP value_) {
+  switch (TYPEOF(value_)) {
+  case LGLSXP:
+  case INTSXP:
+  case REALSXP:
+  case STRSXP:
+    return;
+  case VECSXP:
+    for (R_xlen_t k = 0; k < Rf_xlength(value_); ++k) {
+      const SEXPTYPE type = TYPEOF(VECTOR_ELT(value_, k));
+      if (type != NILSXP && type != RAWSXP) {
+        throw SqliteError(list_type_error, SQLITE_ERROR);
+      }
+    }
+    return;
+  default:
+    throw SqliteError(vector_type_error(value_), SQLITE_ERROR);
   }
 }
 
@@ -128,17 +166,11 @@ void SqliteListParamSource::bind_parameter(
         SQLITE_TRANSIENT
       );
     } else {
-      throw SqliteError(
-        "Can only bind lists of raw vectors (or NULL)",
-        SQLITE_ERROR
-      );
+      // Refused by check_type() already
+      throw SqliteError(list_type_error, SQLITE_ERROR);
     }
   } else {
-    throw SqliteError(
-      std::string("Don't know how to handle parameter of type ") +
-        Rf_type2char(TYPEOF(value_)) + ".",
-      SQLITE_ERROR
-    );
+    throw SqliteError(vector_type_error(value_), SQLITE_ERROR);
   }
 
   check_bind(stmt, pos, row, rc);

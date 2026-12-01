@@ -179,6 +179,8 @@ void SqliteResultImpl::set_interrupt_after_rows(int64_t n) {
 
 void SqliteResultImpl::bind(const cpp11::list& params) {
   check_param_count(params.size());
+  // The source checks the types of the parameters
+  // before the previous bind is dropped, as in bind_arrow()
   start_bind(new SqliteListParamSource(params));
 }
 

@@ -41,7 +41,9 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   `dbHasCompleted()` returns `FALSE`
   and `dbGetRowsAffected()` counts the rows changed since that bind.
   `dbFetch()` then asks for a new bind with "Query needs to be bound before fetching".
-  Input that `dbBind()` refuses before binding, such as the wrong number of parameters, keeps the previous binding.
+  Input that `dbBind()` refuses before binding keeps the previous binding:
+  the wrong number of parameters, or a vector it can't bind, such as a complex one or a list with an element that is neither raw nor `NULL`.
+  Before, the parameter sets before such a list element ran.
   RSQLite 3.54.1 returned `TRUE` and `NA` when the first row failed to bind (#936).
 
 - `sqliteIsTransacting()`, and `sqliteCopyDatabase()` from a disconnected connection,

@@ -6,6 +6,7 @@
 #include <boost/scoped_ptr.hpp>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 
 #include "DbResultImplDecl.h"
 #include "SqliteArrowCoercion.h"
@@ -20,6 +21,13 @@ struct ArrowSchema;
 // and the Arrow streams that read it, see SqliteArrowStream.cpp.
 class DbResult;
 typedef std::shared_ptr<DbResult> DbResultPtr;
+
+// The error of an Arrow fetch of an execution
+// that an interrupt has ended, see SqliteResultImpl::check_interrupt()
+class ArrowFetchInterrupted : public std::runtime_error {
+public:
+  ArrowFetchInterrupted();
+};
 
 // DbResult --------------------------------------------------------------------
 
@@ -83,6 +91,8 @@ public:
     int64_t execution
   );
   int64_t executions() const;
+  // See SqliteResultImpl::check_interrupt()
+  bool arrow_interrupted() const;
   // See SqliteResultImpl::claim_arrow_fetch()
   void claim_arrow_fetch();
   // Fetches into a sink other than a data frame's, see SqliteRowSink.h,

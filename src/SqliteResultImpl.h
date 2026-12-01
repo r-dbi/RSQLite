@@ -143,8 +143,6 @@ public:
   // Whether another statement of the connection is in the middle
   // of reading its rows
   bool other_statement_reading() const;
-  // Whether an Arrow chunk is kept for the next fetch
-  bool has_kept_arrow_chunk() const;
   cpp11::list fetch(const int n_max);
   // Reads at most `n_max` rows, all of them if negative,
   // into a struct array and its schema, see SqliteArrowChunkSink.h,

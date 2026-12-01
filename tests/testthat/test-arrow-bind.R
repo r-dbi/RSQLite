@@ -440,6 +440,22 @@ test_that("a stream of RSQLite on another connection is read as the rows are bou
   expect_identical(dbFetch(res), data.frame(a = 1:3))
   dbClearResult(source)
 
+  # Also with a stream of the result from an earlier execution still alive,
+  # which reads no more
+  arrow_res <- local_second_result(con, "SELECT $a AS a")
+  dbBind(arrow_res, data.frame(a = 1:2))
+  stale <- read_arrow_stream(arrow_res, 1)
+  dbBind(arrow_res, data.frame(a = 5:6))
+  source <- local_arrow_result(source_con, "SELECT a FROM t")
+  bind_arrow_stream(arrow_res, read_arrow_stream(source, 1))
+  expect_equal(dbGetRowCount(source), 1)
+  expect_equal(
+    nanoarrow::convert_array_stream(read_arrow_stream(arrow_res))$a,
+    1:3
+  )
+  expect_error(stale$get_next(), "bound to new parameters")
+  dbClearResult(source)
+
   # Another result of the connection that is reading makes the bind read
   # the stream to its end first, also if the stream doesn't read it
   source <- local_arrow_result(source_con, "SELECT a FROM t")

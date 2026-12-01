@@ -212,10 +212,6 @@ bool SqliteResultImpl::other_statement_reading() const {
   return false;
 }
 
-bool SqliteResultImpl::has_kept_arrow_chunk() const {
-  return !arrow_chunks_.empty();
-}
-
 void SqliteResultImpl::check_param_count(const R_xlen_t n) const {
   if (cache.nparams_ == 0) {
     cpp11::stop("Query does not require parameters.");

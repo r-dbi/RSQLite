@@ -72,7 +72,9 @@ DbResult::DbResult(const DbConnectionPtr& pConn)
       busy_(false),
       r_dropped_(false),
       cleared_(false),
-      n_streams_(0) {
+      n_streams_(0),
+      n_execution_streams_(0),
+      streams_execution_(-1) {
   pConn_->check_connection();
 
   // subclass constructor can throw, the destructor will remove the
@@ -119,7 +121,7 @@ void DbResult::drop_r_share(const bool cleared) {
     impl.reset();
     // A disconnected connection needn't stay open for the streams
     while (n_streams_ > 0) {
-      remove_stream();
+      remove_stream(streams_execution_);
     }
   }
 }
@@ -128,15 +130,25 @@ bool DbResult::cleared() const {
   return cleared_;
 }
 
-void DbResult::add_stream() {
+// Executions only grow:
+// the streams of an earlier one no longer count for the current one
+void DbResult::add_stream(const int64_t execution) {
   ++n_streams_;
+  if (execution != streams_execution_) {
+    streams_execution_ = execution;
+    n_execution_streams_ = 0;
+  }
+  ++n_execution_streams_;
   pConn_->add_stream();
 }
 
 // Once for each add_stream(), or none after the result was cleared
-void DbResult::remove_stream() {
+void DbResult::remove_stream(const int64_t execution) {
   if (n_streams_ > 0) {
     --n_streams_;
+    if (execution == streams_execution_ && n_execution_streams_ > 0) {
+      --n_execution_streams_;
+    }
     pConn_->remove_stream();
   }
 }
@@ -184,14 +196,21 @@ bool DbResult::check_arrow_params(
 // - another statement of the connection that is in the middle of reading
 //   its rows may be what the stream reads;
 //   any open result counts, also one the stream doesn't read;
-// - an Arrow stream that holds this result, or a chunk it keeps,
+// - an Arrow stream of the current execution of this result,
+//   one that hasn't ended, failed or been released,
 //   would fail once the bind starts a new execution,
-//   also with the statement of this result done.
+//   also with the statement of this result done;
+//   a stream of an earlier execution reads no more and doesn't count.
 // Other streams, of other connections or other producers,
 // are read as the rows are bound,
 // also after a bind of this result whose rows weren't all read.
+// A lazy producer that fetches from this result itself fails
+// on the busy guard of the bind instead,
+// and statements that a stream starts on the connection only during the bind
+// aren't seen.
 bool DbResult::must_read_arrow_params_first() const {
-  return n_streams_ > 0 || impl->has_kept_arrow_chunk() ||
+  return (n_execution_streams_ > 0 &&
+          streams_execution_ == impl->executions()) ||
     impl->other_statement_reading();
 }
 

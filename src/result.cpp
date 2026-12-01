@@ -202,9 +202,7 @@ static std::string format_storage_classes(const unsigned classes) {
 // as a list of the vectors `column`, `type`, `kind`, `classes` and `count`
 // with one element for each column and kind; NULL if there are none.
 // Also used by the Arrow stream, see SqliteArrowStream.cpp.
-cpp11::sexp coercions_as_list(
-  const std::vector<ArrowCoercion>& coercions
-) {
+cpp11::sexp coercions_as_list(const std::vector<ArrowCoercion>& coercions) {
   if (coercions.empty()) {
     return R_NilValue;
   }

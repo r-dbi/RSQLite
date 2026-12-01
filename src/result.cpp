@@ -4,7 +4,8 @@
 #include "SqliteRowSink.h"
 #include <memory>
 #include <stdexcept>
-// The external pointers of the nanoarrow package, see result_fetch_arrow_chunk()
+// The external pointers of the nanoarrow package, see
+// result_fetch_arrow_chunk()
 #include <nanoarrow/r.h>
 
 // #include "DbResult.h"

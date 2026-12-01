@@ -170,7 +170,7 @@ void SqliteArrowChunkSink::stop_unsupported(
   const Column& column,
   const int column_type
 ) const {
-  const char* type = column_type == SQLITE_FLOAT ? "real"
+  const char* type = column_type == SQLITE_FLOAT  ? "real"
                      : column_type == SQLITE_TEXT ? "text"
                                                   : "blob";
   throw std::runtime_error(

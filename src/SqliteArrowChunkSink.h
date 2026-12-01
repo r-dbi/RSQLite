@@ -56,7 +56,10 @@ public:
 
 private:
   void start_int64(Column& column);
-  [[noreturn]] void stop_unsupported(const Column& column, int column_type) const;
+  [[noreturn]] void stop_unsupported(
+    const Column& column,
+    int column_type
+  ) const;
 };
 
 #endif  // RSQLITE_SQLITEARROWCHUNKSINK_H

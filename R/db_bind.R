@@ -82,7 +82,7 @@ bind_arrow_stream <- function(res, stream, call = dbi_call(parent.frame())) {
 # Any other stream is returned as it is and read as the rows are bound,
 # also one that wraps a stream of RSQLite, which can't be recognized.
 read_connection_stream <- function(res, stream, schema) {
-  if (!result_arrow_stream_shares_connection(res@ptr, stream)) {
+  if (!result_stream_on_connection(res@ptr, stream)) {
     return(stream)
   }
   arrays <- nanoarrow::collect_array_stream(

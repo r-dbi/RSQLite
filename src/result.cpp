@@ -414,7 +414,7 @@ void result_bind_arrow_stream(
 // that reads a result on the connection of `res`,
 // see read_connection_stream() in R
 [[cpp11::register]]
-bool result_arrow_stream_shares_connection(DbResult* res, SEXP stream) {
+bool result_stream_on_connection(DbResult* res, SEXP stream) {
   const DbResult* source = arrow_stream_result(arrow_stream_from_xptr(stream));
   return source != NULL && source->shares_connection(*res);
 }

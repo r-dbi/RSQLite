@@ -112,6 +112,10 @@ result_check_arrow_params <- function(res, schema_xptr, indexes) {
   .Call(`_RSQLite_result_check_arrow_params`, res, schema_xptr, indexes)
 }
 
+arrow_schema_can_bind <- function(schema_xptr) {
+  .Call(`_RSQLite_arrow_schema_can_bind`, schema_xptr)
+}
+
 result_has_completed <- function(res) {
   .Call(`_RSQLite_result_has_completed`, res)
 }

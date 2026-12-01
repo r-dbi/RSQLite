@@ -212,6 +212,13 @@ extern "C" SEXP _RSQLite_result_check_arrow_params(SEXP res, SEXP schema_xptr, S
   END_CPP11
 }
 // result.cpp
+cpp11::logicals arrow_schema_can_bind(SEXP schema_xptr);
+extern "C" SEXP _RSQLite_arrow_schema_can_bind(SEXP schema_xptr) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(arrow_schema_can_bind(cpp11::as_cpp<cpp11::decay_t<SEXP>>(schema_xptr)));
+  END_CPP11
+}
+// result.cpp
 bool result_has_completed(DbResult* res);
 extern "C" SEXP _RSQLite_result_has_completed(SEXP res) {
   BEGIN_CPP11
@@ -354,6 +361,7 @@ extern "C" SEXP _RSQLite_utf8_valid(SEXP x) {
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
+    {"_RSQLite_arrow_schema_can_bind",             (DL_FUNC) &_RSQLite_arrow_schema_can_bind,             1},
     {"_RSQLite_arrow_stream_error_codes",          (DL_FUNC) &_RSQLite_arrow_stream_error_codes,          0},
     {"_RSQLite_connection_connect",                (DL_FUNC) &_RSQLite_connection_connect,                6},
     {"_RSQLite_connection_copy_database",          (DL_FUNC) &_RSQLite_connection_copy_database,          2},

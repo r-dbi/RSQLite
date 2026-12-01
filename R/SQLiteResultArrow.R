@@ -143,24 +143,66 @@ NULL
 #' It reads the first chunk if no fetch has, as the schema of a stream does,
 #' and the next fetch returns that chunk.
 #'
+#' @section Writing tables:
+#' `dbCreateTableArrow()` creates a table with a column for each field of the Arrow schema of `value`.
+#' The SQLite types of the columns are those that [DBI::dbCreateTable()] gives the columns
+#' of the data frame that nanoarrow converts the schema to,
+#' as DBI's default method does, with `DATE`, `TIME` and `TIMESTAMP` for dates, times and timestamps
+#' with `extended_types = TRUE` in [DBI::dbConnect()].
+#' Unlike there, uint32, int64 and uint64 fields, also as the values of a dictionary,
+#' are `INTEGER` rather than `REAL`,
+#' as `dbBindArrow()` binds their values as integers.
+#'
+#' `dbAppendTableArrow()` inserts the rows of a stream of struct arrays
+#' into the columns of the table that its fields name,
+#' with one prepared `INSERT` that binds the stream as `dbBindArrow()` does,
+#' and returns the number of rows inserted.
+#' A stream with a field of a type that `dbBindArrow()` can't bind, such as a decimal,
+#' is inserted as DBI's default method inserts it:
+#' through the data frame that nanoarrow converts each chunk to, with `dbAppendTable()`.
+#' `dbWriteTableArrow()` creates, overwrites or appends to the table
+#' as [DBI::dbWriteTable()] does for a data frame.
+#'
+#' Each of these methods runs in a savepoint:
+#' if the stream or SQLite fails, also after some rows have been inserted,
+#' the database is left as it was.
+#' DBI's default `dbAppendTableArrow()` appended each chunk on its own,
+#' and kept the chunks before a failure.
+#' While another result of the connection is reading, such as the stream of [DBI::dbReadTableArrow()],
+#' the stream is read to its end first, as for `dbBindArrow()`,
+#' so that a stream of the table that it is appended to inserts only the rows that were there before.
+#' The methods refuse arguments that they don't use, such as `field.types`,
+#' where DBI's default methods ignored most of them.
+#'
 #' @param conn An [SQLiteConnection-class] object.
+#' @param name The name of the table, passed on to [DBI::dbQuoteIdentifier()].
+#' @param value For `dbAppendTableArrow()` and `dbWriteTableArrow()`,
+#'   a `nanoarrow_array_stream` of struct arrays or an object that nanoarrow converts to one,
+#'   such as a data frame;
+#'   for `dbCreateTableArrow()`, also a `nanoarrow_schema`.
+#' @param append,overwrite,temporary For `dbWriteTableArrow()`,
+#'   whether to append to an existing table, to overwrite it, and whether a new table is temporary,
+#'   as for [DBI::dbWriteTable()]; `temporary` also for `dbCreateTableArrow()`.
 #' @param statement A character string containing SQL.
 #' @param params For `dbSendQueryArrow()` and `dbGetQueryArrow()`,
 #'   parameters for the placeholders of `statement`, or `NULL`, see the "Parameters" section;
 #'   for `dbBindArrow()`, a `nanoarrow_array_stream` or an object that nanoarrow converts to one.
 #' @param res,dbObj,object An SQLiteResultArrow object, or an [SQLiteResult-class] object for `dbBindArrow()`.
-#' @param ... Not used.
+#' @param ... Not used; the methods that write tables refuse arguments here.
 #'
 #' @seealso
 #' The corresponding generic functions
 #' [DBI::dbSendQueryArrow()], [DBI::dbFetchArrow()], [DBI::dbFetchArrowChunk()],
-#' [DBI::dbGetQueryArrow()], and [DBI::dbBindArrow()].
+#' [DBI::dbGetQueryArrow()], [DBI::dbBindArrow()],
+#' [DBI::dbCreateTableArrow()], [DBI::dbAppendTableArrow()], and [DBI::dbWriteTableArrow()].
 #'
 #' @return
 #' `dbSendQueryArrow()` returns an object of class SQLiteResultArrow.
 #' `dbFetchArrowChunk()` returns a `nanoarrow_array`.
 #' `dbFetchArrow()` and `dbGetQueryArrow()` return a `nanoarrow_array_stream`.
 #' `dbBindArrow()` returns the result object, invisibly.
+#' `dbCreateTableArrow()` and `dbWriteTableArrow()` return `TRUE`, invisibly.
+#' `dbAppendTableArrow()` returns the number of rows inserted.
 #' `dbIsValid()` returns a logical scalar.
 #' `dbColumnInfo()` returns a data frame with the columns `name` and `type`.
 #' `show()` is called for its side effect of printing and returns `NULL`, invisibly.
@@ -178,6 +220,11 @@ NULL
 #' nrow(as.data.frame(chunk))
 #' dbHasCompleted(res)
 #' dbClearResult(res)
+#'
+#' stream <- dbGetQueryArrow(con, "SELECT mpg, cyl FROM mtcars WHERE cyl = 4")
+#' dbWriteTableArrow(con, "small", stream)
+#' dbAppendTableArrow(con, "small", data.frame(mpg = 30, cyl = 4))
+#' dbGetQuery(con, "SELECT count(*) FROM small")
 #'
 #' @examples
 #' dbDisconnect(con)

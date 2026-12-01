@@ -192,7 +192,7 @@ bool DbResult::check_arrow_params(
 // also after a bind of this result whose rows weren't all read.
 bool DbResult::must_read_arrow_params_first() const {
   return n_streams_ > 0 || impl->has_kept_arrow_chunk() ||
-    impl->other_statement_reading();
+         impl->other_statement_reading();
 }
 
 cpp11::list DbResult::fetch(const int n_max) {

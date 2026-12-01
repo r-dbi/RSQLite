@@ -641,8 +641,8 @@ const char* SqliteArrowColumn::value_text() const {
 // Every step resets that code, but the first row of a chunk was stepped
 // by the previous fetch, and a call on the connection in between
 // may have left SQLITE_NOMEM there.
-// That code is cleared first: sqlite3_exec() with empty SQL resets it to SQLITE_OK
-// without allocating or touching the statement.
+// That code is cleared first: sqlite3_exec() with empty SQL resets it to
+// SQLITE_OK without allocating or touching the statement.
 double SqliteArrowColumn::value_real(const int column_type) const {
   if (column_type != SQLITE_TEXT && column_type != SQLITE_BLOB) {
     return sqlite3_column_double(stmt, j);

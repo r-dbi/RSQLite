@@ -97,8 +97,8 @@
 // also on the last row of a chunk, whose error the next step would only keep.
 // SQLite tells only by the error code of the connection
 // that reading text or a blob as a real ran out of memory;
-// an out-of-memory code that a call on the connection left since the previous fetch
-// is cleared before the reading.
+// an out-of-memory code that a call on the connection left since the previous
+// fetch is cleared before the reading.
 class SqliteArrowColumn {
   sqlite3_stmt* stmt;
   int j;

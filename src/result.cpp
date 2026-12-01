@@ -735,6 +735,70 @@ cpp11::logicals arrow_schema_can_bind(SEXP schema_xptr) {
   return out;
 }
 
+// The first value beyond INT64_MAX in the uint64 child `column`, 0-based,
+// of the struct array `array_xptr` of the type `schema_xptr`,
+// as a list of its row, 1-based, and the value as a string, or NULL.
+// The fallback of dbAppendTableArrow() in R converts uint64 to integer64,
+// where such a value would wrap or become NA, and refuses it instead,
+// as SqliteArrowParamSource::bind_parameter() refuses it.
+// Unlike there, a null row of the struct array is checked too:
+// the fallback binds the values of the children for it.
+[[cpp11::register]]
+SEXP arrow_uint64_beyond_int64(SEXP array_xptr, SEXP schema_xptr, int column) {
+  const struct ArrowSchema* schema = arrow_schema_from_xptr(schema_xptr);
+  struct ArrowArray* array = NULL;
+  if (TYPEOF(array_xptr) == EXTPTRSXP &&
+      Rf_inherits(array_xptr, "nanoarrow_array")) {
+    array = static_cast<struct ArrowArray*>(R_ExternalPtrAddr(array_xptr));
+  }
+  if (array == NULL || array->release == NULL) {
+    cpp11::stop("`array` must be a nanoarrow_array.");
+  }
+  int64_t found_row = -1;
+  uint64_t found_value = 0;
+  with_sqlite_errors([&] {
+    struct ArrowError error;
+    ArrowErrorInit(&error);
+    nanoarrow::UniqueArrayView view;
+    check_arrow(
+      ArrowArrayViewInitFromSchema(view.get(), schema, &error),
+      "Can't read the schema of the Arrow parameters",
+      &error
+    );
+    check_arrow(
+      ArrowArrayViewSetArray(view.get(), array, &error),
+      "Can't read the Arrow parameters",
+      &error
+    );
+    if (column < 0 || column >= view->n_children ||
+        view->children[column]->storage_type != NANOARROW_TYPE_UINT64) {
+      throw std::runtime_error("Internal error: not a uint64 column.");
+    }
+    const struct ArrowArrayView* values = view->children[column];
+    for (int64_t row = 0; row < view->length; ++row) {
+      // The offset of the struct array applies to its children,
+      // whose views add only their own offsets
+      const int64_t i = view->offset + row;
+      if (ArrowArrayViewIsNull(values, i)) {
+        continue;
+      }
+      const uint64_t value = ArrowArrayViewGetUIntUnsafe(values, i);
+      if (value > static_cast<uint64_t>(INT64_MAX)) {
+        found_row = row;
+        found_value = value;
+        return;
+      }
+    }
+  });
+  if (found_row < 0) {
+    return R_NilValue;
+  }
+  return cpp11::writable::list({
+    cpp11::as_sexp(static_cast<double>(found_row + 1)),
+    cpp11::as_sexp(std::to_string(found_value))
+  });
+}
+
 // Held for the whole call, as every call that uses the statement is,
 // so that they fail at once while another thread reads an Arrow stream
 // of the result, see DbResult::Hold, as the other calls do

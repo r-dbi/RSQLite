@@ -125,12 +125,7 @@ with_savepoint <- function(conn, method, code) {
       if (began) {
         failure <- abandon_savepoint(conn, name, in_transaction)
         if (!is.null(failure)) {
-          e$rollback_error <- failure
-          e$message <- paste0(
-            conditionMessage(e),
-            "\nRolling back savepoint ", name, " failed too: ",
-            conditionMessage(failure)
-          )
+          e <- attach_rollback_error(e, failure, name)
         }
       }
       stop(e)
@@ -157,4 +152,26 @@ abandon_savepoint <- function(conn, name, in_transaction) {
     },
     error = function(e) e
   )
+}
+
+# The error `e` with the error `failure` of the rollback of the savepoint `name`
+# as the field `rollback_error` and a line of its message:
+# a bullet of the body of an rlang error, which formats its message from it,
+# and a line appended to the message of any other error
+attach_rollback_error <- function(e, failure, name) {
+  e$rollback_error <- failure
+  line <- paste0(
+    "Rolling back savepoint ", name, " failed too: ", conditionMessage(failure)
+  )
+  if (!inherits(e, "rlang_error")) {
+    e$message <- paste0(conditionMessage(e), "\n", line)
+    return(e)
+  }
+  body <- e$body
+  if (is.function(body)) {
+    e$body <- function(cnd, ...) c(body(cnd, ...), x = line)
+  } else {
+    e$body <- c(body, x = line)
+  }
+  e
 }

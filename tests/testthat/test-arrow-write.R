@@ -628,3 +628,118 @@ test_that("a failed rollback is attached to the original error, also under warn 
   expect_identical(conditionMessage(cnd$rollback_error), "injected failure")
   dbRollback(con)
 })
+
+test_that("the fallback refuses every uint64 beyond int64, also 2^63, and passes NULLs", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (d, u)")
+  decimal <- function(n) {
+    nanoarrow::as_nanoarrow_array(rep(1.5, n), schema = nanoarrow::na_decimal128(10, 2))
+  }
+  max_int64 <- "9223372036854775807"
+  cases <- list(
+    list(c(2^63), "9223372036854775808", 1),
+    list(c(NA, 1, 2^63 + 4096), "9223372036854779904", 3),
+    list(c(NA, 2^64 - 1), "18446744073709551615", 2),
+    list(c(NA, 2^63 - 1024, NA, 2^63), "9223372036854775808", 4)
+  )
+  for (case in cases) {
+    # 2^64 - 1 and 2^63 - 1 aren't doubles: written from the bits
+    values <- case[[1]]
+    u64 <- arrow_int_array(values, nanoarrow::na_uint64(), 8)
+    if (any(values == 2^64 - 1, na.rm = TRUE)) {
+      bytes <- as.raw(u64$buffers[[2]])
+      bytes[9:16] <- as.raw(0xff)
+      u64 <- nanoarrow::nanoarrow_array_modify(u64, list(buffers = list(u64$buffers[[1]], bytes)))
+    }
+    expect_error(
+      dbAppendTableArrow(con, "t", arrow_struct(d = decimal(length(values)), u = u64)),
+      paste0(
+        "Can't bind parameter 2 in row ", case[[3]], ": the value ", case[[2]],
+        " is beyond the range of a signed 64-bit integer."
+      ),
+      fixed = TRUE,
+      class = "RSQLite_error_error"
+    )
+  }
+  expect_identical(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 0L)
+
+  # INT64_MAX and NULLs pass, written from the bits of 2^63 - 1
+  u64 <- arrow_int_array(c(NA, 0, 0, NA), nanoarrow::na_uint64(), 8)
+  bytes <- as.raw(u64$buffers[[2]])
+  bytes[9:16] <- as.raw(c(rep(0xff, 7), 0x7f))
+  u64 <- nanoarrow::nanoarrow_array_modify(u64, list(buffers = list(u64$buffers[[1]], bytes)))
+  expect_identical(
+    dbAppendTableArrow(con, "t", arrow_struct(d = decimal(4), u = u64)),
+    4L
+  )
+  expect_identical(
+    dbGetQuery(con, "SELECT CAST(u AS TEXT) AS u FROM t")$u,
+    c(NA, max_int64, "0", NA)
+  )
+
+  # A slice: only the rows in it count, and the rows number from its start
+  dbExecute(con, "DELETE FROM t")
+  u64 <- arrow_int_array(c(2^63, 1, 2, 2^63 + 2048), nanoarrow::na_uint64(), 8)
+  sliced <- nanoarrow::nanoarrow_array_modify(
+    arrow_struct(d = decimal(4), u = u64),
+    list(offset = 1, length = 2)
+  )
+  expect_identical(dbAppendTableArrow(con, "t", sliced), 2L)
+  expect_identical(dbGetQuery(con, "SELECT CAST(u AS TEXT) AS u FROM t")$u, c("1", "2"))
+  sliced <- nanoarrow::nanoarrow_array_modify(
+    arrow_struct(d = decimal(4), u = u64),
+    list(offset = 1, length = 3)
+  )
+  expect_error(
+    dbAppendTableArrow(con, "t", sliced),
+    "Can't bind parameter 2 in row 3: the value 9223372036854777856 is beyond",
+    fixed = TRUE
+  )
+  expect_identical(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 2L)
+})
+
+test_that("a failed rollback shows in the message of an rlang error", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbWriteTableArrow(con, "t", data.frame(a = 1L))
+  local_mocked_bindings(rollback_savepoint = function(...) stop("injected failure"))
+  dbBegin(con)
+  cnd <- expect_error(dbWriteTableArrow(con, "t", data.frame(a = 2L)), "exists in database")
+  expect_s3_class(cnd, "rlang_error")
+  expect_match(conditionMessage(cnd), "failed too: injected failure")
+  dbRollback(con)
+
+  # Also with a body that is a function, and for other errors
+  cnd <- attach_rollback_error(
+    rlang::error_cnd(message = "head", body = function(cnd, ...) c(i = "detail")),
+    simpleError("injected"),
+    "sp"
+  )
+  expect_match(conditionMessage(cnd), "head")
+  expect_match(conditionMessage(cnd), "detail")
+  expect_match(conditionMessage(cnd), "Rolling back savepoint sp failed too: injected")
+  cnd <- attach_rollback_error(simpleError("plain"), simpleError("injected"), "sp")
+  expect_identical(
+    conditionMessage(cnd),
+    "plain\nRolling back savepoint sp failed too: injected"
+  )
+})
+
+test_that("an interrupt during the write rolls back on exit", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbWriteTable(con, "t", data.frame(a = 1L))
+  # The body writes a row, then is interrupted
+  local_mocked_bindings(insert_arrow_stream = function(conn, ...) {
+    dbExecute(conn, "INSERT INTO t VALUES (2)")
+    rlang::interrupt()
+  })
+  out <- tryCatch(
+    dbAppendTableArrow(con, "t", data.frame(a = 3L)),
+    interrupt = function(cnd) "interrupted"
+  )
+  expect_identical(out, "interrupted")
+  expect_false(sqliteIsTransacting(con))
+  expect_identical(dbReadTable(con, "t"), data.frame(a = 1L))
+})

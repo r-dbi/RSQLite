@@ -120,6 +120,10 @@ arrow_schema_can_bind <- function(schema_xptr) {
   .Call(`_RSQLite_arrow_schema_can_bind`, schema_xptr)
 }
 
+arrow_uint64_beyond_int64 <- function(array_xptr, schema_xptr, column) {
+  .Call(`_RSQLite_arrow_uint64_beyond_int64`, array_xptr, schema_xptr, column)
+}
+
 result_has_completed <- function(res) {
   .Call(`_RSQLite_result_has_completed`, res)
 }

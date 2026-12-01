@@ -63,8 +63,8 @@ insert_arrow_stream <- function(conn, sql, stream, schema, call) {
   rows <- 0L
   sets <- 0
   while (!is.null(chunk <- stream$get_next())) {
-    params <- unname(as.list(nanoarrow::convert_array(chunk, ptype)))
-    check_uint64_params(params, which(is_uint64), sets, call)
+    check_uint64_params(chunk, schema, which(is_uint64), sets, call)
+    params <- convert_arrow_columns(chunk, ptype)
     sets <- sets + chunk$length
     db_bind(res, factor_to_string(params), allow_named_superset = FALSE, call = call)
     rows <- rows + dbGetRowsAffected(res)
@@ -73,38 +73,37 @@ insert_arrow_stream <- function(conn, sql, stream, schema, call) {
 }
 
 # Fails as the Arrow bind fails for a uint64 value beyond the range of int64,
-# for the columns `columns` of the parameters `params` of a chunk
-# whose first row is the parameter set `sets` + 1:
-# converted to integer64, such a value wraps to a negative number.
-check_uint64_params <- function(params, columns, sets, call) {
+# for the columns `columns` of `chunk`, a struct array of the type `schema`,
+# whose first row is the parameter set `sets` + 1.
+# Checked on the array, before the conversion to integer64,
+# where such a value wraps, or becomes NA for 2^63.
+check_uint64_params <- function(chunk, schema, columns, sets, call) {
   for (k in columns) {
-    wrapped <- which(params[[k]] < 0)
-    if (length(wrapped) > 0L) {
-      row <- wrapped[[1]]
-      # 2^63 plus the value's remainder below 2^63, which fits into int64
-      below <- params[[k]][[row]] + bit64::as.integer64("9223372036854775807") + 1L
+    found <- arrow_uint64_beyond_int64(chunk, schema, k - 1L)
+    if (!is.null(found)) {
       message <- paste0(
-        "Can't bind parameter ", k, " in row ", sprintf("%.0f", sets + row),
-        ": the value ", add_decimal_strings("9223372036854775808", as.character(below)),
-        " is beyond the range of a signed 64-bit integer."
+        "Can't bind parameter ", k, " in row ", sprintf("%.0f", sets + found[[1]]),
+        ": the value ", found[[2]], " is beyond the range of a signed 64-bit integer."
       )
       rethrow(signal_sqlite_error(message, 1L), call = call)
     }
   }
 }
 
-# The sum of the non-negative whole numbers given as the decimal strings `a` and `b`
-add_decimal_strings <- function(a, b) {
-  width <- max(nchar(a), nchar(b))
-  digits <- function(x) {
-    rev(as.integer(strsplit(paste0(strrep("0", width - nchar(x)), x), "")[[1]]))
-  }
-  sum <- digits(a) + digits(b)
-  carry <- 0L
-  for (i in seq_along(sum)) {
-    sum[[i]] <- sum[[i]] + carry
-    carry <- sum[[i]] %/% 10L
-    sum[[i]] <- sum[[i]] %% 10L
-  }
-  paste(rev(c(sum, if (carry > 0L) carry)), collapse = "")
+# The columns of `chunk`, a struct array, converted to the columns of `ptype`,
+# as an unnamed list.
+# Each column on its own, sliced as the struct array is:
+# nanoarrow 0.9.0 doesn't apply the offset and length of a struct array
+# to its children when it converts the struct array.
+convert_arrow_columns <- function(chunk, ptype) {
+  lapply(seq_along(chunk$children), function(k) {
+    column <- chunk$children[[k]]
+    if (chunk$offset != 0 || column$length != chunk$length) {
+      column <- nanoarrow::nanoarrow_array_modify(
+        column,
+        list(offset = column$offset + chunk$offset, length = chunk$length)
+      )
+    }
+    nanoarrow::convert_array(column, ptype[[k]])
+  })
 }

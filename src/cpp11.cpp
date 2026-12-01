@@ -226,6 +226,13 @@ extern "C" SEXP _RSQLite_arrow_schema_can_bind(SEXP schema_xptr) {
   END_CPP11
 }
 // result.cpp
+SEXP arrow_uint64_beyond_int64(SEXP array_xptr, SEXP schema_xptr, int column);
+extern "C" SEXP _RSQLite_arrow_uint64_beyond_int64(SEXP array_xptr, SEXP schema_xptr, SEXP column) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(arrow_uint64_beyond_int64(cpp11::as_cpp<cpp11::decay_t<SEXP>>(array_xptr), cpp11::as_cpp<cpp11::decay_t<SEXP>>(schema_xptr), cpp11::as_cpp<cpp11::decay_t<int>>(column)));
+  END_CPP11
+}
+// result.cpp
 bool result_has_completed(DbResult* res);
 extern "C" SEXP _RSQLite_result_has_completed(SEXP res) {
   BEGIN_CPP11
@@ -370,6 +377,7 @@ extern "C" {
 static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_arrow_schema_can_bind",             (DL_FUNC) &_RSQLite_arrow_schema_can_bind,             1},
     {"_RSQLite_arrow_stream_error_codes",          (DL_FUNC) &_RSQLite_arrow_stream_error_codes,          0},
+    {"_RSQLite_arrow_uint64_beyond_int64",         (DL_FUNC) &_RSQLite_arrow_uint64_beyond_int64,         3},
     {"_RSQLite_connection_connect",                (DL_FUNC) &_RSQLite_connection_connect,                6},
     {"_RSQLite_connection_copy_database",          (DL_FUNC) &_RSQLite_connection_copy_database,          2},
     {"_RSQLite_connection_import_file",            (DL_FUNC) &_RSQLite_connection_import_file,            6},

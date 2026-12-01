@@ -101,6 +101,8 @@ NULL
 #' it must request these types for the columns it names.
 #' While a stream of the execution exists before that,
 #' it must request the types that the stream reads with, for every column.
+#' A stream that is dropped without being released counts until the garbage collector releases it,
+#' so release unused streams with `stream$release()` before requesting other types.
 #' A refused schema leaves the result and its requested types as they were.
 #'
 #' @section Chunks and streams:

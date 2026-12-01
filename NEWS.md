@@ -63,7 +63,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 - `dbExecute()` runs every parameter set of a statement that writes and returns rows,
   such as `INSERT ... RETURNING` or `UPDATE ... RETURNING`, and raises an error from any of them.
   Before, it ran only the first parameter set.
-  `dbExecute()` and `dbGetRowsAffected()` count the changed rows also for such a statement, where they returned 0 (#946).
+  `dbExecute()` and `dbGetRowsAffected()` count the changed rows also for such a statement, where they returned 0 (#946, #948).
   `dbSendStatement()` and `dbBind()` run it to the end and drop its rows, so `dbFetch()` returns zero rows;
   `dbGetQuery()` and `dbSendQuery()` still return the rows, as `dbSendStatement()` does for a read-only statement.
   An SQLite error in `dbExecute()` names `dbSendStatement()` as its call instead of `dbSendQuery()`.

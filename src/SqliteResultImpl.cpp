@@ -171,11 +171,13 @@ void SqliteResultImpl::bind(const cpp11::list& params) {
   complete_ = false;
   nrows_ = 0;
 
-  // A new execution starts: the error kept from the previous one is dropped
+  // A new execution starts: the error kept from the previous one is dropped,
+  // and its first Arrow chunk decides the types anew
   error_kept_ = false;
   rows_dropped_ = false;
   kept_error_.clear();
   kept_error_code_ = SQLITE_OK;
+  arrow_kinds_.clear();
 
   try {
     bool has_params = bind_row();
@@ -213,7 +215,7 @@ void SqliteResultImpl::fetch_arrow_chunk(
 ) {
   check_ready();
   claim_fetch_kind(FK_ARROW);
-  SqliteArrowChunkSink sink(stmt, n_max);
+  SqliteArrowChunkSink sink(stmt, n_max, arrow_kinds_);
   read_into(sink);
   sink.move_to(array, schema);
 }

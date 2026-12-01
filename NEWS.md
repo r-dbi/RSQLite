@@ -43,10 +43,10 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   `dbFetch()` then asks for a new bind with "Query needs to be bound before fetching".
   Input that `dbBind()` refuses before binding keeps the previous binding:
   the wrong number of parameters, or a vector it can't bind, such as a complex one or a list with an element that is neither raw nor `NULL`.
-  Before, the parameter sets before such a list element ran.
-  In `dbGetQuery()`, such an element in a later row now fails in `dbBind()`, which the error names, and the error carries no `rows`.
-  A zero-length vector of such a type, such as `raw(0)` or `complex(0)`, is refused too instead of binding zero rows (#976).
   RSQLite 3.54.1 returned `TRUE` and `NA` when the first row failed to bind (#936).
+  A list element it can't bind no longer runs the parameter sets before it.
+  In `dbGetQuery()`, the error of such an element in a later row now has the call `dbBind()` and carries no `rows`.
+  A zero-length vector it can't bind, such as `raw(0)` or `complex(0)`, is refused too instead of binding zero rows (#976).
 
 - `sqliteIsTransacting()`, and `sqliteCopyDatabase()` from a disconnected connection,
   fail with "Invalid or closed connection" instead of crashing R (#939, #942).

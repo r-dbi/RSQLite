@@ -21,6 +21,33 @@ test_that("accessing cleared result throws error", {
   expect_error(dbGetInfo(res), "closed")
 })
 
+test_that("internal result functions refuse a pointer that isn't a result's", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con))
+
+  # Before #876, these read a connection's memory as a result's,
+  # and some crashed R
+  expect_error(result_fetch(con@ptr, 1L), "Invalid result set")
+  expect_error(result_has_completed(con@ptr), "Invalid result set")
+  expect_error(result_get_placeholder_names(con@ptr), "Invalid result set")
+  expect_error(result_valid(con@ptr), "Invalid result set")
+  expect_error(result_release(con@ptr), "Invalid result set")
+  expect_true(dbIsValid(con))
+
+  res <- dbSendQuery(con, "SELECT 1")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+  expect_true(result_valid(res@ptr))
+
+  # A result saved and restored holds NULL but still is a result
+  path <- tempfile(fileext = ".rds")
+  on.exit(unlink(path), add = TRUE)
+  saveRDS(res, path)
+  restored <- readRDS(path)
+  expect_false(dbIsValid(restored))
+  expect_error(dbFetch(restored), "Invalid result set")
+  expect_error(result_get_placeholder_names(restored@ptr), "Invalid result set")
+})
+
 # A handler that frees a result while its fetch or bind runs crashes R
 # if the guard fails, so these tests run the handler in another session.
 

@@ -19,11 +19,14 @@ cpp11::external_pointer<DbResult> result_create(
 ) {
   (*con)->check_connection();
   DbResult* res = SqliteResult::create_and_send_query(*con, sql);
-  return cpp11::external_pointer<DbResult>(res, true);
+  cpp11::external_pointer<DbResult> res_(res, true);
+  R_SetExternalPtrTag(res_, result_tag());
+  return res_;
 }
 
 [[cpp11::register]]
 void result_release(cpp11::external_pointer<DbResult> res) {
+  check_result_tag(res);
   DbResult* ptr = res.get();
   if (ptr != NULL && ptr->busy()) {
     // Freeing it would pull the statement from under the running fetch.
@@ -40,6 +43,7 @@ void result_release(cpp11::external_pointer<DbResult> res) {
 
 [[cpp11::register]]
 bool result_valid(cpp11::external_pointer<DbResult> res_) {
+  check_result_tag(res_);
   DbResult* res = res_.get();
   return res != NULL && res->is_active();
 }

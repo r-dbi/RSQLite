@@ -80,6 +80,9 @@ cpp11::external_pointer<DbResultPtr> result_create(
 
 [[cpp11::register]]
 void result_release(cpp11::external_pointer<DbResultPtr> res) {
+  // Streams released on another thread drop their shares of results first,
+  // as of this one, as their release() would have on R's main thread
+  release_deferred_arrow_streams();
   DbResultPtr* ptr = res.get();
   // Already cleared, also without the tag, as with new("SQLiteResult")
   // or a result saved by an RSQLite that didn't tag its results

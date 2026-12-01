@@ -107,15 +107,28 @@ sqlite3_stmt* SqliteResultImpl::prepare(sqlite3* conn, const std::string& sql) {
 
   const char* tail = NULL;
 
-  int rc = sqlite3_prepare_v2(
-    conn,
-    sql.c_str(),
-    (int)std::min(sql.size() + 1, (size_t)INT_MAX),
-    &stmt,
-    &tail
-  );
-  if (rc != SQLITE_OK) {
-    raise_sqlite_exception(conn, rc);
+  std::unique_ptr<SqliteError> error;
+  {
+    // See ConnectionMutex
+    ConnectionMutex lock(conn);
+    int rc = sqlite3_prepare_v2(
+      conn,
+      sql.c_str(),
+      (int)std::min(sql.size() + 1, (size_t)INT_MAX),
+      &stmt,
+      &tail
+    );
+    if (rc != SQLITE_OK) {
+      error.reset(new SqliteError(
+        SqliteError::from_connection(sqlite3_errmsg(conn), conn, rc)
+      ));
+    }
+  }
+  // Preparing may wait for a lock, see continue_busy_unwind():
+  // with SQLITE_BUSY, which leaves no statement
+  continue_busy_unwind();
+  if (error) {
+    throw *error;
   }
   if (tail) {
     while (isspace(*tail)) {
@@ -373,6 +386,12 @@ void SqliteResultImpl::keep_arrow_chunk(
 
 int64_t SqliteResultImpl::executions() const {
   return executions_;
+}
+
+void SqliteResultImpl::read_params_to_end() {
+  if (params_) {
+    params_->read_to_end();
+  }
 }
 
 // Neither with an SQLite built without its mutexes
@@ -890,35 +909,26 @@ void SqliteResultImpl::read_ahead() {
   }
 }
 
-namespace {
-
-// Holds the mutex of a connection, if any, see SqliteResultImpl::step_run()
-class ConnectionMutex {
-  sqlite3_mutex* mutex_;
-
-public:
-  explicit ConnectionMutex(sqlite3* conn) : mutex_(sqlite3_db_mutex(conn)) {
-    sqlite3_mutex_enter(mutex_);
-  }
-  ~ConnectionMutex() {
-    sqlite3_mutex_leave(mutex_);
-  }
-};
-
-}  // namespace
 
 // The connection's mutex is held from the step until its error is read,
-// so that a call on the connection on another thread doesn't replace it,
-// as while an Arrow stream is read there, see SqliteArrowStream.cpp.
-// SQLite's mutex is recursive: the step takes it again.
+// see ConnectionMutex.
+// A jump out of an R busy handler goes on once the step has returned,
+// see continue_busy_unwind().
 bool SqliteResultImpl::step_run() {
   int rc;
+  std::unique_ptr<SqliteError> error;
   {
     ConnectionMutex lock(conn);
     rc = sqlite3_step(stmt);
     if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
-      throw SqliteError::from_connection(sqlite3_errmsg(conn), conn, rc);
+      error.reset(new SqliteError(
+        SqliteError::from_connection(sqlite3_errmsg(conn), conn, rc)
+      ));
     }
+  }
+  continue_busy_unwind();
+  if (error) {
+    throw *error;
   }
 
   // On a row, or done

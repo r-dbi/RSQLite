@@ -6,6 +6,13 @@
 #include <R_ext/Visibility.h>
 
 // SqliteArrowStream.cpp
+int result_deferred_shares();
+extern "C" SEXP _RSQLite_result_deferred_shares() {
+  BEGIN_CPP11
+    return cpp11::as_sexp(result_deferred_shares());
+  END_CPP11
+}
+// SqliteArrowStream.cpp
 cpp11::integers arrow_stream_error_codes();
 extern "C" SEXP _RSQLite_arrow_stream_error_codes() {
   BEGIN_CPP11
@@ -137,10 +144,10 @@ extern "C" SEXP _RSQLite_result_take_thread_coercions(SEXP res) {
   END_CPP11
 }
 // result.cpp
-SEXP result_fetch_arrow_chunk(SEXP res, const int n, SEXP schema_xptr);
-extern "C" SEXP _RSQLite_result_fetch_arrow_chunk(SEXP res, SEXP n, SEXP schema_xptr) {
+SEXP result_fetch_arrow_chunk(SEXP res, const int n, SEXP requested_schema);
+extern "C" SEXP _RSQLite_result_fetch_arrow_chunk(SEXP res, SEXP n, SEXP requested_schema) {
   BEGIN_CPP11
-    return cpp11::as_sexp(result_fetch_arrow_chunk(cpp11::as_cpp<cpp11::decay_t<SEXP>>(res), cpp11::as_cpp<cpp11::decay_t<const int>>(n), cpp11::as_cpp<cpp11::decay_t<SEXP>>(schema_xptr)));
+    return cpp11::as_sexp(result_fetch_arrow_chunk(cpp11::as_cpp<cpp11::decay_t<SEXP>>(res), cpp11::as_cpp<cpp11::decay_t<const int>>(n), cpp11::as_cpp<cpp11::decay_t<SEXP>>(requested_schema)));
   END_CPP11
 }
 // result.cpp
@@ -343,6 +350,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_result_column_info",                (DL_FUNC) &_RSQLite_result_column_info,                1},
     {"_RSQLite_result_create",                     (DL_FUNC) &_RSQLite_result_create,                     3},
     {"_RSQLite_result_create_arrow_stream",        (DL_FUNC) &_RSQLite_result_create_arrow_stream,        3},
+    {"_RSQLite_result_deferred_shares",            (DL_FUNC) &_RSQLite_result_deferred_shares,            0},
     {"_RSQLite_result_fetch",                      (DL_FUNC) &_RSQLite_result_fetch,                      2},
     {"_RSQLite_result_fetch_arrow_chunk",          (DL_FUNC) &_RSQLite_result_fetch_arrow_chunk,          3},
     {"_RSQLite_result_fetch_declining",            (DL_FUNC) &_RSQLite_result_fetch_declining,            2},
@@ -371,11 +379,13 @@ static const R_CallMethodDef CallEntries[] = {
 };
 }
 
+void init_busy_unwind(DllInfo* dll);
 void init_main_thread(DllInfo* dll);
 
 extern "C" attribute_visible void R_init_RSQLite(DllInfo* dll){
   R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);
+  init_busy_unwind(dll);
   init_main_thread(dll);
   R_forceSymbols(dll, TRUE);
 }

@@ -68,6 +68,9 @@ cpp11::external_pointer<DbResultPtr> result_create(
   std::string sql,
   bool is_statement
 ) {
+  // A query may need the locks of statements that streams dropped
+  // on another thread, see release_deferred_arrow_streams()
+  release_deferred_arrow_streams();
   return with_sqlite_errors([&]() -> SEXP {
     (*con)->check_connection();
     // Owned here until the finalizer is registered:
@@ -421,7 +424,7 @@ SEXP result_take_thread_coercions(SEXP res) {
 
 // At most `n` rows, all of them for -1, as a nanoarrow_array of a struct type,
 // see SqliteArrowChunkSink.h, in the element `chunk` of a list,
-// with the column types that `schema_xptr` requests unless it is NULL,
+// with the column types that `requested_schema` requests unless it is NULL,
 // see requested_arrow_kinds(),
 // the values that the column types changed in its element `coercions`,
 // see coercions_as_list(),
@@ -433,12 +436,12 @@ SEXP result_take_thread_coercions(SEXP res) {
 // Internal for now: no DBI method calls it yet.
 // Its SQLite error has no `rows` field, see SqliteArrowChunkSink.h.
 [[cpp11::register]]
-SEXP result_fetch_arrow_chunk(SEXP res, const int n, SEXP schema_xptr) {
+SEXP result_fetch_arrow_chunk(SEXP res, const int n, SEXP requested_schema) {
   if (n == 0 || n < -1) {
     cpp11::stop("`n` must be positive, or -1 for all rows.");
   }
   std::vector<ARROW_KIND> kinds;
-  const bool requested = requested_arrow_kinds(schema_xptr, kinds);
+  const bool requested = requested_arrow_kinds(requested_schema, kinds);
   // A share of the result, which keeps it alive while R allocates below:
   // a finalizer that R runs then may clear it
   check_result_tag(res);
@@ -450,19 +453,22 @@ SEXP result_fetch_arrow_chunk(SEXP res, const int n, SEXP schema_xptr) {
   // while the share of the result is dropped, which may free the result
   cpp11::sexp out_sexp;
   const DbResultPtr result = *ptr;
-  // Until the chunk is taken, see DbResult::Hold
-  DbResult::Hold hold(*result);
-  with_sqlite_errors([&] {
-    result->fetch_arrow_chunk(n, requested ? &kinds : NULL);
-  });
-
   // Taken from the result before R allocates, as a finalizer may also fetch,
-  // and owned here until it moves to the external pointers
-  const int64_t execution = result->executions();
+  // and owned here until it moves to the external pointers.
+  // The result is held until the chunk is taken, see DbResult::Hold,
+  // not while R allocates.
+  int64_t execution;
   nanoarrow::UniqueArray array;
   nanoarrow::UniqueSchema schema;
   std::vector<ArrowCoercion> coercions;
-  result->take_arrow_chunk(array.get(), schema.get(), coercions);
+  {
+    DbResult::Hold hold(*result);
+    with_sqlite_errors([&] {
+      result->fetch_arrow_chunk(n, requested ? &kinds : NULL);
+    });
+    execution = result->executions();
+    result->take_arrow_chunk(array.get(), schema.get(), coercions);
+  }
   try {
     cpp11::sexp array_xptr(
       arrow_owning_xptr<struct ArrowArray>("nanoarrow_array")
@@ -492,8 +498,10 @@ SEXP result_fetch_arrow_chunk(SEXP res, const int n, SEXP schema_xptr) {
     // A failed allocation hands the chunk back to the result,
     // with the values to report, for the next fetch.
     // Through no R API: the R error may still be unwinding.
-    // If that fails too, the chunk is released here.
+    // If that fails too, or another thread holds the result,
+    // the chunk is released here.
     try {
+      DbResult::Hold hold(*result);
       result->keep_arrow_chunk(array.get(), schema.get(), coercions, execution);
     } catch (...) {}
     throw;
@@ -563,7 +571,6 @@ SEXP result_create_arrow_stream(SEXP res, const int n, SEXP schema_xptr) {
   cpp11::sexp stream_xptr(
     arrow_owning_xptr<struct ArrowArrayStream>("nanoarrow_array_stream")
   );
-  DbResult::Hold hold(**ptr);
   init_arrow_stream(
     static_cast<struct ArrowArrayStream*>(R_ExternalPtrAddr(stream_xptr)),
     *ptr,
@@ -655,7 +662,8 @@ cpp11::list result_column_info(DbResult* res) {
 
 [[cpp11::register]]
 cpp11::strings result_get_placeholder_names(SqliteResult* res) {
-  DbResult::Hold hold(*res);
+  // R allocates, see DbResult::Hold
+  DbResult::Hold hold(*res, true);
   return res->get_placeholder_names();
 }
 

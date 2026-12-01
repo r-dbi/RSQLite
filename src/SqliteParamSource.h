@@ -44,6 +44,10 @@ public:
   // to R's main thread then, see SqliteResultImpl::step_done()
   virtual bool next_row_calls_r() const = 0;
 
+  // Reads the rest of the sets that need R, so that a read of an Arrow stream
+  // of the result on another thread can bind them, see SqliteArrowStream.cpp
+  virtual void read_to_end() {}
+
 protected:
   // Checks SQLite's result code for binding a value,
   // the one at the 1-based position pos of the 0-based parameter set row:
@@ -122,6 +126,13 @@ class SqliteArrowParamSource : public SqliteParamSource {
   int64_t sets;
   // Set once the stream has ended, see next_array()
   bool ended;
+  // The arrays that read_to_end() read, which next_array() takes first
+  std::vector<nanoarrow::UniqueArray> read_arrays;
+  size_t next_read_array;
+  // Set by read_to_end() once the stream is read to its end or has failed,
+  // with the error of its failure, if any
+  bool read_all;
+  std::string read_error;
 
 public:
   SqliteArrowParamSource(
@@ -142,9 +153,12 @@ public:
 public:
   virtual bool bind_next_row(sqlite3_stmt* stmt);
   // When the next set needs the next array of the stream,
-  // also to tell that the stream has ended:
+  // also to tell that the stream has ended, unless read_to_end() read it:
   // a stream may be implemented in R, so it is read on R's main thread only
   virtual bool next_row_calls_r() const;
+  // Reads the arrays of the stream that are left, holding them in memory.
+  // A failure of the stream comes when its array would have been read.
+  virtual void read_to_end();
 
 private:
   bool next_array(sqlite3_stmt* stmt);

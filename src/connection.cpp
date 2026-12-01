@@ -106,7 +106,7 @@ bool connection_import_file(
   const std::string& eol,
   const int skip
 ) {
-  return !!RS_sqlite_import(
+  const int ok = RS_sqlite_import(
     con->get()->conn(),
     name.c_str(),
     value.c_str(),
@@ -114,6 +114,8 @@ bool connection_import_file(
     eol.c_str(),
     skip
   );
+  continue_busy_unwind();
+  return !!ok;
 }
 
 [[cpp11::register]]

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "SqliteArrowStream.h"
 #include "DbArrow.h"
+#include "DbConnection.h"
 #include "MainThread.h"
 #include "sqlite3-cpp.h"
 #include <R_ext/Rdynload.h>
@@ -78,10 +79,11 @@
 //   an R busy handler isn't called, so that a locked database fails the read
 //   at once, see DbConnection::busy_callback_helper(),
 //   and a parameter set whose values are R objects, as from dbBind(),
-//   or that needs the next array of an Arrow stream of parameters,
-//   which may call R, isn't bound there:
+//   isn't bound there:
 //   the call fails with EBUSY, and R's main thread reads on,
 //   see SqliteResultImpl::step_done().
+//   Those of an Arrow stream are bound, which the creation of the stream
+//   reads to its end on R's main thread, see init_arrow_stream().
 // - The share of the result that a stream drops there goes to R's main thread,
 //   which drops it later, see drop_share():
 //   the last share frees the statement and its R parameters,
@@ -604,12 +606,17 @@ bool on_main_thread() {
 
 // Called by the stream's callbacks on R's main thread, by the creation
 // of a stream, by R's calls on a result, see flush_thread_warnings() in R,
-// by dbClearResult() and dbDisconnect(), by the finalizer of a result,
-// and on unloading.
+// by dbSendQuery(), dbClearResult() and dbDisconnect(),
+// by the finalizer of a result, and on unloading.
 // Until then, a share dropped on another thread keeps its statement,
 // and with it a read lock, unless the stream has ended.
-// Drops each share as drop_result() does.
+// Drops each share as drop_result() does,
+// but not while an R busy handler runs, inside a call of SQLite,
+// which the drop could change the connection of: the next call drops them.
 void release_deferred_arrow_streams() {
+  if (busy_handler_running()) {
+    return;
+  }
   std::vector<DeferredShare> shares;
   {
     std::lock_guard<std::mutex> lock(deferred_mutex);
@@ -619,6 +626,14 @@ void release_deferred_arrow_streams() {
     shares[i].result->remove_stream(shares[i].execution);
     shares[i].result.reset();
   }
+}
+
+// For the tests: the shares that streams dropped on another thread
+// and that R's main thread hasn't dropped yet
+[[cpp11::register]]
+int result_deferred_shares() {
+  std::lock_guard<std::mutex> lock(deferred_mutex);
+  return static_cast<int>(deferred_shares.size());
 }
 
 // Before the code that deletes them goes away
@@ -644,7 +659,9 @@ cpp11::integers arrow_stream_error_codes() {
 
 // Claims the result for Arrow fetches first,
 // so that a data frame fetch fails before the stream reads a row,
-// and a request of types that the result refuses fails at once
+// as does a request of types that the result refuses,
+// and reads the rest of an Arrow stream of parameters,
+// so that another thread can bind them, see DbResult::prepare_arrow_stream()
 void init_arrow_stream(
   struct ArrowArrayStream* stream,
   const DbResultPtr& result,
@@ -652,7 +669,9 @@ void init_arrow_stream(
   const std::vector<ARROW_KIND>* requested
 ) {
   release_deferred_arrow_streams();
-  result->claim_arrow_fetch(requested);
+  result->prepare_arrow_stream(requested);
+  // No R runs here, see DbResult::Hold
+  DbResult::Hold hold(*result, true);
   stream->private_data = new StreamState(result, n_max, requested);
   stream->get_schema = &stream_get_schema;
   stream->get_next = &stream_get_next;

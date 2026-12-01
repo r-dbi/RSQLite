@@ -123,6 +123,55 @@ test_that("busy_handler", {
   expect_equal(num, 5L)
 })
 
+test_that("a busy handler whose value isn't a number fails the call (#941)", {
+  dbfile <- withr::local_tempfile(fileext = ".sqlite")
+  con1 <- dbConnect(SQLite(), dbfile)
+  withr::defer(dbDisconnect(con1))
+  con2 <- dbConnect(SQLite(), dbfile)
+  withr::defer(dbDisconnect(con2))
+  dbExecute(con1, "CREATE TABLE t (x)")
+  sqliteSetBusyHandler(con2, function(n) "not a number")
+
+  dbExecute(con1, "BEGIN EXCLUSIVE")
+  expect_error(
+    dbGetQuery(con2, "SELECT * FROM t"),
+    "A busy handler must return a single number that isn't NA.",
+    fixed = TRUE
+  )
+  dbExecute(con1, "COMMIT")
+  # The connection works on
+  expect_identical(nrow(dbGetQuery(con2, "SELECT * FROM t")), 0L)
+})
+
+test_that("a condition that leaves a busy handler reaches R after SQLite (#941)", {
+  dbfile <- withr::local_tempfile(fileext = ".sqlite")
+  con1 <- dbConnect(SQLite(), dbfile)
+  withr::defer(dbDisconnect(con1))
+  con2 <- dbConnect(SQLite(), dbfile)
+  withr::defer(dbDisconnect(con2))
+  dbExecute(con1, "CREATE TABLE t (x)")
+  calls <- 0
+  sqliteSetBusyHandler(con2, function(n) {
+    calls <<- calls + 1
+    message("busy")
+    1L
+  })
+
+  dbExecute(con1, "BEGIN EXCLUSIVE")
+  expect_identical(
+    tryCatch(dbGetQuery(con2, "SELECT * FROM t"), message = conditionMessage),
+    "busy\n"
+  )
+  expect_identical(calls, 1)
+  # In preparing a statement too
+  expect_identical(
+    tryCatch(dbSendQuery(con2, "SELECT * FROM t"), message = conditionMessage),
+    "busy\n"
+  )
+  dbExecute(con1, "COMMIT")
+  expect_identical(nrow(dbGetQuery(con2, "SELECT * FROM t")), 0L)
+})
+
 test_that("error in busy handler", {
   dbfile <- tempfile()
   con1 <- dbConnect(SQLite(), dbfile)

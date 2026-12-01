@@ -149,9 +149,7 @@ void DbResult::keep_arrow_chunk(
   struct ArrowSchema* schema,
   const int64_t execution
 ) {
-  run_guarded(busy_, [&] {
-    impl->keep_arrow_chunk(array, schema, execution);
-  });
+  run_guarded(busy_, [&] { impl->keep_arrow_chunk(array, schema, execution); });
 }
 
 int64_t DbResult::executions() const {

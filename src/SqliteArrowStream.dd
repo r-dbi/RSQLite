@@ -4,9 +4,11 @@ SqliteArrowStream.o: \
   DbFetchWarnings.h \
   DbResult.h \
   DbResultImplDecl.h \
+  MainThread.h \
   RSQLite.h \
   SqliteArrowCoercion.h \
   SqliteArrowStream.cpp \
   SqliteArrowStream.h \
   pch.h \
+  sqlite3-cpp.h \
   .Rconfig

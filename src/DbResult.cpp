@@ -2,20 +2,36 @@
 #include "DbResult.h"
 #include "DbConnection.h"
 #include "DbResultImpl.h"
+#include "MainThread.h"
+#include <atomic>
 #include <exception>
 #include <stdexcept>
 #include <type_traits>
 
 namespace {
 
-// Marks a result busy while one of its fetches or binds runs,
-// or while its column info reads the first row.
+const char* const thread_busy_error =
+  "Can't use a result while another thread reads an Arrow stream of it. "
+  "Try again once the read has returned.";
+const char* const fetch_busy_error =
+  "Can't fetch from or bind to a result, or read its column info, "
+  "while one of its fetches or binds is running, "
+  "as from a warning or busy handler.";
+const char* const main_busy_error =
+  "Can't read an Arrow stream on another thread while its result is in use.";
+
+// Marks a result busy while one of its fetches or binds runs on R's main
+// thread, or while its column info reads the first row.
 // R code can run meanwhile, a handler of a warning raised by the fetch or a
 // busy handler, and must not use the statement under it:
 // clearing the result would free the statement that the fetch goes on with,
 // and a step or a bind would free the values that the fetch is reading.
-// R_ExecWithCleanup() resets the flag when the body returns, and also when an
-// R error leaves the body by a longjmp instead of through cpp11,
+// The mark is taken by an atomic exchange, so that it also keeps out
+// another thread that reads an Arrow stream of the result:
+// such a call fails at once, as R's calls do while that thread holds the
+// result, see DbResult::Hold.
+// R_ExecWithCleanup() restores the mark when the body returns, and also when
+// an R error leaves the body by a longjmp instead of through cpp11,
 // such as a failed allocation in R's API.
 // In a bind or in reading the column info, such a longjmp still skips
 // the C++ destructors of the body, and can leave the statement in the middle
@@ -23,10 +39,14 @@ namespace {
 // cpp11::unwind_protect() and completes the result.
 // C++ exceptions are caught inside the body and rethrown after
 // R_ExecWithCleanup() has returned, so that none crosses R's C frames.
+// On another thread, which calls no R, the body runs as it is:
+// the stream that runs it holds the result, see SqliteArrowStream.cpp.
 struct GuardedCall {
   void (*run)(void*);
   void* body;
   std::exception_ptr error;
+  std::atomic<int>* busy;
+  int previous;
 };
 
 SEXP guarded_body(void* data) {
@@ -40,24 +60,38 @@ SEXP guarded_body(void* data) {
 }
 
 void guarded_cleanup(void* data) {
-  *static_cast<bool*>(data) = false;
+  GuardedCall* call = static_cast<GuardedCall*>(data);
+  call->busy->store(call->previous);
 }
 
 template <typename F>
-void run_guarded(bool& busy, F&& body) {
-  if (busy) {
-    throw std::runtime_error(
-      "Can't fetch from or bind to a result, or read its column info, "
-      "while one of its fetches or binds is running, "
-      "as from a warning or busy handler."
-    );
+void run_guarded(std::atomic<int>& busy, F&& body) {
+  if (!on_main_thread()) {
+    if (busy.load() != DbResult::BS_THREAD) {
+      throw std::logic_error("A result is used on another thread unheld.");
+    }
+    body();
+    return;
   }
-  busy = true;
+  int previous = busy.load();
+  while (true) {
+    if (previous == DbResult::BS_THREAD) {
+      throw ResultInUse(thread_busy_error);
+    }
+    if (previous == DbResult::BS_GUARDED) {
+      throw ResultInUse(fetch_busy_error);
+    }
+    if (busy.compare_exchange_weak(previous, DbResult::BS_GUARDED)) {
+      break;
+    }
+  }
   typedef typename std::remove_reference<F>::type Body;
   GuardedCall call = { [](void* f) { (*static_cast<Body*>(f))(); },
                        &body,
-                       std::exception_ptr() };
-  R_ExecWithCleanup(guarded_body, &call, guarded_cleanup, &busy);
+                       std::exception_ptr(),
+                       &busy,
+                       previous };
+  R_ExecWithCleanup(guarded_body, &call, guarded_cleanup, &call);
   if (call.error) {
     std::rethrow_exception(call.error);
   }
@@ -65,11 +99,45 @@ void run_guarded(bool& busy, F&& body) {
 
 }  // namespace
 
+DbResult::Hold::Hold(DbResult& result, const bool in_fetch_ok)
+    : result_(result), previous_(BS_NONE) {
+  if (!on_main_thread()) {
+    int expected = BS_NONE;
+    if (!result_.busy_.compare_exchange_strong(expected, BS_THREAD)) {
+      throw ResultInUse(main_busy_error);
+    }
+    return;
+  }
+  int previous = result_.busy_.load();
+  while (true) {
+    if (previous == BS_THREAD) {
+      throw ResultInUse(thread_busy_error);
+    }
+    if (previous == BS_GUARDED) {
+      if (!in_fetch_ok) {
+        throw ResultInUse(fetch_busy_error);
+      }
+      break;
+    }
+    if (previous == BS_HELD) {
+      break;
+    }
+    if (result_.busy_.compare_exchange_weak(previous, BS_HELD)) {
+      break;
+    }
+  }
+  previous_ = previous;
+}
+
+DbResult::Hold::~Hold() {
+  result_.busy_.store(previous_);
+}
+
 // Construction ////////////////////////////////////////////////////////////////
 
 DbResult::DbResult(const DbConnectionPtr& pConn)
     : pConn_(pConn),
-      busy_(false),
+      busy_(BS_NONE),
       r_dropped_(false),
       cleared_(false),
       n_streams_(0),
@@ -103,8 +171,8 @@ bool DbResult::is_active() const {
   return pConn_->is_current_result(this);
 }
 
-bool DbResult::busy() const {
-  return busy_;
+DbResult::BUSY_STATE DbResult::busy_state() const {
+  return static_cast<BUSY_STATE>(busy_.load());
 }
 
 void DbResult::drop_r_share(const bool cleared) {
@@ -227,8 +295,9 @@ cpp11::list DbResult::fetch(const int n_max, FetchWarnings& warnings) {
 
 void DbResult::fetch_arrow_chunk(const int64_t n_max) {
   run_guarded(busy_, [&] {
+    // A C++ exception, as on another thread
     if (!is_active()) {
-      cpp11::stop("Inactive result set");
+      throw std::runtime_error("Inactive result set");
     }
     impl->fetch_arrow_chunk(n_max);
   });
@@ -249,6 +318,7 @@ void DbResult::take_arrow_chunk(
 // Calls no R API, so that it can run while an R error unwinds,
 // see result_fetch_arrow_chunk().
 // Not while a fetch runs, which may be adding a chunk,
+// nor while another thread holds the result,
 // nor once the result is cleared, as by a finalizer that R runs meanwhile:
 // the chunk stays with its owner then, which releases it.
 void DbResult::keep_arrow_chunk(
@@ -257,9 +327,25 @@ void DbResult::keep_arrow_chunk(
   std::vector<ArrowCoercion>& coercions,
   const int64_t execution
 ) {
-  if (!busy_ && impl) {
+  const int busy = busy_.load();
+  if (busy != BS_GUARDED && busy != BS_THREAD && impl) {
     impl->keep_arrow_chunk(array, schema, coercions, execution);
   }
+}
+
+void DbResult::add_thread_coercions(std::vector<ArrowCoercion>& coercions) {
+  thread_coercions_.insert(
+    thread_coercions_.end(),
+    coercions.begin(),
+    coercions.end()
+  );
+  coercions.clear();
+}
+
+void DbResult::take_thread_coercions(std::vector<ArrowCoercion>& out) {
+  Hold hold(*this);
+  out.insert(out.end(), thread_coercions_.begin(), thread_coercions_.end());
+  thread_coercions_.clear();
 }
 
 int64_t DbResult::executions() const {

@@ -6,6 +6,7 @@
 #include "DbColumnStorage.h"
 #include "DbConnection.h"
 #include "DbResult.h"
+#include "MainThread.h"
 #include "SqliteError.h"
 #include "SqliteParamSource.h"
 #include <cstdint>
@@ -50,7 +51,8 @@ SqliteResultImpl::SqliteResultImpl(
       arrow_max_bytes_(INT32_MAX),
       arrow_failure_(AF_NONE),
       arrow_error_code_(SQLITE_OK),
-      interrupt_after_rows_(0) {
+      interrupt_after_rows_(0),
+      pause_after_rows_(0) {
   try {
     if (cache.nparams_ == 0) {
       after_bind(true);
@@ -176,6 +178,10 @@ void SqliteResultImpl::set_arrow_max_bytes(int64_t max_bytes) {
 
 void SqliteResultImpl::set_interrupt_after_rows(int64_t n) {
   interrupt_after_rows_ = n;
+}
+
+void SqliteResultImpl::set_pause_after_rows(int64_t n) {
+  pause_after_rows_ = n;
 }
 
 void SqliteResultImpl::bind(const cpp11::list& params) {
@@ -438,13 +444,20 @@ bool SqliteResultImpl::bind_row() {
   if (!params_) {
     return false;
   }
+  if (!on_main_thread() && params_->next_row_calls_r()) {
+    throw std::runtime_error(
+      "Can't bind the next parameter set of `dbBind()` on a thread "
+      "other than R's main thread: read the result there."
+    );
+  }
 
   return params_->bind_next_row(stmt);
 }
 
+// A C++ exception, as on another thread, see read_into()
 void SqliteResultImpl::check_ready() const {
   if (!ready_) {
-    cpp11::stop("Query needs to be bound before fetching");
+    throw std::runtime_error("Query needs to be bound before fetching");
   }
 }
 
@@ -548,8 +561,13 @@ void SqliteResultImpl::read_into(SqliteRowSink& sink) {
     // which the catch below sees and cpp11's entry point resumes.
     // A C++ exception must not leave through the C frames of R_UnwindProtect(),
     // so it is kept and thrown again after.
+    // On a thread other than R's main thread, only an Arrow chunk is read,
+    // whose sink calls no R, see SqliteArrowChunkSink.h,
+    // and neither do the steps there, see check_interrupt() and bind_row():
+    // the body runs without cpp11::unwind_protect(), which calls R.
+    // The R NULL that the sink returns from finish() calls no R either.
     std::exception_ptr cpp_error;
-    cpp11::unwind_protect([&] {
+    auto body = [&] {
       try {
         sink.begin(cache.names_, types_);
         if (error_kept_) {
@@ -570,6 +588,11 @@ void SqliteResultImpl::read_into(SqliteRowSink& sink) {
             check_interrupt(true);
           } else if (n_fetched % interrupt_rows == 0) {
             check_interrupt();
+          }
+          // For the tests only, see set_pause_after_rows()
+          if (n_fetched == pause_after_rows_ && !on_main_thread()) {
+            pause_after_rows_ = 0;
+            pause_for_tests();
           }
           try {
             // The step past the last row of a full fetch only reads ahead
@@ -593,7 +616,12 @@ void SqliteResultImpl::read_into(SqliteRowSink& sink) {
       } catch (...) {
         cpp_error = std::current_exception();
       }
-    });
+    };
+    if (on_main_thread()) {
+      cpp11::unwind_protect(body);
+    } else {
+      body();
+    }
     if (cpp_error) {
       std::rethrow_exception(cpp_error);
     }
@@ -717,7 +745,15 @@ SEXP return_condition(SEXP condition, void*) {
 // rows, and a run of steps that return no row as often, see step().
 // `simulate` makes the tests' interrupt of an Arrow fetch,
 // see set_interrupt_after_rows(); a data frame fetch ignores it.
+// On a thread other than R's main thread, which can't call R,
+// only the tests' interrupt stops the fetch.
 void SqliteResultImpl::check_interrupt(bool simulate) {
+  if (!on_main_thread()) {
+    if (simulate) {
+      throw ArrowFetchInterrupted();
+    }
+    return;
+  }
   if (!in_arrow_fetch_) {
     cpp11::check_user_interrupt();
     return;

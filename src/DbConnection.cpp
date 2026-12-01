@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "DbConnection.h"
+#include "MainThread.h"
 #include "SqliteError.h"
 
 DbConnection::DbConnection(
@@ -194,7 +195,14 @@ void DbConnection::release_callback_data() {
   }
 }
 
+// On a thread other than R's main thread, where an Arrow stream may be read,
+// R can't be called: the step fails with SQLITE_BUSY at once,
+// as after dbDisconnect().
+// A busy timeout calls no R code and waits there too.
 int DbConnection::busy_callback_helper(void* data, int num) {
+  if (!on_main_thread()) {
+    return 0;
+  }
   SEXP r_callback = reinterpret_cast<SEXP>(data);
   cpp11::function rfun = r_callback;
   int ret = cpp11::as_integers(rfun(num))[0];

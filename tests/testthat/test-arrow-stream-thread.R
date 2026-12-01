@@ -1,34 +1,220 @@
-# The Arrow stream of read_arrow_stream() on a thread other than R's main thread,
-# as arrow's scanner or Acero read it, see src/SqliteArrowStream.cpp:
-# its calls fail there, and a release waits for R's main thread
+# The Arrow stream of read_arrow_stream() read on a thread other than
+# R's main thread, as arrow's scanner or Acero read it,
+# through the threads of result_arrow_stream_thread_start(),
+# see src/SqliteArrowStream.cpp
 
-test_that("a stream fails on another thread and reads on from R's main thread", {
+test_that("another thread reads a stream to its end, with its rows intact", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  sql <- paste(
+    "WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 2500)",
+    "SELECT i, i * 0.5 AS r, 'row ' || i AS t,",
+    "CAST('b' || i AS BLOB) AS b, CASE WHEN i % 7 = 0 THEN NULL ELSE i END AS n",
+    "FROM s"
+  )
+  expected <- dbGetQuery(con, sql)
+  res <- local_arrow_result(con, sql)
+  stream <- read_arrow_stream(res, 1000)
+
+  out <- stream_on_thread(stream, "read")
+  expect_identical(out$code, 0L)
+  expect_identical(out$message, NA_character_)
+  expect_identical(
+    schema_formats(out$schema),
+    c(i = "l", r = "g", t = "u", b = "z", n = "l")
+  )
+  expect_identical(lengths(lapply(out$chunks, arrow_values)), rep(5L, 3))
+  values <- do.call(rbind, lapply(out$chunks, arrow_values))
+  expect_equal(values$i, expected$i)
+  expect_identical(values$r, expected$r)
+  expect_identical(values$t, expected$t)
+  expect_identical(lapply(values$b, as.raw), lapply(expected$b, as.raw))
+  expect_equal(values$n, expected$n)
+
+  # The stream has ended, also for R's main thread, and dropped its result
+  expect_null(stream$get_next())
+  expect_identical(stream_on_thread(stream, "get_next")$chunks, list())
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 2500)
+  stream$release()
+})
+
+test_that("a stream reads on from one thread to another", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
   res <- local_arrow_result(
     con,
-    "SELECT 1 AS x UNION ALL SELECT 2 UNION ALL SELECT 3"
+    "WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM s WHERE x < 5) SELECT x FROM s"
   )
   stream <- read_arrow_stream(res, 2)
-  refused <- list(
-    code = arrow_stream_error_codes()[["EINVAL"]],
-    message = "Can't read an Arrow stream of RSQLite on a thread other than R's main thread."
+
+  out <- stream_on_thread(stream, "get_schema")
+  expect_identical(out$code, 0L)
+  expect_identical(schema_formats(out$schema), c(x = "l"))
+  expect_identical(arrow_values(stream$get_next())$x, c(1, 2))
+  out <- stream_on_thread(stream, "get_next")
+  expect_identical(arrow_values(out$chunks[[1]])$x, c(3, 4))
+  expect_identical(arrow_values(stream$get_next())$x, 5)
+  expect_identical(stream_on_thread(stream, "get_next")$code, 0L)
+  expect_null(stream$get_next())
+  stream$release()
+})
+
+test_that("R's calls on a result fail at once while another thread reads a stream of it", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  sql <- "WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM s WHERE x < 5) SELECT x FROM s"
+  res <- local_arrow_result(con, sql)
+  stream <- read_arrow_stream(res, 3)
+  other <- read_arrow_stream(res, 3)
+  in_use <- paste(
+    "Can't use a result while another thread reads an Arrow stream of it.",
+    "Try again once the read has returned."
   )
 
-  # Before the first call, which reads no row there
-  expect_identical(result_arrow_stream_on_thread(stream, "get_schema"), refused)
-  expect_identical(result_arrow_stream_on_thread(stream, "get_next"), refused)
-  expect_identical(stream$get_schema()$children$x$format, "l")
+  result_set_pause_after_rows(res@ptr, 2)
+  result_arrow_stream_thread_start(stream, "get_next")
+  withr::defer(result_arrow_stream_thread_join())
+  expect_true(result_arrow_stream_thread_wait())
 
-  # Between the calls on R's main thread, and once the stream has ended
-  expect_identical(result_arrow_stream_on_thread(stream, "get_schema"), refused)
-  expect_identical(arrow_values(stream$get_next())$x, c(1, 2))
-  expect_identical(result_arrow_stream_on_thread(stream, "get_next"), refused)
-  expect_identical(arrow_values(stream$get_next())$x, 3)
+  # Paused in the middle of a chunk
+  expect_error(dbFetch(res), in_use, fixed = TRUE)
+  expect_error(fetch_arrow_chunk(res), in_use, fixed = TRUE)
+  expect_error(dbHasCompleted(res), in_use, fixed = TRUE)
+  expect_error(dbGetRowCount(res), in_use, fixed = TRUE)
+  expect_error(dbColumnInfo(res), in_use, fixed = TRUE)
+  expect_error(dbBind(res, list()), in_use, fixed = TRUE)
+  expect_error(read_arrow_stream(res), in_use, fixed = TRUE)
+  expect_error(dbClearResult(res), in_use, fixed = TRUE)
+  expect_error(
+    expect_warning(dbSendQuery(con, "SELECT 1"), "Closing open result set"),
+    in_use,
+    fixed = TRUE
+  )
+  expect_error(
+    stream$get_next(),
+    stream_error(
+      "EBUSY",
+      "Can't read an Arrow stream while one of its calls is running, as from a warning handler or on another thread."
+    ),
+    fixed = TRUE
+  )
+  expect_error(other$get_next(), stream_error("EBUSY", in_use), fixed = TRUE)
+
+  out <- result_arrow_stream_thread_join()
+  expect_identical(out$code, 0L)
+  expect_identical(arrow_values(out$chunks[[1]])$x, c(1, 2, 3))
+
+  # None of them failed for good
+  expect_true(dbIsValid(res))
+  expect_equal(dbGetRowCount(res), 3)
+  expect_identical(arrow_values(other$get_next())$x, c(4, 5))
   expect_null(stream$get_next())
-  expect_identical(result_arrow_stream_on_thread(stream, "get_next"), refused)
-  expect_identical(stream$get_schema()$children$x$format, "l")
-  stream$release()
+})
+
+test_that("a read on another thread fails at once while R's main thread uses the result", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(
+    con,
+    "SELECT column1 AS x FROM (VALUES (1), ('a'), (3), (4))"
+  )
+  stream <- read_arrow_stream(res, 2)
+  other <- read_arrow_stream(res, 2)
+
+  # A handler of a warning of a call on R's main thread, which holds the result
+  inner <- list()
+  chunk <- withCallingHandlers(
+    stream$get_next(),
+    warning = function(w) {
+      inner$same <<- stream_on_thread(stream, "get_next")
+      inner$other <<- stream_on_thread(other, "get_next")
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_identical(arrow_values(chunk)$x, c(1, 0))
+  expect_identical(inner$same$code, arrow_stream_error_codes()[["EBUSY"]])
+  expect_identical(
+    inner$same$message,
+    "Can't read an Arrow stream while one of its calls is running, as from a warning handler or on another thread."
+  )
+  expect_identical(inner$other$code, arrow_stream_error_codes()[["EBUSY"]])
+  expect_identical(
+    inner$other$message,
+    "Can't read an Arrow stream on another thread while its result is in use."
+  )
+
+  # Not for good
+  out <- stream_on_thread(other, "get_next")
+  expect_identical(arrow_values(out$chunks[[1]])$x, c(3, 4))
+})
+
+test_that("the warnings of a read on another thread reach R's main thread later", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (id INTEGER, x)")
+  dbExecute(con, "INSERT INTO t VALUES (1, 1), (2, 'a'), (3, 3), (4, 'b'), (5, 5), (6, 'c')")
+  converted <- "Column `x`: 1 value of type text converted to int64"
+
+  # Before the next call of R on the result, once
+  res <- local_arrow_result(con, "SELECT x FROM t ORDER BY id")
+  stream <- read_arrow_stream(res, 2)
+  out <- expect_warnings(stream_on_thread(stream, "read"))
+  expect_identical(out$code, 0L)
+  expect_identical(
+    unlist(lapply(out$chunks, function(chunk) arrow_values(chunk)$x)),
+    c(1, 0, 3, 0, 5, 0)
+  )
+  expect_warnings(dbHasCompleted(res), rep(converted, 3))
+  expect_warnings(dbHasCompleted(res))
+  dbClearResult(res)
+
+  # A warning made an error raises them only once
+  res <- local_arrow_result(con, "SELECT x FROM t ORDER BY id")
+  stream <- read_arrow_stream(res, 2)
+  expect_identical(stream_on_thread(stream, "get_next")$code, 0L)
+  withr::with_options(
+    list(warn = 2),
+    expect_error(dbGetRowCount(res), converted, fixed = TRUE)
+  )
+  expect_warnings(expect_equal(dbGetRowCount(res), 2))
+  expect_warnings(dbClearResult(res))
+
+  # With the warnings of the next chunk on R's main thread,
+  # and before dbClearResult()
+  res <- local_arrow_result(con, "SELECT x FROM t ORDER BY id")
+  stream <- read_arrow_stream(res, 2)
+  expect_identical(stream_on_thread(stream, "get_next")$code, 0L)
+  chunk <- expect_warnings(stream$get_next(), c(converted, converted))
+  expect_identical(arrow_values(chunk)$x, c(3, 0))
+  expect_identical(stream_on_thread(stream, "get_next")$code, 0L)
+  expect_warnings(dbClearResult(res), converted)
+})
+
+test_that("a read on another thread fails at the next parameter set of dbBind()", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(con, "SELECT ? AS x")
+  dbBind(res, list(1:3))
+  stream <- read_arrow_stream(res, 1)
+  failed <- "Can't bind the next parameter set of `dbBind()` on a thread other than R's main thread: read the result there."
+
+  out <- stream_on_thread(stream, "read")
+  expect_identical(out$code, arrow_stream_error_codes()[["EIO"]])
+  expect_identical(out$message, failed)
+  expect_error(stream$get_next(), stream_error("EIO", failed), fixed = TRUE)
+
+  # Not those of an Arrow stream, see bind_arrow_stream()
+  dbClearResult(res)
+  res <- local_arrow_result(con, "SELECT $x AS x")
+  bind_arrow_stream(res, nanoarrow::as_nanoarrow_array_stream(data.frame(x = 1:3)))
+  stream <- read_arrow_stream(res, 1)
+  out <- stream_on_thread(stream, "read")
+  expect_identical(out$code, 0L)
+  expect_identical(
+    unlist(lapply(out$chunks, function(chunk) arrow_values(chunk)$x)),
+    c(1, 2, 3)
+  )
 })
 
 test_that("a stream released on another thread holds its result until R's main thread drops it", {
@@ -78,10 +264,7 @@ test_that("a stream released on another thread holds its result until R's main t
     gc()
     expect_identical(arrow_values(stream$get_next())$x, 1)
     expect_false(writes())
-    expect_identical(
-      result_arrow_stream_on_thread(stream, "release"),
-      list(code = 0L, message = NA_character_)
-    )
+    expect_identical(stream_on_thread(stream, "release")$code, 0L)
     expect_error(stream$get_next(), "released")
     expect_false(writes())
     drops[[drop]](spare)

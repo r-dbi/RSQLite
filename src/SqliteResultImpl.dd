@@ -8,6 +8,7 @@ SqliteResultImpl.o: \
   DbFetchWarnings.h \
   DbResult.h \
   DbResultImplDecl.h \
+  MainThread.h \
   RSQLite.h \
   SqliteArrowChunkSink.h \
   SqliteArrowCoercion.h \

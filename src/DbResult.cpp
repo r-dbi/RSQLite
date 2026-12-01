@@ -122,10 +122,8 @@ DbResult::Hold::Hold(DbResult& result, const bool guard)
     if (previous == BS_HELD && !guard) {
       break;
     }
-    if (result_.busy_.compare_exchange_weak(
-          previous,
-          guard ? BS_GUARDED : BS_HELD
-        )) {
+    if (result_.busy_
+          .compare_exchange_weak(previous, guard ? BS_GUARDED : BS_HELD)) {
       break;
     }
   }

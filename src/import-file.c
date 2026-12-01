@@ -20,6 +20,12 @@
 #include <Rinternals.h>
 #include "vendor/sqlite3/sqlite3.h"
 
+/* Whether a jump out of an R busy handler waits to go on, see
+ * continue_busy_unwind() in DbConnection.cpp: the import then returns 0
+ * at once, without an R error, and connection_import_file() goes on with
+ * the jump once the statement is finalized. */
+int rsqlite_busy_unwind_pending(void);
+
 char* RS_sqlite_getline(FILE* in, const char* eol);
 
 /* The following code comes directly from SQLite's shell.c, with
@@ -59,6 +65,9 @@ int RS_sqlite_import(
   sqlite3_free(zSql);
   if (rc != SQLITE_OK) {
     sqlite3_finalize(pStmt);
+    if (rsqlite_busy_unwind_pending()) {
+      return 0;
+    }
     Rf_error("RS_sqlite_import: %s", sqlite3_errmsg(db));
     nCol = 0;
   } else {
@@ -84,6 +93,9 @@ int RS_sqlite_import(
   free(zSql);
   if (rc != SQLITE_OK) {
     sqlite3_finalize(pStmt);
+    if (rsqlite_busy_unwind_pending()) {
+      return 0;
+    }
     Rf_error("RS_sqlite_import: %s", sqlite3_errmsg(db));
   }
   in = fopen(zFile, "rb");
@@ -144,6 +156,9 @@ int RS_sqlite_import(
       free(azCol);
       fclose(in);
       sqlite3_finalize(pStmt);
+      if (rsqlite_busy_unwind_pending()) {
+        return 0;
+      }
       Rf_error("RS_sqlite_import: %s", sqlite3_errmsg(db));
     }
     rc = sqlite3_reset(pStmt);
@@ -153,6 +168,9 @@ int RS_sqlite_import(
       free(azCol);
       fclose(in);
       sqlite3_finalize(pStmt);
+      if (rsqlite_busy_unwind_pending()) {
+        return 0;
+      }
       Rf_error("RS_sqlite_import: %s", sqlite3_errmsg(db));
     }
   }

@@ -93,8 +93,14 @@ private:
 // as a cpp11::unwind_exception, see DbConnection::busy_callback_helper();
 // on R's main thread, after each call of SQLite that may wait for a lock
 void continue_busy_unwind();
+// Before each such call of SQLite on R's main thread:
+// fails with an internal error if a jump was left pending,
+// and clears it, rather than continue it in an unrelated call
+void check_no_busy_unwind();
 // Whether an R busy handler runs, inside a call of SQLite,
 // which must not change the connection meanwhile
 bool busy_handler_running();
+// For the C code of the import, see import-file.c
+extern "C" int rsqlite_busy_unwind_pending(void);
 
 #endif  // __RSQLITE_SQLITE_CONNECTION__

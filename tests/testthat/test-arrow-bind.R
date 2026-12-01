@@ -517,6 +517,7 @@ test_that("a column of a type that can't be bound keeps the previous bind, as wi
   con <- local_arrow_con()
   dbExecute(con, "CREATE TABLE t (a, b)")
   res <- dbSendStatement(con, "INSERT INTO t VALUES ($a, $b)")
+  withr::defer(if (dbIsValid(res)) dbClearResult(res))
 
   decimal <- nanoarrow::nanoarrow_array_init(
     nanoarrow::na_struct(list(

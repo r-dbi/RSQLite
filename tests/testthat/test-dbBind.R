@@ -515,8 +515,10 @@ test_that("dbBind() with input refused before binding keeps the previous binding
   dbFetch(res, n = 1)
   # Wrong number of parameters
   expect_error(dbBind(res, list(1, 2)))
-  # A vector of a type that can't be bound
+  # A vector of a type that can't be bound, also of length zero
   expect_error(dbBind(res, list(1i)), "type complex", class = "RSQLite_error_error")
+  expect_error(dbBind(res, list(complex(0))), "type complex", class = "RSQLite_error_error")
+  expect_error(dbBind(res, list(raw(0))), "type raw", class = "RSQLite_error_error")
   # A list with an element that can't be bound, after one that can
   expect_error(
     dbBind(res, list(list(as.raw(1), 1))),
@@ -535,11 +537,14 @@ test_that("dbBind() runs no parameter set of a vector of a type it can't bind", 
   dbExecute(con, "CREATE TABLE t (x, y)")
 
   res <- dbSendStatement(con, "INSERT INTO t VALUES (?, ?)")
+  on.exit(if (dbIsValid(res)) dbClearResult(res), add = TRUE, after = FALSE)
   dbBind(res, list(1:2, 3:4))
 
   bad <- list(
     list(3:5, list(as.raw(1), NULL, "c")),
-    list(3:4, c(1i, 2i))
+    list(3:4, c(1i, 2i)),
+    list(integer(0), complex(0)),
+    list(integer(0), raw(0))
   )
   for (params in bad) {
     expect_error(dbBind(res, params), class = "RSQLite_error_error")
@@ -548,6 +553,26 @@ test_that("dbBind() runs no parameter set of a vector of a type it can't bind", 
   }
   dbClearResult(res)
   expect_equal(dbGetQuery(con, "SELECT x FROM t")$x, 1:2)
+})
+
+test_that("dbGetQuery() refuses a list element it can't bind in dbBind(), before any row runs", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+  dbExecute(con, "CREATE TABLE t (x)")
+
+  cnd <- expect_error(
+    dbGetQuery(
+      con,
+      "INSERT INTO t VALUES (?) RETURNING x",
+      params = list(list(as.raw(1), as.raw(2), 1))
+    ),
+    "Can only bind lists of raw vectors (or NULL)",
+    fixed = TRUE,
+    class = "RSQLite_error_error"
+  )
+  expect_identical(conditionCall(cnd)[[1]], quote(dbBind))
+  expect_null(cnd$rows)
+  expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 0L)
 })
 
 test_that("dbBind() binds a list whose names are all empty by position", {

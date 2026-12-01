@@ -71,13 +71,19 @@ test_that("values beyond SQLite's length limit fail at their row, before they ar
       schema = nanoarrow::na_large_binary()
     ),
     nanoarrow::as_nanoarrow_array(factor(c("a", long))),
-    # Too long before it is checked for a NUL byte
+    # Too long before it is checked for a NUL byte or for UTF-8
     arrow_offsets_array(
       nanoarrow::na_string(),
       c(0, 1, 32),
-      c(charToRaw("a"), as.raw(0), charToRaw(long))
+      c(charToRaw("a"), as.raw(0), charToRaw(substr(long, 2, 31)))
+    ),
+    arrow_offsets_array(
+      nanoarrow::na_string(),
+      c(0, 1, 32),
+      c(charToRaw("a"), as.raw(0xff), charToRaw(substr(long, 2, 31)))
     )
   )
+  # SQLite raises a length limit below 30 bytes to 30
   old <- connection_limit_length(con@ptr, 30L)
   for (column in columns) {
     expect_error(
@@ -88,9 +94,29 @@ test_that("values beyond SQLite's length limit fail at their row, before they ar
     )
     expect_equal(dbGetRowsAffected(res), 1)
   }
+
+  # Within the limit, text with a NUL byte or invalid UTF-8 fails as such
+  invalid <- list(
+    list(as.raw(0), "the text contains a NUL byte."),
+    list(as.raw(0xff), "the text isn't valid UTF-8.")
+  )
+  for (case in invalid) {
+    column <- arrow_offsets_array(
+      nanoarrow::na_string(),
+      c(0, 1, 31),
+      c(charToRaw("a"), case[[1]], charToRaw(substr(long, 2, 30)))
+    )
+    expect_error(
+      bind_arrow_stream(res, arrow_unvalidated_stream(arrow_unvalidated_struct(x = column))),
+      paste("Can't bind parameter 1 ($x) in row 2:", case[[2]]),
+      fixed = TRUE,
+      class = "RSQLite_error_error"
+    )
+  }
   connection_limit_length(con@ptr, old)
 
-  # At the default limit only large values can exceed it.
+  # At the default limit only large values can exceed it,
+  # since src/Makevars sets SQLITE_MAX_LENGTH to 2147483647 bytes.
   # These claim 3e9 bytes over one byte of data:
   # reading them would read out of bounds.
   for (type in list(nanoarrow::na_large_string(), nanoarrow::na_large_binary())) {

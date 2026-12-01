@@ -586,17 +586,16 @@ void SqliteArrowParamSource::bind_parameter(
   case NANOARROW_TYPE_LARGE_STRING:
     {
       struct ArrowStringView text = ArrowArrayViewGetStringUnsafe(values, row);
-      // An empty value may have no data, which would bind NULL.
-      // Text beyond SQLite's length limit fails here, unread.
-      rc = sqlite3_bind_text64(
-        stmt,
-        pos,
-        text.size_bytes > 0 ? text.data : "",
-        static_cast<sqlite3_uint64>(text.size_bytes),
-        SQLITE_TRANSIENT,
-        SQLITE_UTF8
-      );
-      check_bind(stmt, pos, set, rc);
+      // Text beyond SQLite's length limit fails unread,
+      // as sqlite3_bind_text64() would refuse it
+      if (text.size_bytes >
+          sqlite3_limit(sqlite3_db_handle(stmt), SQLITE_LIMIT_LENGTH, -1)) {
+        throw SqliteError(
+          bind_error_prefix(stmt, pos, set) + ": " +
+            sqlite3_errstr(SQLITE_TOOBIG) + ".",
+          SQLITE_TOOBIG
+        );
+      }
       // SQLite would store such text as it is,
       // and a NUL byte would end it when it is read
       const size_t size = static_cast<size_t>(text.size_bytes);
@@ -612,6 +611,15 @@ void SqliteArrowParamSource::bind_parameter(
           SQLITE_ERROR
         );
       }
+      // An empty value may have no data, which would bind NULL
+      rc = sqlite3_bind_text64(
+        stmt,
+        pos,
+        text.size_bytes > 0 ? text.data : "",
+        static_cast<sqlite3_uint64>(text.size_bytes),
+        SQLITE_TRANSIENT,
+        SQLITE_UTF8
+      );
       break;
     }
   case NANOARROW_TYPE_BINARY:

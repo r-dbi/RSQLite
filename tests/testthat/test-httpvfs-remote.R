@@ -147,6 +147,21 @@ test_that("sqliteRemote() accepts a URL longer than 1024 characters", {
   expect_equal(dbListTables(con), "t")
 })
 
+test_that("sqliteRemote() accepts a query string longer than 1024 characters", {
+  skip_if_no_http_vfs()
+
+  server <- local_http_server(
+    http_test_db("CREATE TABLE t(x INTEGER);"),
+    ranges = TRUE
+  )
+
+  # Presigned URLs are long because of their query string.
+  con <- sqliteRemote(paste0(server$url, "?pad=", strrep("a", 2000)))
+  withr::defer(dbDisconnect(con))
+
+  expect_equal(dbListTables(con), "t")
+})
+
 test_that("http VFS reports a truncated response as an I/O error", {
   skip_if_no_http_vfs()
 

@@ -211,7 +211,7 @@ bool DbResult::check_arrow_params(
 bool DbResult::must_read_arrow_params_first() const {
   return (n_execution_streams_ > 0 &&
           streams_execution_ == impl->executions()) ||
-    impl->other_statement_reading();
+         impl->other_statement_reading();
 }
 
 cpp11::list DbResult::fetch(const int n_max) {

@@ -39,10 +39,13 @@ is raised by the next fetch, with the same code.
 The error names the DBI method or the RSQLite function that ran into it,
 such as \code{\link[DBI:dbSendQuery]{DBI::dbSendQuery()}}, \code{\link[DBI:dbBind]{DBI::dbBind()}}, \code{\link[DBI:dbFetch]{DBI::dbFetch()}}, \code{\link[DBI:dbConnect]{DBI::dbConnect()}},
 \code{\link[=sqliteCopyDatabase]{sqliteCopyDatabase()}} or \code{\link[=initExtension]{initExtension()}}.
-That can be a method DBI calls internally:
-an error in \code{\link[DBI:dbGetQuery]{DBI::dbGetQuery()}} names \code{dbSendQuery()},
-one in \code{\link[DBI:dbExecute]{DBI::dbExecute()}} names \code{dbSendStatement()},
-and either names \code{dbBind()} when \code{params} are given.
+That can be a method DBI calls internally.
+An error in \code{\link[DBI:dbGetQuery]{DBI::dbGetQuery()}} names \code{dbSendQuery()}
+when SQLite fails to prepare the statement or to read its first row,
+\code{dbBind()} instead for the first row when \code{params} are given,
+and \code{dbFetch()} for a later row.
+An error in \code{\link[DBI:dbExecute]{DBI::dbExecute()}} names \code{dbSendStatement()},
+or \code{dbBind()} when \code{params} are given.
 }
 \section{Fields}{
 The following fields are attached to the condition object:

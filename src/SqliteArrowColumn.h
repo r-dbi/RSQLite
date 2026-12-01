@@ -46,6 +46,17 @@
 // In a UTF-16 database, SQLite converts text to UTF-8, and a lone surrogate
 // at the end of the text gives bytes that aren't valid UTF-8.
 //
+// With `extended_types`, a column declared DATE, TIME, DATETIME or TIMESTAMP,
+// which dbFetch() reads as Date, hms or POSIXct in UTC,
+// is date32, time64[us] or timestamp[us, UTC] whatever its values.
+// An expression has no declared type and follows its values, as for dbFetch().
+// Values are read as dbFetch() reads them, see append_date() and append_time().
+// Text that doesn't parse and blobs are NULL, where dbFetch() warns,
+// and so are values that the Arrow type can't hold:
+// a count of days beyond 32 bits, which dbFetch() wraps,
+// a time outside the day, which dbFetch() keeps as a duration,
+// and microseconds beyond int64.
+//
 // The later chunks of the execution keep the types of the first,
 // and convert the values that don't fit:
 // an integer in a double column becomes the nearest double,
@@ -54,7 +65,8 @@
 // and NULL beyond the range of int64, infinities included;
 // any value in a column of the null type is NULL.
 //
-// These conversions, and the NULL values for bytes that aren't valid UTF-8,
+// These conversions, the NULL values for bytes that aren't valid UTF-8,
+// and for dates and times that can't be read or held,
 // are silent until the conversion reports (F4a) exist;
 // the chunks are fetched only through unexported entry points until then.
 // Two examples, pinned in tests/testthat/test-arrow-column-types.R:
@@ -67,7 +79,8 @@
 //   a first chunk of only NULL values types the column as the null type,
 //   and every later value becomes NULL.
 // TODO: Report the values that these conversions change,
-// and the integers that change when an int64 column widens to double.
+// the integers that change when an int64 column widens to double,
+// and the dates and times that become NULL.
 //
 // A value that SQLite can't convert for lack of memory fails the chunk at once,
 // also on the last row of a chunk, whose error the next step would only keep,
@@ -96,12 +109,14 @@ class SqliteArrowColumn {
 
 public:
   // `fixed_kind` is the kind that an earlier chunk of the execution decided,
-  // AK_UNDECIDED in its first chunk
+  // AK_UNDECIDED in its first chunk.
+  // With `with_alt_types`, the declared type decides a date or time column.
   SqliteArrowColumn(
     sqlite3_stmt* stmt_,
     int j_,
     const std::string& name_,
-    ARROW_KIND fixed_kind
+    ARROW_KIND fixed_kind,
+    bool with_alt_types
   );
 
   ARROW_KIND get_kind() const;
@@ -116,11 +131,14 @@ public:
 
 private:
   ARROW_KIND kind_from_decltype() const;
+  ARROW_KIND temporal_kind_from_decltype() const;
 
   void start(ARROW_KIND kind_);
   void append_value(int column_type);
   void append_int64(int column_type);
   void append_bytes(int column_type);
+  void append_date(int column_type);
+  void append_time(int column_type);
   void append_null();
   void append_double(double value);
   void append_truncated(double value);

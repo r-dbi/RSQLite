@@ -13,6 +13,8 @@
 
 // Row sink that collects up to `n_max` rows of `stmt`, all of them if negative,
 // into an Arrow struct array with one child array per column.
+// With `with_alt_types`, as for dbConnect(extended_types = TRUE),
+// the declared types of dates and times decide the type of their columns.
 //
 // The first chunk of an execution types the columns by their values,
 // and the later chunks keep these types, see SqliteArrowColumn.h:
@@ -29,6 +31,7 @@
 class SqliteArrowChunkSink : public SqliteRowSink {
   sqlite3_stmt* stmt;
   const int64_t n_max;
+  const bool with_alt_types;
   int64_t n;
   std::vector<ARROW_KIND>& kinds;
   std::vector<SqliteArrowColumn> columns;
@@ -39,6 +42,7 @@ public:
   SqliteArrowChunkSink(
     sqlite3_stmt* stmt_,
     int64_t n_max_,
+    bool with_alt_types_,
     std::vector<ARROW_KIND>& kinds_
   );
 

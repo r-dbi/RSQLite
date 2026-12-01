@@ -25,7 +25,9 @@ test_that("dbFetch() raises out of memory for a date or time it cannot convert",
 
   con <- local_utf16_large_text_con(extended_types = TRUE)
   dbExecute(con, "CREATE TABLE u (id INTEGER, tm TIME, dttm DATETIME)")
-  dbExecute(con, "INSERT INTO u SELECT id, d, d FROM t")
+  # The first row parses, so the large value in the second row is the only failure
+  dbExecute(con, "INSERT INTO u VALUES (1, '12:34:56', '2026-01-02 12:34:56')")
+  dbExecute(con, "INSERT INTO u SELECT id, d, d FROM t WHERE id = 2")
 
   for (sql in c(
     "SELECT id, d FROM t",
@@ -35,12 +37,13 @@ test_that("dbFetch() raises out of memory for a date or time it cannot convert",
     local({
       local_sqlite_heap_limit(16e6)
 
-      expect_error(
+      # The large value raises the error, not a warning for a failed parse
+      expect_no_warning(expect_error(
         dbGetQuery(con, sql),
         "Cannot read column 2: out of memory",
         fixed = TRUE,
         info = sql
-      )
+      ))
     })
   }
 })

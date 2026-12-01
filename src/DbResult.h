@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -60,12 +61,15 @@ class DbResult : boost::noncopyable {
   // Who uses the result, see Hold and run_guarded() in DbResult.cpp:
   // so that two threads are never in it at once
   std::atomic<int> busy_;
-  // Set by drop_r_share()
+  // Set by drop_r_share(), under `coercions_mutex_`
   bool r_dropped_;
   bool cleared_;
   // The values that the column types changed in the Arrow chunks
   // that a stream read on another thread, see add_thread_coercions()
   std::vector<ArrowCoercion> thread_coercions_;
+  // For `thread_coercions_` and `r_dropped_`: the finalizer of the result
+  // drops R's share while another thread may read a stream of it
+  mutable std::mutex coercions_mutex_;
   // The Arrow streams that hold the result, see add_stream()
   int n_streams_;
   // Those of them that read the execution `streams_execution_`,
@@ -183,8 +187,11 @@ public:
   // On R's main thread: appends the values kept by add_thread_coercions()
   // to `out`, and forgets them
   void take_thread_coercions(std::vector<ArrowCoercion>& out);
+  DbConnectionPtr connection() const;
   // See SqliteResultImpl::claim_arrow_fetch()
   void claim_arrow_fetch(const std::vector<ArrowColumnType>* requested = NULL);
+  // See SqliteResultImpl::claim_arrow_kind()
+  void claim_arrow_kind(ARROW_INTEGERS integers);
   // For an Arrow stream of the result: claims it, see claim_arrow_fetch(),
   // with the types that `requested` requests unless NULL,
   // and reads the rest of an Arrow stream of parameters,

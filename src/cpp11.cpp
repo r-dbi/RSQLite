@@ -42,6 +42,13 @@ extern "C" SEXP _RSQLite_connection_release(SEXP con_) {
   END_CPP11
 }
 // connection.cpp
+SEXP connection_take_thread_coercions(SEXP con);
+extern "C" SEXP _RSQLite_connection_take_thread_coercions(SEXP con) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(connection_take_thread_coercions(cpp11::as_cpp<cpp11::decay_t<SEXP>>(con)));
+  END_CPP11
+}
+// connection.cpp
 bool connection_in_transaction(DbConnectionPtr* con);
 extern "C" SEXP _RSQLite_connection_in_transaction(SEXP con) {
   BEGIN_CPP11
@@ -119,6 +126,22 @@ void result_release(cpp11::external_pointer<DbResultPtr> res);
 extern "C" SEXP _RSQLite_result_release(SEXP res) {
   BEGIN_CPP11
     result_release(cpp11::as_cpp<cpp11::decay_t<cpp11::external_pointer<DbResultPtr>>>(res));
+    return R_NilValue;
+  END_CPP11
+}
+// result.cpp
+void result_drop_r_share(cpp11::external_pointer<DbResultPtr> res);
+extern "C" SEXP _RSQLite_result_drop_r_share(SEXP res) {
+  BEGIN_CPP11
+    result_drop_r_share(cpp11::as_cpp<cpp11::decay_t<cpp11::external_pointer<DbResultPtr>>>(res));
+    return R_NilValue;
+  END_CPP11
+}
+// result.cpp
+void result_claim_arrow(DbResult* res, std::string bigint);
+extern "C" SEXP _RSQLite_result_claim_arrow(SEXP res, SEXP bigint) {
+  BEGIN_CPP11
+    result_claim_arrow(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res), cpp11::as_cpp<cpp11::decay_t<std::string>>(bigint));
     return R_NilValue;
   END_CPP11
 }
@@ -338,6 +361,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_connection_in_transaction",         (DL_FUNC) &_RSQLite_connection_in_transaction,         1},
     {"_RSQLite_connection_limit_length",           (DL_FUNC) &_RSQLite_connection_limit_length,           2},
     {"_RSQLite_connection_release",                (DL_FUNC) &_RSQLite_connection_release,                1},
+    {"_RSQLite_connection_take_thread_coercions",  (DL_FUNC) &_RSQLite_connection_take_thread_coercions,  1},
     {"_RSQLite_connection_valid",                  (DL_FUNC) &_RSQLite_connection_valid,                  1},
     {"_RSQLite_extension_load",                    (DL_FUNC) &_RSQLite_extension_load,                    3},
     {"_RSQLite_result_arrow_stream_thread_join",   (DL_FUNC) &_RSQLite_result_arrow_stream_thread_join,   0},
@@ -347,10 +371,12 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_result_bind",                       (DL_FUNC) &_RSQLite_result_bind,                       2},
     {"_RSQLite_result_bind_arrow_stream",          (DL_FUNC) &_RSQLite_result_bind_arrow_stream,          3},
     {"_RSQLite_result_check_arrow_params",         (DL_FUNC) &_RSQLite_result_check_arrow_params,         3},
+    {"_RSQLite_result_claim_arrow",                (DL_FUNC) &_RSQLite_result_claim_arrow,                2},
     {"_RSQLite_result_column_info",                (DL_FUNC) &_RSQLite_result_column_info,                1},
     {"_RSQLite_result_create",                     (DL_FUNC) &_RSQLite_result_create,                     3},
     {"_RSQLite_result_create_arrow_stream",        (DL_FUNC) &_RSQLite_result_create_arrow_stream,        3},
     {"_RSQLite_result_deferred_shares",            (DL_FUNC) &_RSQLite_result_deferred_shares,            0},
+    {"_RSQLite_result_drop_r_share",               (DL_FUNC) &_RSQLite_result_drop_r_share,               1},
     {"_RSQLite_result_fetch",                      (DL_FUNC) &_RSQLite_result_fetch,                      2},
     {"_RSQLite_result_fetch_arrow_chunk",          (DL_FUNC) &_RSQLite_result_fetch_arrow_chunk,          3},
     {"_RSQLite_result_fetch_declining",            (DL_FUNC) &_RSQLite_result_fetch_declining,            2},

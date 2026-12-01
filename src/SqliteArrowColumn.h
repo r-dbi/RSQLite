@@ -167,6 +167,8 @@ class SqliteArrowColumn {
   std::string timezone;
   // Set when an earlier chunk of the execution fixed the kind
   bool fixed;
+  // How the first chunk types a column of integers, see settle_integers()
+  ARROW_INTEGERS integers;
   // The array of the chunk, started once the kind is decided
   nanoarrow::UniqueArray array;
   // Rows of the chunk seen while undecided, all of them NULL
@@ -182,6 +184,9 @@ class SqliteArrowColumn {
   // as converted or out of range, counted once the type is final:
   // as they are in finish(), all of them converted in promote_to_double()
   CoercionLog open_texts;
+  // Those of a column that settle_integers() turned into the digits
+  // of its integers, named with the int64 that they were read as
+  CoercionLog digit_texts;
   // The bytes of the current value for a utf8 or binary column,
   // set when fits() has read them for append(), see read_bytes(),
   // and whether a utf8 column takes them rather than NULL
@@ -196,12 +201,15 @@ public:
   // `fixed_type` is the type that an earlier chunk of the execution decided,
   // or that the fetch requests, of the kind AK_UNDECIDED otherwise.
   // With `with_alt_types`, the declared type decides a date or time column.
+  // `integers_` says how the first chunk types a column of integers,
+  // see settle_integers().
   SqliteArrowColumn(
     sqlite3_stmt* stmt_,
     int j_,
     const std::string& name_,
     const ArrowColumnType& fixed_type,
-    bool with_alt_types
+    bool with_alt_types,
+    ARROW_INTEGERS integers_ = AI_INT64
   );
 
   ArrowColumnType get_type() const;
@@ -242,6 +250,7 @@ private:
   const char* value_text() const;
   double value_real(int column_type) const;
   void promote_to_double();
+  void settle_integers();
   std::string type_name() const;
   [[noreturn]] void stop_out_of_memory() const;
 };

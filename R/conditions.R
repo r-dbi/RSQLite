@@ -43,6 +43,11 @@
 #' and `dbFetch()` for a later row.
 #' An error in [DBI::dbExecute()] names `dbSendStatement()`,
 #' or `dbBind()` when `params` are given.
+#' An error in [DBI::dbGetQueryArrow()] names `dbSendQueryArrow()`,
+#' or `dbBind()` or `dbBindArrow()` when `params` are given.
+#' An error of [DBI::dbFetchArrowChunk()] has no `rows` field.
+#' An error while an Arrow stream reads is raised by the consumer of the stream,
+#' without these classes and fields, see [SQLiteResultArrow-class].
 #'
 #' # Fields
 #'
@@ -346,6 +351,11 @@ sqlite_extended_codes <- c(
 rethrow <- function(expr, call = dbi_call(parent.frame()), rows = NULL) {
   withCallingHandlers(
     expr,
+    # Raised by abort_fetch_kind(), without a call
+    RSQLite_error_fetch_kind = function(cnd) {
+      cnd$call <- call
+      stop(cnd)
+    },
     RSQLite_error = function(cnd) {
       cnd$call <- call
       if (!is.null(rows) && !is.null(cnd$rows)) {

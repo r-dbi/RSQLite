@@ -38,6 +38,22 @@ enum ARROW_KIND {
 // The unit of a time, timestamp or duration, as Arrow's time units
 enum ARROW_UNIT { AU_SECOND, AU_MILLI, AU_MICRO, AU_NANO };
 
+// How the first chunk of an execution types a column of integers,
+// see SqliteArrowColumn::settle_integers().
+// AI_INT64 always takes int64, as the internal Arrow fetches do.
+// The others are those of DBI's Arrow methods, see dbSendQueryArrow(),
+// and type it as dbFetch() does for the `bigint` of the connection:
+// int32 if every integer fits, otherwise int64 for "integer64",
+// int32 with NULL beyond its range for "integer", double for "numeric",
+// and utf8 for "character".
+enum ARROW_INTEGERS {
+  AI_INT64,
+  AI_INTEGER64,
+  AI_INTEGER,
+  AI_NUMERIC,
+  AI_CHARACTER
+};
+
 // A kind with the unit and the time zone of its type.
 // Types without a unit keep AU_MICRO, those without a time zone an empty one,
 // so that equal types compare equal.

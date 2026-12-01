@@ -5,6 +5,7 @@ SqliteArrowChunkSink::SqliteArrowChunkSink(
   sqlite3_stmt* stmt_,
   const int64_t n_max_,
   const bool with_alt_types_,
+  const ARROW_INTEGERS integers_,
   const int64_t max_bytes_,
   std::vector<ArrowColumnType>& kinds_,
   const std::vector<ArrowColumnType>* requested_
@@ -12,6 +13,7 @@ SqliteArrowChunkSink::SqliteArrowChunkSink(
     : stmt(stmt_),
       n_max(n_max_),
       with_alt_types(with_alt_types_),
+      integers(integers_),
       max_bytes(max_bytes_),
       n(0),
       kinds(kinds_),
@@ -33,7 +35,8 @@ void SqliteArrowChunkSink::begin(
       !kinds.empty()      ? kinds[j]
       : requested != NULL ? (*requested)[j]
                           : ArrowColumnType(),
-      with_alt_types
+      with_alt_types,
+      integers
     );
   }
 }

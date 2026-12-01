@@ -3,7 +3,9 @@
 
 #include <boost/noncopyable.hpp>
 #include <boost/shared_ptr.hpp>
+#include <vector>
 #include "sqlite3-cpp.h"
+#include "SqliteArrowCoercion.h"
 
 class DbResult;
 
@@ -66,6 +68,15 @@ public:
   void add_dropped_result(int n);
   long n_dropped_results() const;
 
+  // The values that the column types changed in Arrow chunks
+  // that a stream read on another thread from a result that R no longer holds,
+  // see ArrowWarningQueue: R's main thread raises their warnings
+  // at its next call on the connection or on one of its results,
+  // see flush_connection_warnings() in R,
+  // and when it releases a stream of the connection, see SqliteArrowStream.cpp.
+  // Lost if neither comes, see ?"SQLiteResultArrow-class".
+  const ArrowWarningQueuePtr& orphan_queue() const;
+
   bool with_alt_types() const;
   bool check_utf8() const;
 
@@ -83,6 +94,7 @@ private:
   const bool with_alt_types_;
   const bool check_utf8_;
   SEXP busy_callback_;
+  const ArrowWarningQueuePtr orphans_;
   void release_callback_data();
   void close_handle(sqlite3* conn);
   static int busy_callback_helper(void* data, int num);

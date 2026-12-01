@@ -110,6 +110,215 @@ test_that("blobs in a utf8 column keep their bytes", {
   expect_identical(arrow_values(chunks[[1]])$s, c("a", "b", "", "é", NA))
 })
 
+test_that("text and blobs that aren't valid UTF-8 are NULL in a utf8 column", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_utf8_check_con()
+  ascii <- strrep("61", 20)
+  hex <- c(
+    "61", "ff", "c3", "c0af", "eda080", "f4908080",
+    paste0(ascii, "ff", ascii), paste0(ascii, "e282"),
+    "c3a9", paste0(ascii, "f09f9880", ascii)
+  )
+  dbWriteTable(con, "t", data.frame(id = seq_along(hex), h = hex))
+  bytes <- dbGetQuery(con, "SELECT unhex(h) AS b FROM t ORDER BY id")$b
+  valid <- c(TRUE, rep(FALSE, 7), TRUE, TRUE)
+  expected <- rep(NA_character_, length(hex))
+  expected[valid] <- vapply(bytes[valid], rawToChar, character(1))
+  Encoding(expected) <- "UTF-8"
+
+  # Text cast from blobs, and blobs after text, in a utf8 column,
+  # as dbFetch() reads them with check_utf8 = TRUE
+  sql <- paste(
+    "SELECT CAST(unhex(h) AS TEXT) AS s, iif(id = 1, 'a', unhex(h)) AS b",
+    "FROM t ORDER BY id"
+  )
+  chunks <- expect_same_chunks(
+    con,
+    sql,
+    -1,
+    mixed = TRUE,
+    invalid_utf8 = TRUE
+  )
+  expect_equal(arrow_formats(chunks[[1]]), c(s = "u", b = "u"))
+  expect_identical(
+    arrow_values(chunks[[1]]),
+    data.frame(s = expected, b = expected)
+  )
+  # Also in later chunks, which start with such values
+  expect_same_chunks(con, sql, c(3, 3, -1), mixed = TRUE, invalid_utf8 = TRUE)
+
+  # A binary column keeps the bytes of text as they are
+  chunks <- expect_same_chunks(
+    con,
+    paste(
+      "SELECT unhex(h) AS b, iif(id = 1, x'61', CAST(unhex(h) AS TEXT)) AS s",
+      "FROM t ORDER BY id"
+    ),
+    -1,
+    mixed = TRUE
+  )
+  expect_equal(arrow_formats(chunks[[1]]), c(b = "z", s = "z"))
+  expect_identical(
+    arrow_values(chunks[[1]]),
+    data.frame(b = blob::as_blob(bytes), s = blob::as_blob(bytes))
+  )
+})
+
+test_that("text and blobs with a NUL byte are NULL in a utf8 column", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_utf8_check_con()
+  values <- "(x'610062'), (x'6100'), (x'0061'), (x'00')"
+
+  # Text, text cast from blobs, and blobs after text
+  sqls <- c(
+    "SELECT 'a' || char(0) || 'b' AS s",
+    paste("SELECT CAST(column1 AS TEXT) AS s FROM (VALUES", values, ")"),
+    paste("SELECT column1 AS s FROM (VALUES ('a'),", values, ")")
+  )
+  expected <- list(NA_character_, rep(NA_character_, 4), c("a", rep(NA, 4)))
+  for (i in seq_along(sqls)) {
+    chunks <- expect_same_chunks(
+      con,
+      sqls[[i]],
+      -1,
+      mixed = TRUE,
+      invalid_utf8 = TRUE
+    )
+    expect_equal(arrow_formats(chunks[[1]]), c(s = "u"), info = sqls[[i]])
+    expect_identical(
+      arrow_values(chunks[[1]])$s,
+      expected[[i]],
+      info = sqls[[i]]
+    )
+  }
+
+  # A binary column keeps all bytes
+  res <- local_arrow_result(con, paste(
+    "SELECT column1 AS b FROM",
+    "(VALUES (x'00'), (CAST(x'610062' AS TEXT)), (CAST(x'0061' AS TEXT)))"
+  ))
+  chunk <- fetch_arrow_chunk(res)
+  expect_valid_chunk(chunk)
+  expect_identical(
+    arrow_values(chunk)$b,
+    blob::blob(as.raw(0), as.raw(c(0x61, 0, 0x62)), as.raw(c(0, 0x61)))
+  )
+})
+
+test_that("a utf8 column agrees with check_utf8 = TRUE on random bytes", {
+  skip_if_not_installed("nanoarrow")
+  withr::local_seed(20261201)
+  con <- local_utf8_check_con()
+  bytes <- as.raw(c(
+    0x00, 0x20:0x7e, 0x80:0xbf, 0xc2, 0xc3, 0xe2, 0xed, 0xf0, 0xf4, 0xff
+  ))
+  prob <- c(1, rep(30, 95), rep(2, 64), 5, 5, 5, 2, 3, 2, 1)
+  values <- lapply(
+    sample(0:20, 500, replace = TRUE),
+    function(n) sample(bytes, n, replace = TRUE, prob = prob)
+  )
+  dbExecute(con, "CREATE TABLE t (id INTEGER PRIMARY KEY, b BLOB)")
+  dbExecute(
+    con,
+    "INSERT INTO t (b) VALUES (?)",
+    params = list(blob::as_blob(values))
+  )
+
+  # Text and blobs alternate after a first value of text
+  chunks <- expect_same_chunks(
+    con,
+    paste(
+      "SELECT iif(id % 2 = 1, CAST(b AS TEXT), b) AS s",
+      "FROM t ORDER BY id"
+    ),
+    -1,
+    mixed = TRUE,
+    invalid_utf8 = TRUE
+  )
+  expect_equal(arrow_formats(chunks[[1]]), c(s = "u"))
+  valid <- utf8_reference(values)
+  expect_true(any(valid))
+  expect_true(any(!valid))
+  expect_identical(is.na(arrow_values(chunks[[1]])$s), !valid)
+})
+
+test_that("a UTF-16 database gives text as UTF-8 and blobs as their bytes", {
+  skip_if_not_installed("nanoarrow")
+  skip_if_not_installed("bit64")
+  text <- c(
+    "abc", "Grüße, 日本", "\U0001f600", "", strrep("é日", 100000)
+  )
+  # 'a' and a lone surrogate at the end, in the order of bytes of each encoding
+  lone <- c(`UTF-16le` = "x'610000d8'", `UTF-16be` = "x'0061d800'")
+
+  for (encoding in names(lone)) {
+    con <- local_utf8_check_con(encoding = encoding)
+    expect_equal(dbGetQuery(con, "PRAGMA encoding")$encoding, encoding)
+    dbExecute(con, "CREATE TABLE t (id INTEGER PRIMARY KEY, s TEXT)")
+    dbExecute(con, "INSERT INTO t (s) VALUES (?)", params = list(text))
+
+    # Text as UTF-8, also in a binary column, with its UTF-8 bytes
+    sql <- "SELECT s, iif(id = 1, x'00ff', s) AS b FROM t ORDER BY id"
+    chunks <- expect_same_chunks(con, sql, -1, mixed = TRUE)
+    expect_equal(arrow_formats(chunks[[1]]), c(s = "u", b = "z"))
+    values <- arrow_values(chunks[[1]])
+    expect_identical(values$s, text, info = encoding)
+    expect_identical(
+      values$b,
+      blob::as_blob(c(list(as.raw(c(0, 255))), lapply(text[-1], charToRaw))),
+      info = encoding
+    )
+    for (ns in list(c(1, 1, 1, 1, 1, 1), c(2, 2, 2))) {
+      expect_same_chunks(con, "SELECT s FROM t ORDER BY id", ns)
+    }
+
+    # Blobs keep their bytes in a utf8 column;
+    # a lone surrogate at the end of the text and a NUL character make it NULL
+    sql <- paste0(
+      "SELECT column1 AS x FROM (VALUES ('a'), (x'6162'), (x'c3a9'), ",
+      "(x'ff'), (CAST(", lone[[encoding]], " AS TEXT)), ",
+      "('a' || char(0) || 'b'), (12), (1.5), ('é'))"
+    )
+    chunks <- expect_same_chunks(
+      con,
+      sql,
+      -1,
+      mixed = TRUE,
+      invalid_utf8 = TRUE
+    )
+    expect_identical(
+      arrow_values(chunks[[1]])$x,
+      c("a", "ab", "é", NA, NA, NA, "12", "1.5", "é"),
+      info = encoding
+    )
+
+    # Text and blobs of UTF-16 digits in int64 and double columns,
+    # as SQLite reads them
+    digits <- c("12", " 3.5x", "9223372036854775808", "abc", "1e3")
+    dbExecute(con, "CREATE TABLE u (id INTEGER PRIMARY KEY, v TEXT)")
+    dbExecute(con, "INSERT INTO u (v) VALUES (?)", params = list(digits))
+    cast <- dbGetQuery(con, "SELECT CAST(v AS REAL) AS r FROM u ORDER BY id")$r
+    expect_identical(cast, c(12, 3.5, 9223372036854775808, 0, 1000))
+    res <- local_arrow_result(con, paste(
+      "SELECT 0 AS id, 1 AS i, 1 AS ib, 1.5 AS r, 1.5 AS rb UNION ALL",
+      "SELECT id, v, CAST(v AS BLOB), v, CAST(v AS BLOB) FROM u ORDER BY id"
+    ))
+    chunk <- fetch_arrow_chunk(res)
+    expect_valid_chunk(chunk)
+    expect_equal(
+      arrow_formats(chunk),
+      c(id = "l", i = "l", ib = "l", r = "g", rb = "g")
+    )
+    values <- arrow_values(chunk, bit64::integer64())
+    i <- c("1", "12", "3", NA, "0", "1")
+    expect_identical(as.character(values$i), i, info = encoding)
+    expect_identical(as.character(values$ib), i, info = encoding)
+    expect_identical(values$r, c(1.5, cast), info = encoding)
+    expect_identical(values$rb, c(1.5, cast), info = encoding)
+    dbClearResult(res)
+  }
+})
+
 test_that("text and blobs in int64 and double columns as SQLite reads them", {
   skip_if_not_installed("nanoarrow")
   skip_if_not_installed("bit64")

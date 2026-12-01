@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "SqliteArrowColumn.h"
 #include "affinity.h"
+#include "utf8.h"
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -202,6 +203,8 @@ void SqliteArrowColumn::append_int64(const int column_type) {
 // A blob keeps its bytes, also in a utf8 column;
 // text and numbers are read as UTF-8 text, also in a binary column,
 // as dbFetch() reads them.
+// In a utf8 column, text or a blob that isn't valid UTF-8 or holds a NUL byte
+// is NULL; numbers render as ASCII.
 void SqliteArrowColumn::append_bytes(const int column_type) {
   struct ArrowBufferView bytes;
   if (column_type == SQLITE_BLOB) {
@@ -221,6 +224,16 @@ void SqliteArrowColumn::append_bytes(const int column_type) {
     // and comes before sqlite3_column_bytes()
     bytes.data.data = value_text();
     bytes.size_bytes = sqlite3_column_bytes(stmt, j);
+  }
+
+  if (kind == AK_STRING &&
+      (column_type == SQLITE_TEXT || column_type == SQLITE_BLOB) &&
+      !rsqlite_is_utf8_string(
+        bytes.data.as_char,
+        static_cast<size_t>(bytes.size_bytes)
+      )) {
+    append_null();
+    return;
   }
 
   // The data of the chunk so far, which the 32-bit offsets address

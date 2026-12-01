@@ -28,6 +28,10 @@ connection_in_transaction <- function(con) {
   .Call(`_RSQLite_connection_in_transaction`, con)
 }
 
+connection_statement_reading <- function(con) {
+  .Call(`_RSQLite_connection_statement_reading`, con)
+}
+
 connection_limit_length <- function(con, n) {
   .Call(`_RSQLite_connection_limit_length`, con, n)
 }

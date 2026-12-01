@@ -66,9 +66,14 @@ compat_name <- function(name, .name) {
   }
 }
 
+# A savepoint name that no other call of this process uses,
+# numbered rather than random, so that it leaves R's random number generator alone
+savepoint_ids <- new.env(parent = emptyenv())
+savepoint_ids$n <- 0
+
 get_savepoint_id <- function(name) {
-  random_string <- paste(sample(letters, 10, replace = TRUE), collapse = "")
-  paste0(name, "_", Sys.getpid(), "_", random_string)
+  savepoint_ids$n <- savepoint_ids$n + 1
+  paste0(name, "_", Sys.getpid(), "_", savepoint_ids$n)
 }
 
 #' @export
@@ -88,4 +93,38 @@ rollback_savepoint <- function(conn, name, in_transaction) {
   } else {
     dbExecute(conn, "ROLLBACK")
   }
+}
+
+# Evaluates `code` in the new savepoint of `conn` named after `method`,
+# for the methods that write from Arrow streams, and releases it.
+# After a failure, also of the release, no savepoint or transaction
+# that this call began remains open, see abandon_savepoint(),
+# and the error of the failure is raised.
+with_savepoint <- function(conn, method, code) {
+  in_transaction <- connection_in_transaction(conn@ptr)
+  name <- get_savepoint_id(method)
+  dbBegin(conn, name = name)
+  on.exit(abandon_savepoint(conn, name, in_transaction))
+  out <- code
+  dbCommit(conn, name = name)
+  on.exit(NULL)
+  out
+}
+
+# Rolls back the savepoint `name` after a failure, from on.exit(),
+# with rollback_savepoint(): a savepoint that began the transaction
+# with ROLLBACK, which also ends a transaction whose RELEASE failed.
+# SQLite may have rolled back the whole transaction itself,
+# as for ON CONFLICT ROLLBACK, RAISE(ROLLBACK) or some I/O errors,
+# and the savepoint with it: then nothing is left to roll back.
+# A failure here is a warning, so that the original error is the one raised.
+abandon_savepoint <- function(conn, name, in_transaction) {
+  tryCatch(
+    if (connection_in_transaction(conn@ptr)) {
+      rollback_savepoint(conn, name, in_transaction)
+    },
+    error = function(e) {
+      warningc("Can't roll back savepoint ", name, ": ", conditionMessage(e))
+    }
+  )
 }

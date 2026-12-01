@@ -269,18 +269,23 @@ with one prepared \code{INSERT} that binds the stream as \code{dbBindArrow()} do
 and returns the number of rows inserted.
 A stream with a field of a type that \code{dbBindArrow()} can't bind, such as a decimal,
 is inserted as DBI's default method inserts it:
-through the data frame that nanoarrow converts each chunk to, with \code{dbAppendTable()}.
+through the data frame that nanoarrow converts each chunk to,
+but with 64-bit integers as \code{integer64}, which keeps their values.
 \code{dbWriteTableArrow()} creates, overwrites or appends to the table
 as \code{\link[DBI:dbWriteTable]{DBI::dbWriteTable()}} does for a data frame.
 
-Each of these methods runs in a savepoint:
-if the stream or SQLite fails, also after some rows have been inserted,
-the database is left as it was.
+\code{dbAppendTableArrow()} and \code{dbWriteTableArrow()} run in a savepoint:
+if the stream or SQLite fails, also after some rows have been inserted or when the commit fails,
+the database is left as it was, with no transaction left open by the call,
+and the error is raised.
+A transaction of the caller stays open, unless SQLite has rolled it back itself,
+as for \verb{ON CONFLICT ROLLBACK}.
 DBI's default \code{dbAppendTableArrow()} appended each chunk on its own,
 and kept the chunks before a failure.
 While another result of the connection is reading, such as the stream of \code{\link[DBI:dbReadTableArrow]{DBI::dbReadTableArrow()}},
 the stream is read to its end first, as for \code{dbBindArrow()},
-so that a stream of the table that it is appended to inserts only the rows that were there before.
+before the first row is inserted and before \code{dbWriteTableArrow()} drops a table to overwrite it,
+so that a stream of the table that is written inserts the rows that were there before.
 The methods refuse arguments that they don't use, such as \code{field.types},
 where DBI's default methods ignored most of them.
 }

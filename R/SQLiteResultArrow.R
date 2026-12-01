@@ -160,18 +160,23 @@ NULL
 #' and returns the number of rows inserted.
 #' A stream with a field of a type that `dbBindArrow()` can't bind, such as a decimal,
 #' is inserted as DBI's default method inserts it:
-#' through the data frame that nanoarrow converts each chunk to, with `dbAppendTable()`.
+#' through the data frame that nanoarrow converts each chunk to,
+#' but with 64-bit integers as `integer64`, which keeps their values.
 #' `dbWriteTableArrow()` creates, overwrites or appends to the table
 #' as [DBI::dbWriteTable()] does for a data frame.
 #'
-#' Each of these methods runs in a savepoint:
-#' if the stream or SQLite fails, also after some rows have been inserted,
-#' the database is left as it was.
+#' `dbAppendTableArrow()` and `dbWriteTableArrow()` run in a savepoint:
+#' if the stream or SQLite fails, also after some rows have been inserted or when the commit fails,
+#' the database is left as it was, with no transaction left open by the call,
+#' and the error is raised.
+#' A transaction of the caller stays open, unless SQLite has rolled it back itself,
+#' as for `ON CONFLICT ROLLBACK`.
 #' DBI's default `dbAppendTableArrow()` appended each chunk on its own,
 #' and kept the chunks before a failure.
 #' While another result of the connection is reading, such as the stream of [DBI::dbReadTableArrow()],
 #' the stream is read to its end first, as for `dbBindArrow()`,
-#' so that a stream of the table that it is appended to inserts only the rows that were there before.
+#' before the first row is inserted and before `dbWriteTableArrow()` drops a table to overwrite it,
+#' so that a stream of the table that is written inserts the rows that were there before.
 #' The methods refuse arguments that they don't use, such as `field.types`,
 #' where DBI's default methods ignored most of them.
 #'

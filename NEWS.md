@@ -39,6 +39,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   A stream that another result of the connection reads, such as one of `dbReadTableArrow()` on the same table,
   is read to its end before the first row is inserted.
   Fields of types that the Arrow bind can't bind, such as decimals, still go through data frames as before.
+  A failed commit, or a failure after which SQLite rolled the transaction back, leaves no transaction open and raises its own error.
   The methods refuse arguments that they don't use, such as `field.types`, which DBI's default methods ignored.
 
 ## Bug fixes

@@ -44,7 +44,7 @@ Imports:
     DBI (>= 1.2.0),
     memoise,
     methods,
-    rlang
+    rlang (>= 1.0.0)
 Suggests: 
     callr,
     cli,

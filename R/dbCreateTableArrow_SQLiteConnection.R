@@ -6,6 +6,7 @@ NULL
 dbCreateTableArrow_SQLiteConnection <- function(conn, name, value, ..., temporary = FALSE) {
   call <- dbi_call(environment())
   rlang::check_dots_empty(call = call)
+  rlang::check_installed("nanoarrow", call = call)
   check_flag(temporary, call = call)
   name <- quote_table_name(conn, name, call = call)
   if (!inherits(value, "nanoarrow_schema")) {
@@ -34,12 +35,18 @@ arrow_field_types <- function(conn, schema, call) {
   }
   ptype <- nanoarrow::infer_nanoarrow_ptype(schema)
   types <- db_data_types(conn, ptype)
-  is_integer <- vlapply(schema$children, function(field) {
+  types[arrow_integer_fields(schema)] <- "INTEGER"
+  types
+}
+
+# Whether each field of the struct `schema` is of uint32, int64 or uint64,
+# also as the values of a dictionary,
+# which nanoarrow converts to doubles by default
+arrow_integer_fields <- function(schema) {
+  vlapply(schema$children, function(field) {
     if (!is.null(field$dictionary)) {
       field <- field$dictionary
     }
     nanoarrow::nanoarrow_schema_parse(field)$type %in% c("uint32", "int64", "uint64")
   })
-  types[is_integer] <- "INTEGER"
-  types
 }

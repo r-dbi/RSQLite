@@ -401,8 +401,9 @@ test_that("dbWriteTableArrow() creates, overwrites and appends as dbWriteTable()
 test_that("a type that the Arrow bind can't bind goes through data frames as with DBI's default", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
+  skip_if_not_installed("bit64")
   decimal <- nanoarrow::as_nanoarrow_array(
-    data.frame(x = c(1.5, 2.25), y = c(2^53 + 1, 1)),
+    data.frame(x = c(1.5, 2.25), y = bit64::as.integer64(c("9007199254740993", "1"))),
     schema = nanoarrow::na_struct(list(
       x = nanoarrow::na_decimal128(10, 2),
       y = nanoarrow::na_int64()
@@ -416,6 +417,11 @@ test_that("a type that the Arrow bind can't bind goes through data frames as wit
   expect_identical(
     dbGetQuery(con, "SELECT x, typeof(x) AS tx, typeof(y) AS ty FROM t"),
     data.frame(x = c(1.5, 2.25), tx = "real", ty = "integer")
+  )
+  # 64-bit integers keep their values, unlike with DBI's default
+  expect_identical(
+    dbGetQuery(con, "SELECT CAST(y AS TEXT) AS y FROM t")$y,
+    c("9007199254740993", "1")
   )
   expect_identical(dbAppendTableArrow(con, "t", decimal), 2L)
 
@@ -467,4 +473,98 @@ test_that("arguments that are missing or don't fit fail before any change", {
   expect_error(dbAppendTableArrow(closed, "t", df))
   expect_error(dbCreateTableArrow(closed, "u", df))
   expect_error(dbWriteTableArrow(closed, "u", df))
+})
+
+test_that("a failed release leaves no transaction open, and later writes are kept", {
+  skip_if_not_installed("nanoarrow")
+  path <- withr::local_tempfile(fileext = ".sqlite")
+  con <- dbConnect(SQLite(), path)
+  withr::defer(if (dbIsValid(con)) dbDisconnect(con))
+  other <- dbConnect(SQLite(), path)
+  withr::defer(dbDisconnect(other))
+  sqliteSetBusyHandler(con, 100L)
+  dbWriteTable(con, "t", data.frame(x = 1:3))
+
+  # A read transaction of the other connection keeps the release,
+  # which commits, from getting its lock
+  dbBegin(other)
+  expect_identical(nrow(dbGetQuery(other, "SELECT * FROM t")), 3L)
+  expect_error(
+    dbAppendTableArrow(con, "t", data.frame(x = 4L)),
+    "database is locked",
+    class = "RSQLite_error_busy"
+  )
+  expect_false(sqliteIsTransacting(con))
+  expect_error(
+    dbWriteTableArrow(con, "u", data.frame(y = 1L)),
+    "database is locked",
+    class = "RSQLite_error_busy"
+  )
+  expect_false(sqliteIsTransacting(con))
+  dbCommit(other)
+
+  expect_identical(dbAppendTableArrow(con, "t", data.frame(x = 5:9)), 5L)
+  dbWriteTableArrow(con, "u", data.frame(y = 1L))
+  expect_false(sqliteIsTransacting(con))
+  dbDisconnect(con)
+  expect_identical(dbGetQuery(other, "SELECT count(*) AS n FROM t")$n, 8L)
+  expect_true(dbExistsTable(other, "u"))
+})
+
+test_that("an error after which SQLite rolled back the transaction is raised as it is", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (a INTEGER UNIQUE ON CONFLICT ROLLBACK)")
+  dbExecute(con, "CREATE TABLE u (a)")
+  dbExecute(con, paste(
+    "CREATE TRIGGER u_check BEFORE INSERT ON u WHEN new.a < 0",
+    "BEGIN SELECT RAISE(ROLLBACK, 'negative'); END"
+  ))
+  for (append in list(dbAppendTableArrow, function(con, name, value) {
+    dbWriteTableArrow(con, name, value, append = TRUE)
+  })) {
+    expect_error(
+      append(con, "t", data.frame(a = c(1L, 1L))),
+      "UNIQUE constraint failed: t.a",
+      class = "RSQLite_error_constraint"
+    )
+    expect_false(sqliteIsTransacting(con))
+    expect_error(append(con, "u", data.frame(a = c(1L, -1L))), "negative")
+    expect_false(sqliteIsTransacting(con))
+
+    # Also inside a transaction of the caller, which SQLite ends
+    dbBegin(con)
+    dbExecute(con, "INSERT INTO u VALUES (9)")
+    expect_error(append(con, "u", data.frame(a = -1L)), "negative")
+    expect_false(sqliteIsTransacting(con))
+  }
+  expect_identical(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 0L)
+  expect_identical(dbGetQuery(con, "SELECT count(*) AS n FROM u")$n, 0L)
+})
+
+test_that("a table can be overwritten from a stream of itself", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbWriteTable(con, "t", data.frame(a = 1:3))
+  dbWriteTableArrow(con, "t", dbReadTableArrow(con, "t"), overwrite = TRUE)
+  expect_identical(dbReadTable(con, "t"), data.frame(a = 1:3))
+  dbWriteTableArrow(
+    con,
+    "t",
+    dbGetQueryArrow(con, "SELECT a * 2 AS b FROM t"),
+    overwrite = TRUE
+  )
+  expect_identical(dbReadTable(con, "t"), data.frame(b = c(2L, 4L, 6L)))
+  expect_false(sqliteIsTransacting(con))
+})
+
+test_that("the methods leave the random number generator alone", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  withr::local_seed(1)
+  expected <- runif(1)
+  withr::local_seed(1)
+  dbWriteTableArrow(con, "t", data.frame(a = 1L))
+  dbAppendTableArrow(con, "t", data.frame(a = 2L))
+  expect_identical(runif(1), expected)
 })

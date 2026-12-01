@@ -57,17 +57,29 @@ The "Usage" section lists the methods overridden by \pkg{RSQLite}.
 
 The first chunk of an execution decides the Arrow type of each column
 by its first value that is not \code{NULL}:
-int64 for an integer, double for a real, utf8 for text, and binary for a blob.
+integers for an integer, double for a real, utf8 for text, and binary for a blob.
 A column of only \code{NULL} values takes the type of its declared affinity,
-or the null type without one, as for an expression.
+int32 for \code{INTEGER}, or the null type without one, as for an expression.
 With \code{extended_types = TRUE} in \code{\link[DBI:dbConnect]{DBI::dbConnect()}},
 a column declared \code{DATE}, \code{TIME}, \code{DATETIME} or \code{TIMESTAMP}
 is date32, time64[us] or timestamp[us, UTC].
-Later chunks keep these types.
-nanoarrow converts int64 to double by default,
-so \code{as.data.frame()} gives doubles where \code{\link[DBI:dbFetch]{DBI::dbFetch()}} gives integers.
+
+A column of integers is int32 if every integer of the first chunk fits into 32 bits,
+as \code{\link[DBI:dbFetch]{DBI::dbFetch()}} returns an R integer then.
+Otherwise, its type follows the \code{bigint} argument of \code{\link[DBI:dbConnect]{DBI::dbConnect()}},
+as \code{dbFetch()} does: int64 for \code{"integer64"}, the default,
+int32 with \code{NULL} for the values beyond its range for \code{"integer"},
+double for \code{"numeric"}, and utf8 with the digits of the integers for \code{"character"}.
+A real in the first chunk makes the column double instead.
+
+Later chunks keep the types of the first.
+This is the cost of int32 by default:
+an integer beyond 32 bits that comes after the first chunk
+is \code{NULL} in an int32 column, with a warning,
+where \code{dbFetch()} would return the rows of that fetch as \code{integer64}.
+A cast in SQL, such as \verb{CAST(x AS REAL)}, avoids this for a column that may hold such integers.
 A value that its column's type changes or can't hold,
-such as text in an int64 column or text that is not valid UTF-8 in a utf8 column,
+such as text in an integer column or text that is not valid UTF-8 in a utf8 column,
 is converted or \code{NULL},
 with one warning for each column and kind of change in a chunk,
 as \code{\link[DBI:dbFetch]{DBI::dbFetch()}} warns about the values it converts.

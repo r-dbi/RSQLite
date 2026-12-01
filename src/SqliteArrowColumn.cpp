@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 
 // Whether a double holds `value` exactly, as it does up to 2^53 in magnitude
 static bool double_holds(const int64_t value) {
@@ -133,7 +134,8 @@ SqliteArrowColumn::SqliteArrowColumn(
   const int j_,
   const std::string& name_,
   const ArrowColumnType& fixed_type,
-  const bool with_alt_types
+  const bool with_alt_types,
+  const ARROW_INTEGERS integers_
 )
     : stmt(stmt_),
       j(j_),
@@ -141,6 +143,7 @@ SqliteArrowColumn::SqliteArrowColumn(
       kind(AK_UNDECIDED),
       unit(AU_MICRO),
       fixed(false),
+      integers(integers_),
       pending_nulls(0),
       bytes_read(false),
       bytes_valid(true),
@@ -188,6 +191,8 @@ void SqliteArrowColumn::finish() {
   if (kind == AK_UNDECIDED) {
     // Every value of the chunk was NULL, also in a chunk of no rows
     start(kind_from_decltype());
+  } else if (kind == AK_INT64 && !fixed && integers != AI_INT64) {
+    settle_integers();
   }
   // The text and blobs of an int64 column that no real widened
   coercions.add(open_texts);
@@ -245,7 +250,8 @@ ARROW_KIND SqliteArrowColumn::kind_from_decltype() const {
 
   switch (sqlite3AffinityType(decl_type)) {
   case SQLITE_AFF_INTEGER:
-    return AK_INT64;
+    // As dbFetch() reads such a column, see settle_integers()
+    return integers == AI_INT64 ? AK_INT64 : AK_INT32;
   case SQLITE_AFF_NUMERIC:
   case SQLITE_AFF_REAL:
     return AK_DOUBLE;
@@ -527,7 +533,13 @@ void SqliteArrowColumn::append_bytes(const int column_type) {
     append_null();
     return;
   }
-  if (column_type != (is_utf8_kind(kind) ? SQLITE_TEXT : SQLITE_BLOB)) {
+  // With bigint = "character", an integer in a utf8 column isn't counted:
+  // settle_integers() makes utf8 columns of integers then,
+  // and a later chunk can't tell them from columns of text
+  const bool digits = integers == AI_CHARACTER && kind == AK_STRING &&
+                      column_type == SQLITE_INTEGER;
+  if (column_type != (is_utf8_kind(kind) ? SQLITE_TEXT : SQLITE_BLOB) &&
+      !digits) {
     coercions.record(CK_CONVERTED, column_type);
   }
   check_arrow(
@@ -1150,6 +1162,82 @@ void SqliteArrowColumn::promote_to_double() {
   std::vector<std::pair<int64_t, double> >().swap(text_reals);
   coercions.add_as(open_texts, CK_CONVERTED);
   open_texts.clear();
+}
+
+// Settles the type of an int64 column at the end of the first chunk
+// of an execution as dbFetch() types a column of integers,
+// for the fetches of DBI's Arrow methods, see ARROW_INTEGERS:
+// int32 if every value of the chunk fits into 32 bits, as dbFetch()
+// returns an R integer then, whatever the `bigint` of the connection.
+// Otherwise by `bigint`: int64 for "integer64", the default;
+// int32 for "integer", with NULL for the values beyond its range,
+// counted as out of range, where dbFetch() gives NA;
+// double for "numeric", see promote_to_double();
+// and utf8 for "character", with the decimal digits of each integer.
+// Text and blobs are their leading integers by then, see append_int64().
+// The later chunks keep the type, see append_value(): an int32 column
+// takes an integer beyond its range as NULL, counted as out of range,
+// where dbFetch() would read the rows of a later fetch as integer64.
+void SqliteArrowColumn::settle_integers() {
+  const int64_t n = array->length;
+  const int64_t* values =
+    reinterpret_cast<const int64_t*>(ArrowArrayBuffer(array.get(), 1)->data);
+  const struct ArrowBitmap* validity = ArrowArrayValidityBitmap(array.get());
+  const bool has_nulls = validity->buffer.size_bytes > 0;
+  bool fits = true;
+  for (int64_t i = 0; i < n && fits; ++i) {
+    if (!has_nulls || ArrowBitGet(validity->buffer.data, i)) {
+      fits = values[i] >= INT32_MIN && values[i] <= INT32_MAX;
+    }
+  }
+
+  ARROW_KIND target = AK_INT32;
+  if (!fits) {
+    switch (integers) {
+    case AI_INTEGER:
+      break;
+    case AI_NUMERIC:
+      promote_to_double();
+      return;
+    case AI_CHARACTER:
+      target = AK_STRING;
+      break;
+    case AI_INT64:
+    case AI_INTEGER64:
+    default:
+      return;
+    }
+  }
+
+  nanoarrow::UniqueArray ints;
+  array.move(ints.get());
+  values =
+    reinterpret_cast<const int64_t*>(ArrowArrayBuffer(ints.get(), 1)->data);
+  validity = ArrowArrayValidityBitmap(ints.get());
+  start(target);
+  check_arrow(ArrowArrayReserve(array.get(), n), "Can't allocate Arrow array");
+  for (int64_t i = 0; i < n; ++i) {
+    if (has_nulls && !ArrowBitGet(validity->buffer.data, i)) {
+      append_null();
+    } else if (target == AK_STRING) {
+      const std::string digits = std::to_string(values[i]);
+      struct ArrowStringView view;
+      view.data = digits.data();
+      view.size_bytes = static_cast<int64_t>(digits.size());
+      check_arrow(
+        ArrowArrayAppendString(array.get(), view),
+        "Can't append to Arrow array"
+      );
+    } else if (values[i] < INT32_MIN || values[i] > INT32_MAX) {
+      coercions.record(CK_OUT_OF_RANGE, SQLITE_INTEGER);
+      append_null();
+    } else {
+      check_arrow(
+        ArrowArrayAppendInt(array.get(), values[i]),
+        "Can't append to Arrow array"
+      );
+    }
+  }
 }
 
 // The Arrow type as the warnings about the values name it,

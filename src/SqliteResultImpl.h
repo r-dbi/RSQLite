@@ -103,6 +103,9 @@ private:
   // The most bytes of text or blobs in a utf8 or binary column of a chunk,
   // the 2^31 - 1 that their 32-bit offsets address unless a test lowers them
   int64_t arrow_max_bytes_;
+  // How the first Arrow chunk of an execution types a column of integers,
+  // set by claim_arrow_kind()
+  ARROW_INTEGERS arrow_integers_;
   // The failure that ended an execution claimed for Arrow fetches,
   // which its later Arrow fetches raise again, see read_into()
   ARROW_FAILURE arrow_failure_;
@@ -204,8 +207,9 @@ public:
   // see check_arrow_request(); the fetches pass them on
   void claim_arrow_fetch(const std::vector<ArrowColumnType>* requested = NULL);
   // Claims the result for Arrow fetches without the checks of a fetch,
-  // also before it is bound, as dbSendQueryArrow() does
-  void claim_arrow_kind();
+  // also before it is bound, as dbSendQueryArrow() does,
+  // whose fetches type integers by `integers`, see ARROW_INTEGERS
+  void claim_arrow_kind(ARROW_INTEGERS integers);
   // Reads rows into `sink` until it has enough or the result is complete,
   // see SqliteRowSink.h.
   // For the tests only, see result_fetch_declining()

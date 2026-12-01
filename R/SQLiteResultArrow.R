@@ -16,17 +16,29 @@ NULL
 #' @section Types:
 #' The first chunk of an execution decides the Arrow type of each column
 #' by its first value that is not `NULL`:
-#' int64 for an integer, double for a real, utf8 for text, and binary for a blob.
+#' integers for an integer, double for a real, utf8 for text, and binary for a blob.
 #' A column of only `NULL` values takes the type of its declared affinity,
-#' or the null type without one, as for an expression.
+#' int32 for `INTEGER`, or the null type without one, as for an expression.
 #' With `extended_types = TRUE` in [DBI::dbConnect()],
 #' a column declared `DATE`, `TIME`, `DATETIME` or `TIMESTAMP`
 #' is date32, time64\[us\] or timestamp\[us, UTC\].
-#' Later chunks keep these types.
-#' nanoarrow converts int64 to double by default,
-#' so `as.data.frame()` gives doubles where [DBI::dbFetch()] gives integers.
+#'
+#' A column of integers is int32 if every integer of the first chunk fits into 32 bits,
+#' as [DBI::dbFetch()] returns an R integer then.
+#' Otherwise, its type follows the `bigint` argument of [DBI::dbConnect()],
+#' as `dbFetch()` does: int64 for `"integer64"`, the default,
+#' int32 with `NULL` for the values beyond its range for `"integer"`,
+#' double for `"numeric"`, and utf8 with the digits of the integers for `"character"`.
+#' A real in the first chunk makes the column double instead.
+#'
+#' Later chunks keep the types of the first.
+#' This is the cost of int32 by default:
+#' an integer beyond 32 bits that comes after the first chunk
+#' is `NULL` in an int32 column, with a warning,
+#' where `dbFetch()` would return the rows of that fetch as `integer64`.
+#' A cast in SQL, such as `CAST(x AS REAL)`, avoids this for a column that may hold such integers.
 #' A value that its column's type changes or can't hold,
-#' such as text in an int64 column or text that is not valid UTF-8 in a utf8 column,
+#' such as text in an integer column or text that is not valid UTF-8 in a utf8 column,
 #' is converted or `NULL`,
 #' with one warning for each column and kind of change in a chunk,
 #' as [DBI::dbFetch()] warns about the values it converts.

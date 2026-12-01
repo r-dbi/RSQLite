@@ -68,8 +68,8 @@ result_drop_r_share <- function(res) {
   invisible(.Call(`_RSQLite_result_drop_r_share`, res))
 }
 
-result_claim_arrow <- function(res) {
-  invisible(.Call(`_RSQLite_result_claim_arrow`, res))
+result_claim_arrow <- function(res, bigint) {
+  invisible(.Call(`_RSQLite_result_claim_arrow`, res, bigint))
 }
 
 result_valid <- function(res_) {

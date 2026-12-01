@@ -12,10 +12,10 @@ test_that("Arrow methods read the columns in their Arrow types", {
   schema <- stream$get_schema()
   expect_identical(
     schema_formats(schema),
-    c(i = "l", r = "g", t = "u", b = "z", d = "tdD", x = "n")
+    c(i = "i", r = "g", t = "u", b = "z", d = "tdD", x = "n")
   )
   out <- as.data.frame(stream)
-  expect_identical(out$i, c(1, NA))
+  expect_identical(out$i, c(1L, NA))
   expect_identical(out$r, c(1.5, NA))
   expect_identical(out$t, c("a", NA))
   expect_identical(out$d, as.Date(c("2020-01-02", NA)))
@@ -44,19 +44,19 @@ test_that("dbFetchArrowChunk() fetches 65536 rows, then a chunk of zero rows of 
 
   chunk <- dbFetchArrowChunk(res)
   expect_identical(chunk$length, 65536L)
-  expect_identical(arrow_formats(chunk), c(x = "l", y = "g"))
+  expect_identical(arrow_formats(chunk), c(x = "i", y = "g"))
   expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 65536)
 
   chunk <- dbFetchArrowChunk(res)
   expect_identical(chunk$length, 70000L - 65536L)
-  expect_identical(as.data.frame(chunk)$x[[1]], 65537)
+  expect_identical(as.data.frame(chunk)$x[[1]], 65537L)
   expect_true(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 70000)
 
   chunk <- dbFetchArrowChunk(res)
   expect_identical(chunk$length, 0L)
-  expect_identical(arrow_formats(chunk), c(x = "l", y = "g"))
+  expect_identical(arrow_formats(chunk), c(x = "i", y = "g"))
   expect_true(dbHasCompleted(res))
 })
 
@@ -75,13 +75,13 @@ test_that("dbFetchArrow() returns a lazy stream over the remaining rows", {
   # Nothing read yet
   expect_equal(dbGetRowCount(res), 65536)
   # The schema reads the next chunk, which counts once it is handed out
-  expect_identical(schema_formats(stream$get_schema()), c(x = "l"))
+  expect_identical(schema_formats(stream$get_schema()), c(x = "i"))
   expect_equal(dbGetRowCount(res), 65536)
   expect_false(dbHasCompleted(res))
 
   chunk <- stream$get_next()
   expect_identical(chunk$length, 65536L)
-  expect_identical(as.data.frame(chunk)$x[[1]], 65537)
+  expect_identical(as.data.frame(chunk)$x[[1]], 65537L)
   expect_equal(dbGetRowCount(res), 131072)
   expect_false(dbHasCompleted(res))
 
@@ -92,7 +92,7 @@ test_that("dbFetchArrow() returns a lazy stream over the remaining rows", {
 
   # A later stream has the types and no rows
   stream <- dbFetchArrow(res)
-  expect_identical(schema_formats(stream$get_schema()), c(x = "l"))
+  expect_identical(schema_formats(stream$get_schema()), c(x = "i"))
   expect_null(stream$get_next())
 })
 
@@ -101,7 +101,7 @@ test_that("dbSendQueryArrow() and dbGetQueryArrow() bind lists, data frames and 
   con <- local_arrow_con()
   sql <- "SELECT ? + 1 AS a, ? AS b"
 
-  expected <- data.frame(a = c(2, 3), b = c("x", "y"))
+  expected <- data.frame(a = c(2L, 3L), b = c("x", "y"))
   params <- list(1:2, c("x", "y"))
   expect_identical(as.data.frame(dbGetQueryArrow(con, sql, params = params)), expected)
   df <- data.frame(p = 1:2, q = c("x", "y"))
@@ -135,7 +135,7 @@ test_that("dbSendQueryArrow() and dbGetQueryArrow() bind lists, data frames and 
   )
   expect_identical(as.data.frame(dbFetchArrowChunk(res)), expected[2:1, ], ignore_attr = TRUE)
   dbBind(res, list(p = 5L, q = "z"))
-  expect_identical(as.data.frame(dbFetchArrowChunk(res)), data.frame(a = 6, b = "z"))
+  expect_identical(as.data.frame(dbFetchArrowChunk(res)), data.frame(a = 6L, b = "z"))
 })
 
 test_that("dbBindArrow() binds an Arrow stream to a result of dbSendQuery()", {
@@ -167,15 +167,15 @@ test_that("Arrow fetches warn about the values that the types change", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
   sql <- "SELECT 1 AS x UNION ALL SELECT 'a'"
-  warning <- "Column `x`: 1 value of type text converted to int64"
+  warning <- "Column `x`: 1 value of type text converted to int32"
 
   res <- dbSendQueryArrow(con, sql)
   chunk <- expect_warnings(dbFetchArrowChunk(res), warning)
-  expect_identical(as.data.frame(chunk)$x, c(1, 0))
+  expect_identical(as.data.frame(chunk)$x, c(1L, 0L))
   dbClearResult(res)
 
   out <- expect_warnings(as.data.frame(dbGetQueryArrow(con, sql)), warning)
-  expect_identical(out$x, c(1, 0))
+  expect_identical(out$x, c(1L, 0L))
 })
 
 test_that("an error in the middle of the rows fails the stream for good", {
@@ -223,7 +223,7 @@ test_that("clearing a result ends its stream, disconnecting doesn't", {
   res <- dbSendQueryArrow(con, sql)
   stream <- dbFetchArrow(res)
   expect_warning(dbDisconnect(con), "There are 1 result in use")
-  expect_identical(as.data.frame(stream)$x, c(1, 2))
+  expect_identical(as.data.frame(stream)$x, 1:2)
 })
 
 test_that("dbGetQueryArrow() hands its result over to the stream", {
@@ -237,7 +237,7 @@ test_that("dbGetQueryArrow() hands its result over to the stream", {
   stream <- dbGetQueryArrow(con, sql)
   expect_no_warning(expect_identical(dbGetQuery(con, "SELECT 2 AS y")$y, 2L))
   expect_no_warning(res <- dbSendQueryArrow(con, "SELECT 3 AS z"))
-  expect_identical(as.data.frame(dbFetchArrow(res))$z, 3)
+  expect_identical(as.data.frame(dbFetchArrow(res))$z, 3L)
   dbClearResult(res)
   expect_identical(nrow(as.data.frame(stream)), 70000L)
 
@@ -268,7 +268,7 @@ test_that("dbGetQueryArrow() hands its result over to the stream", {
   dbWriteTable(con, "t", data.frame(x = 1:3))
   stream <- dbGetQueryArrow(con, sql)
   expect_silent(dbDisconnect(con))
-  expect_identical(as.data.frame(stream)$x, c(1, 2, 3))
+  expect_identical(as.data.frame(stream)$x, 1:3)
 })
 
 test_that("a stream of dbGetQueryArrow() reads on another thread", {
@@ -281,7 +281,7 @@ test_that("a stream of dbGetQueryArrow() reads on another thread", {
   stream <- dbGetQueryArrow(con, sql)
   out <- stream_on_thread(stream, "read")
   expect_identical(out$code, 0L)
-  expect_identical(schema_formats(out$schema), c(x = "l"))
+  expect_identical(schema_formats(out$schema), c(x = "i"))
   expect_identical(vapply(out$chunks, function(x) x$length, integer(1)), c(65536L, 70000L - 65536L))
   stream$release()
 })
@@ -297,7 +297,7 @@ test_that("a result of dbSendQueryArrow() is fetched as Arrow arrays only", {
   expect_error(dbFetch(res@result), class = "RSQLite_error_fetch_kind")
   expect_snapshot(dbFetch(res@result), error = TRUE)
   # DBI's method converts the whole stream
-  expect_identical(dbFetch(res), data.frame(x = c(1, 2)))
+  expect_identical(dbFetch(res), data.frame(x = 1:2))
   expect_true(dbHasCompleted(res))
   expect_error(dbFetch(res@result, n = 1), class = "RSQLite_error_fetch_kind")
   dbClearResult(res)
@@ -318,7 +318,102 @@ test_that("a new query closes an open result of dbSendQueryArrow()", {
   expect_true(dbIsValid(res))
   expect_warning(res2 <- dbSendQueryArrow(con, "SELECT 2 AS x"), "Closing open result set")
   expect_false(dbIsValid(res))
-  expect_identical(as.data.frame(dbFetchArrow(res2))$x, 2)
+  expect_identical(as.data.frame(dbFetchArrow(res2))$x, 2L)
   dbClearResult(res2)
   expect_warning(dbClearResult(res2), "Expired")
+})
+
+test_that("integers are int32 when the first chunk fits, as for dbFetch()", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (i INTEGER, n INTEGER)")
+  dbExecute(con, "INSERT INTO t VALUES (2147483647, NULL), (-2147483648, NULL), (NULL, NULL)")
+
+  stream <- dbGetQueryArrow(con, "SELECT i, n, NULL AS e, i + 0.5 AS r FROM t")
+  # A column of only NULL takes int32 from its declared type, as for dbFetch()
+  expect_identical(
+    schema_formats(stream$get_schema()),
+    c(i = "i", n = "i", e = "n", r = "g")
+  )
+  out <- as.data.frame(stream)
+  # -2^31 is NA in R, also for dbFetch()
+  expect_identical(out$i, c(2147483647L, NA, NA))
+  expect_identical(
+    out[c("i", "n", "r")],
+    dbGetQuery(con, "SELECT i, n, i + 0.5 AS r FROM t")
+  )
+
+  # A real later in the first chunk widens the column to double, as before
+  stream <- dbGetQueryArrow(con, "SELECT 1 AS x UNION ALL SELECT 2.5")
+  expect_identical(as.data.frame(stream)$x, c(1, 2.5))
+})
+
+test_that("integers beyond 32 bits in the first chunk follow `bigint`", {
+  skip_if_not_installed("nanoarrow")
+  sql <- "SELECT 1 AS x UNION ALL SELECT 2147483648 UNION ALL SELECT NULL ORDER BY 1"
+
+  # The default, "integer64"
+  con <- local_arrow_con()
+  stream <- dbGetQueryArrow(con, sql)
+  expect_identical(schema_formats(stream$get_schema()), c(x = "l"))
+  expect_identical(
+    as.character(
+      nanoarrow::convert_array_stream(stream, data.frame(x = bit64::integer64()))$x
+    ),
+    c(NA, "1", "2147483648")
+  )
+  expect_identical(class(dbGetQuery(con, sql)$x), "integer64")
+
+  con <- local_arrow_con(bigint = "integer")
+  chunk <- expect_warnings(
+    fetch_first_arrow_chunk(con, sql),
+    "Column `x`: 1 value of type integer out of the range of int32, NULL is returned"
+  )
+  expect_identical(arrow_formats(chunk), c(x = "i"))
+  expect_identical(as.data.frame(chunk)$x, c(NA, 1L, NA))
+
+  con <- local_arrow_con(bigint = "numeric")
+  chunk <- fetch_first_arrow_chunk(con, sql)
+  expect_identical(arrow_formats(chunk), c(x = "g"))
+  expect_identical(as.data.frame(chunk)$x, c(NA, 1, 2147483648))
+
+  con <- local_arrow_con(bigint = "character")
+  chunk <- fetch_first_arrow_chunk(con, sql)
+  expect_identical(arrow_formats(chunk), c(x = "u"))
+  expect_identical(as.data.frame(chunk)$x, c(NA, "1", "2147483648"))
+  expect_identical(as.data.frame(chunk)$x, dbGetQuery(con, sql)$x)
+})
+
+test_that("an int32 column takes an integer beyond 32 bits in a later chunk as NULL", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con(bigint = "character")
+  sql <- paste(
+    "WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM s WHERE x < 65537)",
+    "SELECT CASE WHEN x = 65537 THEN 2147483648 ELSE x END AS x FROM s"
+  )
+  res <- local_arrow_query(con, sql)
+  chunk <- expect_warnings(dbFetchArrowChunk(res))
+  expect_identical(arrow_formats(chunk), c(x = "i"))
+  chunk <- expect_warnings(
+    dbFetchArrowChunk(res),
+    "Column `x`: 1 value of type integer out of the range of int32, NULL is returned"
+  )
+  expect_identical(arrow_formats(chunk), c(x = "i"))
+  expect_identical(as.data.frame(chunk)$x, NA_integer_)
+  dbClearResult(res)
+
+  # Also through the stream
+  stream <- dbGetQueryArrow(con, sql)
+  out <- expect_warnings(
+    as.data.frame(stream),
+    "Column `x`: 1 value of type integer out of the range of int32, NULL is returned"
+  )
+  expect_identical(out$x, c(1:65536, NA))
+})
+
+test_that("the internal Arrow fetches keep int64 for integers", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(con, "SELECT 1 AS x")
+  expect_identical(arrow_formats(fetch_arrow_chunk(res)), c(x = "l"))
 })

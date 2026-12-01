@@ -152,11 +152,22 @@ void result_drop_r_share(cpp11::external_pointer<DbResultPtr> res) {
 
 // Claims the result for Arrow fetches, as dbSendQueryArrow() does,
 // so that a data-frame fetch of it fails,
-// see SqliteResultImpl::claim_fetch_kind()
+// see SqliteResultImpl::claim_fetch_kind().
+// Its Arrow fetches type a column of integers as dbFetch() does
+// for `bigint`, the `bigint` of the connection, see ARROW_INTEGERS
 [[cpp11::register]]
-void result_claim_arrow(DbResult* res) {
+void result_claim_arrow(DbResult* res, std::string bigint) {
+  const ARROW_INTEGERS integers = bigint == "integer64" ? AI_INTEGER64
+                                  : bigint == "integer" ? AI_INTEGER
+                                  : bigint == "numeric" ? AI_NUMERIC
+                                  : bigint == "character"
+                                    ? AI_CHARACTER
+                                    : AI_INT64;
+  if (integers == AI_INT64) {
+    cpp11::stop("Unknown `bigint`: %s.", bigint.c_str());
+  }
   DbResult::Hold hold(*res);
-  res->claim_arrow_kind();
+  res->claim_arrow_kind(integers);
 }
 
 [[cpp11::register]]

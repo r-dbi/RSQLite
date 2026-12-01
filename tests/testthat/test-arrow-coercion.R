@@ -33,6 +33,25 @@ test_that("integers that a double doesn't hold exactly are reported", {
   expect_warnings(fetch_arrow_chunk(res), rounded(3))
 })
 
+test_that("text whose integer a double doesn't hold is converted, not rounded", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+
+  # As CAST(x AS REAL) reads the text, in the first chunk
+  chunk <- fetch_arrow_all(
+    con,
+    paste(
+      "SELECT column1 AS x FROM (VALUES (1), ('9007199254740993'),",
+      "(9007199254740993), (0.5))"
+    ),
+    c(
+      "Column `x`: 1 value of type text converted to double",
+      "Column `x`: 1 value of type integer rounded to the nearest double"
+    )
+  )
+  expect_identical(arrow_values(chunk)$x, c(1, 2^53, 2^53, 0.5))
+})
+
 test_that("one warning per column and kind, whatever the number of values", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()

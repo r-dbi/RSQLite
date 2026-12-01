@@ -269,9 +269,9 @@ test_that("values beyond the range of the Arrow type are NULL", {
   ))
   # A time of text that parses but isn't in the day is out of range too
   chunk <- fetch_arrow_all(con, "SELECT d, tm, ts FROM t ORDER BY id", c(
-    "Column `d`: 5 values of type integer, real out of the range of date32, NULL is returned",
-    "Column `tm`: 4 values of type integer, text out of the range of time64[us], NULL is returned",
-    "Column `ts`: 6 values of type integer, real out of the range of timestamp[us, UTC], NULL is returned"
+    "Column `d`: 5 values of type integer or real out of the range of date32, NULL is returned",
+    "Column `tm`: 4 values of type integer or text out of the range of time64[us], NULL is returned",
+    "Column `ts`: 6 values of type integer or real out of the range of timestamp[us, UTC], NULL is returned"
   ))
 
   expect_identical(
@@ -317,9 +317,9 @@ test_that("blobs and text that can't be parsed are NULL, dbFetch() warns", {
 
   sql <- "SELECT d, tm, ts FROM t ORDER BY id"
   chunks <- expect_same_chunks(con, sql, -1, unparsable = TRUE, warnings = c(
-    "Column `d`: 5 values of type text, blob can't be read as date32, NULL is returned",
-    "Column `tm`: 4 values of type text, blob can't be read as time64[us], NULL is returned",
-    "Column `ts`: 5 values of type text, blob can't be read as timestamp[us, UTC], NULL is returned"
+    "Column `d`: 5 values of type text or blob can't be read as date32, NULL is returned",
+    "Column `tm`: 4 values of type text or blob can't be read as time64[us], NULL is returned",
+    "Column `ts`: 5 values of type text or blob can't be read as timestamp[us, UTC], NULL is returned"
   ))
   # A date ignores what follows the day, a time takes hours and minutes,
   # a timestamp needs a time
@@ -410,9 +410,9 @@ test_that("text, numbers, blobs and NULL mix in a column, in any chunks", {
   sql <- "SELECT d, tm, ts FROM t ORDER BY id"
   # Each chunk warns about its own values, in the order of the columns
   all_rows <- c(
-    "Column `d`: 2 values of type text, blob can't be read as date32, NULL is returned",
-    "Column `tm`: 2 values of type text, blob can't be read as time64[us], NULL is returned",
-    "Column `ts`: 2 values of type text, blob can't be read as timestamp[us, UTC], NULL is returned"
+    "Column `d`: 2 values of type text or blob can't be read as date32, NULL is returned",
+    "Column `tm`: 2 values of type text or blob can't be read as time64[us], NULL is returned",
+    "Column `ts`: 2 values of type text or blob can't be read as timestamp[us, UTC], NULL is returned"
   )
   # The chunks of rows 1 and 2, 3 to 5, and 6 and 7 warn as chunks of one row
   by_row <- c(

@@ -35,7 +35,10 @@ warn_coercions <- function(coercions) {
 }
 
 # As dbFetch() words its warnings about values, such as
-# "Column `x`: 2 values are not valid UTF-8 or contain NUL bytes, NA is returned"
+# "Column `x`: 2 values are not valid UTF-8 or contain NUL bytes, NA is returned".
+# Unlike dbFetch(), which names the types of its R vectors, such as "string",
+# and their NA, these name SQLite's storage classes, such as "text",
+# and Arrow's NULL, since the chunk holds Arrow arrays, not R vectors.
 format_coercion <- function(column, type, kind, classes, count) {
   # A double, which format() prints as 1e+05 from 100000 on
   n <- sprintf("%.0f", count)

@@ -87,7 +87,7 @@ test_that("the first chunk fixes the types for the later chunks", {
   rest <- expect_warnings(fetch_arrow_chunk(res), c(
     "Column `x`: 2 values of type real truncated to int64",
     "Column `x`: 2 values of type real out of the range of int64, NULL is returned",
-    "Column `y`: 2 values of type integer, real in a column of the null type, NULL is returned",
+    "Column `y`: 2 values of type integer or real in a column of the null type, NULL is returned",
     "Column `z`: 1 value of type real truncated to int64",
     "Column `w`: 2 values of type integer rounded to the nearest double"
   ))
@@ -180,7 +180,7 @@ test_that("text and blobs in a column of the null type are NULL", {
   expect_equal(arrow_formats(fetch_arrow_chunk(res, 1)), c(e = "n"))
   rest <- expect_warnings(
     fetch_arrow_chunk(res),
-    "Column `e`: 2 values of type text, blob in a column of the null type, NULL is returned"
+    "Column `e`: 2 values of type text or blob in a column of the null type, NULL is returned"
   )
   expect_valid_chunk(rest)
   expect_equal(arrow_formats(rest), c(e = "n"))
@@ -284,7 +284,7 @@ test_that("a column of NULL values in the first chunk takes its declared affinit
   expect_equal(arrow_formats(fetch_arrow_chunk(res, 2)), formats)
   rest <- expect_warnings(fetch_arrow_chunk(res), c(
     "Column `i`: 1 value of type real truncated to int64",
-    "Column `x`: 2 values of type integer, real in a column of the null type, NULL is returned"
+    "Column `x`: 2 values of type integer or real in a column of the null type, NULL is returned"
   ))
   expect_equal(arrow_formats(rest), formats)
   values <- arrow_values(rest, bit64::integer64())

@@ -5,6 +5,7 @@
 #include "utf8.h"
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <stdexcept>
 
 // Whether a double holds `value` exactly, as it does up to 2^53 in magnitude
@@ -70,15 +71,9 @@ void SqliteArrowColumn::finish() {
     start(kind_from_decltype());
   }
   // The text and blobs of an int64 column that no real widened
-  for (std::vector<TextReal>::const_iterator it = text_reals.begin();
-       it != text_reals.end();
-       ++it) {
-    coercions.record(
-      it->fits ? CK_CONVERTED : CK_OUT_OF_RANGE,
-      it->column_type
-    );
-  }
-  std::vector<TextReal>().swap(text_reals);
+  coercions.add(open_texts);
+  open_texts.clear();
+  std::vector<std::pair<int64_t, double> >().swap(text_reals);
 }
 
 void SqliteArrowColumn::set_schema(struct ArrowSchema* schema) const {
@@ -271,16 +266,21 @@ void SqliteArrowColumn::append_int64(const int column_type) {
   bool fits = true;
   if (column_type != SQLITE_INTEGER) {
     fits = leading_integer_fits(value);
+    const COERCION_KIND outcome = fits ? CK_CONVERTED : CK_OUT_OF_RANGE;
     if (fixed) {
-      coercions.record(fits ? CK_CONVERTED : CK_OUT_OF_RANGE, column_type);
+      coercions.record(outcome, column_type);
     } else {
+      // Counted once the type is final, see finish()
+      open_texts.record(outcome, column_type);
       // The reading as a real, for a real that may widen the column later
-      // in this chunk; recorded once the type is final, see finish()
-      const TextReal text = { array->length,
-                              value_real(column_type),
-                              column_type,
-                              fits };
-      text_reals.push_back(text);
+      // in this chunk, where it differs from the reading as an integer,
+      // or where the widening would count the integer as rounded
+      const double real = value_real(column_type);
+      const double integer = static_cast<double>(value);
+      if (!fits || !double_holds(value) ||
+          std::memcmp(&real, &integer, sizeof(double)) != 0) {
+        text_reals.push_back(std::make_pair(array->length, real));
+      }
     }
   }
 
@@ -628,23 +628,27 @@ void SqliteArrowColumn::promote_to_double() {
 
   start(AK_DOUBLE);
   check_arrow(ArrowArrayReserve(array.get(), n), "Can't allocate Arrow array");
-  std::vector<TextReal>::const_iterator text = text_reals.begin();
+  std::vector<std::pair<int64_t, double> >::const_iterator text =
+    text_reals.begin();
   for (int64_t i = 0; i < n; ++i) {
-    if (text != text_reals.end() && text->row == i) {
-      // Also text whose leading integer would have saturated
-      coercions.record(CK_CONVERTED, text->column_type);
-      append_double((text++)->real);
+    if (text != text_reals.end() && text->first == i) {
+      append_double((text++)->second);
     } else if (has_nulls && !ArrowBitGet(validity->buffer.data, i)) {
       append_null();
     } else {
+      // Integers, and text and blobs whose integer is exact as a double:
+      // only an integer can be rounded
       if (!double_holds(values[i])) {
         coercions.record(CK_ROUNDED, SQLITE_INTEGER);
       }
       append_double(static_cast<double>(values[i]));
     }
   }
-  // Read only while the type is int64
-  std::vector<TextReal>().swap(text_reals);
+  // Read only while the type is int64;
+  // text and blobs are reals now, also those whose integer would saturate
+  std::vector<std::pair<int64_t, double> >().swap(text_reals);
+  coercions.add_as(open_texts, CK_CONVERTED);
+  open_texts.clear();
 }
 
 // The Arrow type as the warnings about the values name it

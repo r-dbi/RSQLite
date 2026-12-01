@@ -58,6 +58,24 @@ public:
     classes[kind] |= 1u << column_type;
   }
 
+  // Adds the values of `other`, all of them as `kind`
+  void add_as(const CoercionLog& other, const COERCION_KIND kind) {
+    for (int k = 0; k < CK_COUNT; ++k) {
+      counts[kind] += other.counts[k];
+      if (other.counts[k] > 0) {
+        classes[kind] |= other.classes[k];
+      }
+    }
+  }
+
+  // Adds the values of `other` by their kinds
+  void add(const CoercionLog& other) {
+    for (int k = 0; k < CK_COUNT; ++k) {
+      counts[k] += other.counts[k];
+      classes[k] |= other.classes[k];
+    }
+  }
+
   void clear() {
     for (int k = 0; k < CK_COUNT; ++k) {
       counts[k] = 0;

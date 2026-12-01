@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "sqlite3-cpp.h"
@@ -108,19 +109,17 @@ class SqliteArrowColumn {
   nanoarrow::UniqueArray array;
   // Rows of the chunk seen while undecided, all of them NULL
   int64_t pending_nulls;
-  // The text and blobs that an open int64 column has read as integers,
-  // with their reading as a real for promote_to_double(),
-  // and whether their leading integer fits int64;
-  // counted once the type is final
-  struct TextReal {
-    int64_t row;
-    double real;
-    int column_type;
-    bool fits;
-  };
-  std::vector<TextReal> text_reals;
+  // Rows of the chunk whose text or blob an open int64 column has read
+  // as an integer, with their reading as a real,
+  // where it differs or where the integer isn't exact as a double,
+  // for promote_to_double()
+  std::vector<std::pair<int64_t, double> > text_reals;
   // The values of the chunk that the type changed
   CoercionLog coercions;
+  // The text and blobs that an open int64 column has read as integers,
+  // as converted or out of range, counted once the type is final:
+  // as they are in finish(), all of them converted in promote_to_double()
+  CoercionLog open_texts;
 
 public:
   // `fixed_kind` is the kind that an earlier chunk of the execution decided,

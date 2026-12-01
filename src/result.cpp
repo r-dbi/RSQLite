@@ -175,17 +175,22 @@ cpp11::sexp arrow_owning_xptr(const char* cls) {
 
 }  // namespace
 
-// The storage classes of a bit set of ArrowCoercion, as SQLite names them
+// The storage classes of a bit set of ArrowCoercion, as SQLite names them,
+// such as "text or blob" or "integer, real or blob"
 static std::string format_storage_classes(const unsigned classes) {
   static const char* const names[] = { "integer", "real", "text", "blob" };
-  std::string out;
+  std::vector<const char*> present;
   for (int type = SQLITE_INTEGER; type <= SQLITE_BLOB; ++type) {
     if (classes & (1u << type)) {
-      if (!out.empty()) {
-        out += ", ";
-      }
-      out += names[type - SQLITE_INTEGER];
+      present.push_back(names[type - SQLITE_INTEGER]);
     }
+  }
+  std::string out;
+  for (size_t i = 0; i < present.size(); ++i) {
+    if (i > 0) {
+      out += (i + 1 == present.size()) ? " or " : ", ";
+    }
+    out += present[i];
   }
   return out;
 }

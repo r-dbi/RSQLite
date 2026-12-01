@@ -54,7 +54,7 @@ test_that("numbers in a utf8 column are the text that SQLite renders", {
     sql,
     -1,
     mixed = TRUE,
-    warnings = "Column `s`: 14 values of type integer, real, blob converted to utf8"
+    warnings = "Column `s`: 14 values of type integer, real or blob converted to utf8"
   )
   expect_equal(arrow_formats(chunks[[1]]), c(s = "u"))
   expect_identical(
@@ -82,7 +82,7 @@ test_that("text and numbers in a binary column are the bytes of their text", {
     "SELECT b FROM t ORDER BY id",
     -1,
     mixed = TRUE,
-    warnings = "Column `b`: 4 values of type integer, real, text converted to binary"
+    warnings = "Column `b`: 4 values of type integer, real or text converted to binary"
   )
   expect_equal(arrow_formats(chunks[[1]]), c(b = "z"))
   expect_identical(
@@ -337,7 +337,7 @@ test_that("a UTF-16 database gives text as UTF-8 and blobs as their bytes", {
       mixed = TRUE,
       invalid_utf8 = TRUE,
       warnings = c(
-        "Column `x`: 4 values of type integer, real, blob converted to utf8",
+        "Column `x`: 4 values of type integer, real or blob converted to utf8",
         "Column `x`: 3 values are not valid UTF-8 or contain NUL bytes, NULL is returned"
       )
     )
@@ -425,8 +425,8 @@ test_that("text and blobs in int64 and double columns as SQLite reads them", {
     -1,
     mixed = TRUE,
     warnings = c(
-      "Column `i`: 6 values of type text, blob converted to int64",
-      "Column `r`: 5 values of type text, blob converted to double"
+      "Column `i`: 6 values of type text or blob converted to int64",
+      "Column `r`: 5 values of type text or blob converted to double"
     )
   )
   expect_equal(arrow_formats(chunks[[1]]), c(i = "l", r = "g"))
@@ -454,7 +454,7 @@ test_that("text and blobs in int64 and double columns as SQLite reads them", {
   res <- local_arrow_result(con, "SELECT i FROM u ORDER BY id")
   chunk <- expect_warnings(fetch_arrow_chunk(res), c(
     "Column `i`: 5 values of type text converted to int64",
-    "Column `i`: 5 values of type text, blob out of the range of int64, NULL is returned"
+    "Column `i`: 5 values of type text or blob out of the range of int64, NULL is returned"
   ))
   expect_valid_chunk(chunk)
   expect_equal(arrow_formats(chunk), c(i = "l"))
@@ -492,7 +492,7 @@ test_that("text in an int64 column that a later real widens reads as a real", {
     res <- local_arrow_result(con, sql)
     chunk <- expect_warnings(
       fetch_arrow_chunk(res),
-      "Column `x`: 4 values of type text, blob converted to double"
+      "Column `x`: 4 values of type text or blob converted to double"
     )
     expect_valid_chunk(chunk)
     expect_equal(arrow_formats(chunk), c(x = "g"))
@@ -531,13 +531,13 @@ test_that("later chunks convert text, blobs and numbers to the types of the firs
   expect_equal(arrow_formats(first), formats)
 
   rest <- expect_warnings(fetch_arrow_chunk(res), c(
-    "Column `s`: 3 values of type integer, real, blob converted to utf8",
-    "Column `b`: 3 values of type integer, text converted to binary",
+    "Column `s`: 3 values of type integer, real or blob converted to utf8",
+    "Column `b`: 3 values of type integer or text converted to binary",
     "Column `t`: 1 value of type blob converted to utf8",
-    "Column `z`: 2 values of type real, text converted to binary",
-    "Column `i`: 3 values of type text, blob converted to int64",
-    "Column `r`: 3 values of type text, blob converted to double",
-    "Column `n`: 3 values of type integer, text, blob in a column of the null type, NULL is returned"
+    "Column `z`: 2 values of type real or text converted to binary",
+    "Column `i`: 3 values of type text or blob converted to int64",
+    "Column `r`: 3 values of type text or blob converted to double",
+    "Column `n`: 3 values of type integer, text or blob in a column of the null type, NULL is returned"
   ))
   expect_valid_chunk(rest)
   expect_equal(arrow_formats(rest), formats)
@@ -621,8 +621,8 @@ test_that("mixed storage classes across chunks agree with dbFetch()", {
   ns <- list(-1, c(2, 2, 2, -1), c(4, -1), c(2, 4, 3))
   warnings <- list(
     c(
-      sprintf(s, "3 values of type integer, real, blob"),
-      sprintf(b, "3 values of type integer, real, text")
+      sprintf(s, "3 values of type integer, real or blob"),
+      sprintf(b, "3 values of type integer, real or text")
     ),
     c(
       sprintf(s, "1 value of type integer"), sprintf(b, "1 value of type text"),
@@ -630,14 +630,14 @@ test_that("mixed storage classes across chunks agree with dbFetch()", {
       sprintf(s, "1 value of type real"), sprintf(b, "1 value of type integer")
     ),
     c(
-      sprintf(s, "2 values of type integer, blob"),
-      sprintf(b, "2 values of type real, text"),
+      sprintf(s, "2 values of type integer or blob"),
+      sprintf(b, "2 values of type real or text"),
       sprintf(s, "1 value of type real"), sprintf(b, "1 value of type integer")
     ),
     c(
       sprintf(s, "1 value of type integer"), sprintf(b, "1 value of type text"),
-      sprintf(s, "2 values of type real, blob"),
-      sprintf(b, "2 values of type integer, real")
+      sprintf(s, "2 values of type real or blob"),
+      sprintf(b, "2 values of type integer or real")
     )
   )
   for (i in seq_along(ns)) {

@@ -285,7 +285,7 @@ std::vector<SqliteArrowParamType> SqliteArrowParamSource::check_types(
         SQLITE_ERROR
       );
     }
-    SqliteArrowParamType param_type = {type.type, scale_of(type)};
+    SqliteArrowParamType param_type = { type.type, scale_of(type) };
     types.push_back(param_type);
   }
   return types;

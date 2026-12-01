@@ -1,7 +1,8 @@
 # A fetch steps one row past the last row it returns,
 # to tell whether the result is complete.
-# If that step fails, the fetch still returns its rows,
-# and the next fetch raises the error.
+# If that step fails for a read-only statement,
+# the fetch still returns its rows, and the next fetch raises the error.
+# A statement that writes raises the error at once.
 
 test_that("a fetch that returns the last row completes the result", {
   path <- withr::local_tempfile(fileext = ".sqlite")
@@ -71,7 +72,7 @@ test_that("an error among the rows a fetch asks for comes from that fetch", {
   expect_error(dbGetQuery(con, "SELECT json(v) FROM t1"), "malformed JSON")
 })
 
-test_that("dbGetQuery() with n drops an error after its rows, as LIMIT does", {
+test_that("dbGetQuery() with n on a read-only query drops an error after its rows, as LIMIT does", {
   con <- local_json_error_at_5()
   sql <- "SELECT id, json(v) AS j FROM t1"
 
@@ -177,9 +178,9 @@ test_that("an SQLite message is not used as a format string", {
   dbBind(res, list(c(1L, -1L)))
   expect_error(dbFetch(res), msg, fixed = TRUE)
 
-  # The second parameter set fails in the step past the last row of a fetch
+  # The second parameter set fails in the step past the last row of a fetch,
+  # which raises the error at once because the statement writes
   dbBind(res, list(c(2L, -1L)))
-  expect_equal(dbFetch(res, n = 1)$x, 2L)
   expect_error(dbFetch(res, n = 1), msg, fixed = TRUE)
 })
 
@@ -212,4 +213,66 @@ test_that("a new dbBind() drops the error kept from the previous one", {
   dbBind(res, list(6L))
   expect_equal(dbFetch(res)$id, 6L)
   expect_true(dbHasCompleted(res))
+})
+
+test_that("an error of the step that commits a write comes at once", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+  dbExecute(con, "PRAGMA foreign_keys = ON")
+  dbExecute(con, "CREATE TABLE p (id INTEGER PRIMARY KEY)")
+  dbExecute(
+    con,
+    "CREATE TABLE c (pid INTEGER REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED)"
+  )
+
+  # The deferred foreign key fails when the statement commits,
+  # in the step past the last row
+  expect_error(
+    dbGetQuery(con, "INSERT INTO c VALUES (99) RETURNING pid", n = 1),
+    "FOREIGN KEY constraint failed"
+  )
+  expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM c")$n, 0L)
+
+  res <- dbSendQuery(con, "INSERT INTO c VALUES (98), (99) RETURNING pid")
+  expect_error(dbFetch(res, n = 2), "FOREIGN KEY constraint failed")
+  dbClearResult(res)
+  expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM c")$n, 0L)
+})
+
+test_that("a busy database when a write commits fails the fetch at once", {
+  path <- withr::local_tempfile(fileext = ".sqlite")
+  con <- dbConnect(SQLite(), path)
+  on.exit(dbDisconnect(con), add = TRUE)
+  con2 <- dbConnect(SQLite(), path)
+  on.exit(dbDisconnect(con2), add = TRUE)
+  dbExecute(con, "CREATE TABLE t (x INTEGER)")
+  dbExecute(con, "INSERT INTO t VALUES (0), (0)")
+  sqliteSetBusyHandler(con, 0L)
+
+  # An open read on the second connection keeps the first one from committing
+  res2 <- dbSendQuery(con2, "SELECT x FROM t")
+  on.exit(dbClearResult(res2), add = TRUE, after = FALSE)
+  expect_equal(dbFetch(res2, n = 1)$x, 0L)
+
+  expect_error(
+    dbGetQuery(con, "INSERT INTO t VALUES (1), (2) RETURNING x", n = 2),
+    "database is locked"
+  )
+})
+
+test_that("an error of a later parameter set of a write comes at once", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+  dbExecute(con, "CREATE TABLE k (x INTEGER CHECK (x > 0))")
+
+  # The step past the second row runs the third parameter set
+  expect_error(
+    dbGetQuery(
+      con,
+      "INSERT INTO k VALUES (?) RETURNING x",
+      params = list(c(1L, 2L, -3L)),
+      n = 2
+    ),
+    "CHECK constraint failed"
+  )
 })

@@ -411,14 +411,21 @@ void SqliteResultImpl::step() {
 // Steps past the last row of a full fetch.
 // This step only tells whether the result is complete,
 // and finishes the statement if it is, so that it releases its locks.
-// An error is kept for the next fetch instead of costing the rows of this one;
+// For a read-only statement,
+// an error is kept for the next fetch instead of costing the rows of this one;
 // SQLite's message and result code are saved now,
 // before later calls overwrite them.
+// A statement that writes raises the error at once:
+// this step may commit the write or run the next parameter set,
+// and a kept error that no fetch raises would lose the failure.
 void SqliteResultImpl::read_ahead() {
   try {
     while (step_run())
       ;
   } catch (const step_error& e) {
+    if (!sqlite3_stmt_readonly(stmt)) {
+      throw;
+    }
     error_kept_ = true;
     kept_error_ = e.what();
     kept_error_code_ = e.code();

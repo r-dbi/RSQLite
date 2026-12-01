@@ -252,11 +252,13 @@ stream_convert_error <- function(code, message) {
 # An array of the integer type `schema`, of `size` bytes per value,
 # built from its bytes, since nanoarrow converts R vectors to few of them
 # without the arrow package.
-# `values` are whole numbers that the type holds, NA for null.
+# `values` are whole numbers that the type holds, NA for null,
+# such as the bits of a half float; the bytes are in the native order.
 arrow_int_array <- function(values, schema, size) {
   valid <- !is.na(values)
   bytes <- unlist(lapply(values, function(value) {
-    arrow_int_bytes(if (is.na(value)) 0 else value, size)
+    bytes <- arrow_int_bytes(if (is.na(value)) 0 else value, size)
+    if (.Platform$endian == "big") rev(bytes) else bytes
   }))
   validity <- if (all(valid)) NULL else arrow_validity(valid)
   nanoarrow::nanoarrow_array_modify(

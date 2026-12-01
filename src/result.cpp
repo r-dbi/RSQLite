@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "RSQLite_types.h"
+#include "SqliteArrowStream.h"
 #include "SqliteError.h"
 #include "SqliteRowSink.h"
 #include <cstdint>
@@ -139,7 +140,7 @@ namespace {
 // made here so that RSQLite doesn't need nanoarrow to build:
 // a struct allocated with malloc(),
 // with a NULL release callback until it is filled,
-// the class "nanoarrow_array" or "nanoarrow_schema",
+// the class "nanoarrow_array", "nanoarrow_schema" or "nanoarrow_array_stream",
 // and a finalizer that releases a filled struct and frees it.
 template <typename T>
 void arrow_xptr_finalize(SEXP xptr) {
@@ -198,8 +199,9 @@ static std::string format_storage_classes(const unsigned classes) {
 
 // The values of a chunk that the column types changed, for warn_coercions(),
 // as a list of the vectors `column`, `type`, `kind`, `classes` and `count`
-// with one element for each column and kind; NULL if there are none
-static cpp11::sexp coercions_as_list(
+// with one element for each column and kind; NULL if there are none.
+// Also used by the Arrow stream, see SqliteArrowStream.cpp.
+cpp11::sexp coercions_as_list(
   const std::vector<ArrowCoercion>& coercions
 ) {
   if (coercions.empty()) {
@@ -302,6 +304,31 @@ void result_keep_arrow_chunk(SEXP res, SEXP chunk, const double execution) {
     cpp11::stop("`chunk` must be a chunk of `result_fetch_arrow_chunk()`.");
   }
   (*ptr)->keep_arrow_chunk(array, schema, static_cast<int64_t>(execution));
+}
+
+// The rows of the current execution of `res` as a nanoarrow_array_stream,
+// fetched lazily in chunks of at most `n` rows, all of them for -1,
+// see SqliteArrowStream.cpp.
+// Internal for now: no DBI method calls it yet, see read_arrow_stream().
+[[cpp11::register]]
+SEXP result_create_arrow_stream(SEXP res, const int n) {
+  check_result_tag(res);
+  DbResultPtr* ptr = static_cast<DbResultPtr*>(R_ExternalPtrAddr(res));
+  if (ptr == NULL || !*ptr) {
+    cpp11::stop("Invalid result set");
+  }
+  if (n == 0 || n < -1) {
+    cpp11::stop("`n` must be positive, or -1 for all rows.");
+  }
+  cpp11::sexp stream_xptr(
+    arrow_owning_xptr<struct ArrowArrayStream>("nanoarrow_array_stream")
+  );
+  init_arrow_stream(
+    static_cast<struct ArrowArrayStream*>(R_ExternalPtrAddr(stream_xptr)),
+    *ptr,
+    n
+  );
+  return stream_xptr;
 }
 
 [[cpp11::register]]

@@ -1,0 +1,308 @@
+# The internal read_arrow_stream(): a nanoarrow_array_stream over a result
+# that fetches its chunks lazily, as fetch_arrow_chunk_warn() fetches them,
+# see src/SqliteArrowStream.cpp.
+
+test_that("the schema comes before the first chunk and agrees with the chunks", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  sql <- paste(
+    "SELECT column1 AS x, column2 AS y FROM",
+    "(VALUES (1, 'a'), (2.5, 'b'), (3, NULL))"
+  )
+  res <- local_arrow_result(con, sql)
+  stream <- read_arrow_stream(res, 2)
+
+  # The real in the first chunk makes `x` double
+  schema <- stream$get_schema()
+  expect_identical(schema_formats(schema), c(x = "g", y = "u"))
+  expect_equal(dbGetRowCount(res), 0L)
+  expect_false(dbHasCompleted(res))
+
+  chunks <- list(stream$get_next(), stream$get_next())
+  expect_null(stream$get_next())
+  for (chunk in chunks) {
+    expect_valid_chunk(chunk)
+    expect_identical(
+      schema_formats(nanoarrow::infer_nanoarrow_schema(chunk)),
+      schema_formats(schema)
+    )
+  }
+  expect_identical(chunk_lengths(chunks), c(2, 1))
+  # Still readable once the stream has ended
+  expect_identical(stream$get_schema()$children$x$format, "g")
+})
+
+test_that("a stream hands out all rows in order across its chunks", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbWriteTable(con, "t", data.frame(a = 1:10, b = letters[1:10]))
+  sql <- "SELECT a, b FROM t ORDER BY a"
+  expected <- dbGetQuery(con, sql)
+  res <- local_arrow_result(con, sql)
+  stream <- read_arrow_stream(res, 3)
+
+  values <- list()
+  rows <- numeric()
+  while (!is.null(chunk <- stream$get_next())) {
+    expect_valid_chunk(chunk)
+    values[[length(values) + 1]] <- arrow_values(chunk)
+    rows <- c(rows, dbGetRowCount(res))
+  }
+  expect_equal(as_double_columns(do.call(rbind, values)), as_double_columns(expected))
+  expect_equal(rows, c(3, 6, 9, 10))
+  expect_true(dbHasCompleted(res))
+  # The stream stays ended
+  expect_null(stream$get_next())
+
+  # As nanoarrow converts it
+  dbClearResult(res)
+  res <- local_arrow_result(con, sql)
+  values <- nanoarrow::convert_array_stream(
+    read_arrow_stream(res, 4),
+    data.frame(a = double(), b = character())
+  )
+  expect_equal(as_double_columns(values), as_double_columns(expected))
+})
+
+test_that("a stream of a result without rows has a schema but no chunk", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (a INTEGER, b TEXT)")
+
+  res <- local_arrow_result(con, "SELECT a, b FROM t")
+  stream <- read_arrow_stream(res)
+  expect_identical(
+    schema_formats(stream$get_schema()),
+    c(a = "l", b = "u")
+  )
+  expect_null(stream$get_next())
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 0L)
+
+  # Also without get_schema() first
+  dbClearResult(res)
+  res <- local_arrow_result(con, "SELECT a, b FROM t")
+  stream <- read_arrow_stream(res)
+  expect_null(stream$get_next())
+  expect_identical(stream$get_schema()$children$a$format, "l")
+})
+
+test_that("a stream on a result read to the end has no chunk", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(con, "SELECT 1 AS x")
+  expect_equal(fetch_arrow_chunk(res)$length, 1L)
+  expect_true(dbHasCompleted(res))
+
+  stream <- read_arrow_stream(res)
+  expect_identical(stream$get_schema()$children$x$format, "l")
+  expect_null(stream$get_next())
+})
+
+test_that("a stream warns about the values of each chunk it hands out", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbExecute(con, "CREATE TABLE t (id INTEGER, x)")
+  dbExecute(con, "INSERT INTO t VALUES (1, 1), (2, 'a'), (3, 3), (4, 'b')")
+  res <- local_arrow_result(con, "SELECT x FROM t ORDER BY id")
+  stream <- read_arrow_stream(res, 2)
+  converted <- "Column `x`: 1 value of type text converted to int64"
+
+  # Not before the chunk is handed out
+  expect_warnings(stream$get_schema())
+  chunk <- expect_warnings(stream$get_next(), converted)
+  expect_identical(arrow_values(chunk)$x, c(1, 0))
+
+  # A warning made an error leaves the chunk for the next call,
+  # which hands it out without warning again
+  withr::with_options(
+    list(warn = 2),
+    expect_error(stream$get_next(), converted, fixed = TRUE)
+  )
+  expect_equal(dbGetRowCount(res), 2L)
+  chunk <- expect_warnings(stream$get_next())
+  expect_identical(arrow_values(chunk)$x, c(3, 0))
+  expect_null(stream$get_next())
+  expect_equal(dbGetRowCount(res), 4L)
+
+  # Also when nanoarrow pulls the chunks
+  dbClearResult(res)
+  res <- local_arrow_result(con, "SELECT x FROM t ORDER BY id")
+  values <- expect_warnings(
+    nanoarrow::convert_array_stream(
+      read_arrow_stream(res, 2),
+      data.frame(x = double())
+    ),
+    c(converted, converted)
+  )
+  expect_identical(values$x, c(1, 0, 3, 0))
+})
+
+test_that("a stream refuses to be read from a handler of its own warnings", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(
+    con,
+    "SELECT column1 AS x FROM (VALUES (1), ('a'), (3))"
+  )
+  stream <- read_arrow_stream(res, 2)
+
+  inner <- NULL
+  chunk <- withCallingHandlers(
+    stream$get_next(),
+    warning = function(w) {
+      inner <<- tryCatch(stream$get_next(), error = conditionMessage)
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_match(inner, "while one of its calls is running", fixed = TRUE)
+  # The chunks stay in order
+  expect_identical(arrow_values(chunk)$x, c(1, 0))
+  expect_identical(arrow_values(stream$get_next())$x, 3)
+  expect_null(stream$get_next())
+})
+
+test_that("an error of SQLite in the middle of a stream comes through get_next()", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_json_error_at_5()
+  sql <- "SELECT id, length(json(v)) AS j FROM t1"
+
+  # Row 5 fails: the chunk of rows 4 to 6 fails
+  res <- local_arrow_result(con, sql)
+  stream <- read_arrow_stream(res, 3)
+  expect_identical(arrow_values(stream$get_next())$id, c(1, 2, 3))
+  expect_error(stream$get_next(), "malformed JSON")
+  expect_true(dbHasCompleted(res))
+  expect_null(stream$get_next())
+
+  # The failure of the step after a full chunk comes with the next one
+  dbClearResult(res)
+  res <- local_arrow_result(con, sql)
+  stream <- read_arrow_stream(res, 2)
+  expect_identical(arrow_values(stream$get_next())$id, c(1, 2))
+  expect_identical(arrow_values(stream$get_next())$id, c(3, 4))
+  expect_error(stream$get_next(), "malformed JSON")
+  expect_null(stream$get_next())
+
+  # Also when nanoarrow pulls the chunks
+  dbClearResult(res)
+  res <- local_arrow_result(con, sql)
+  expect_error(
+    nanoarrow::convert_array_stream(read_arrow_stream(res, 2)),
+    "malformed JSON"
+  )
+})
+
+test_that("a stream released before its end leaves the rest to the result", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbWriteTable(con, "t", data.frame(a = 1:5))
+
+  res <- local_arrow_result(con, "SELECT a FROM t ORDER BY a")
+  stream <- read_arrow_stream(res, 2)
+  expect_identical(arrow_values(stream$get_next())$a, c(1, 2))
+  stream$release()
+  expect_error(stream$get_next(), "released")
+  expect_identical(arrow_values(fetch_arrow_chunk(res))$a, c(3, 4, 5))
+  expect_true(dbHasCompleted(res))
+
+  # The first chunk, read for the schema, stays with the result
+  dbClearResult(res)
+  res <- local_arrow_result(con, "SELECT a FROM t ORDER BY a")
+  stream <- read_arrow_stream(res, 2)
+  stream$get_schema()
+  stream$release()
+  expect_equal(dbGetRowCount(res), 0L)
+  expect_identical(arrow_values(fetch_arrow_chunk(res, 3))$a, c(1, 2))
+  expect_identical(arrow_values(fetch_arrow_chunk(res, 3))$a, c(3, 4, 5))
+
+  # A new stream goes on where the released one stopped
+  dbClearResult(res)
+  res <- local_arrow_result(con, "SELECT a FROM t ORDER BY a")
+  stream <- read_arrow_stream(res, 2)
+  expect_identical(arrow_values(stream$get_next())$a, c(1, 2))
+  stream$release()
+  stream <- read_arrow_stream(res, 2)
+  values <- nanoarrow::convert_array_stream(stream, data.frame(a = double()))
+  expect_identical(values$a, c(3, 4, 5))
+})
+
+test_that("a stream fails once its result is bound to new parameters", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(con, "SELECT ? AS x UNION ALL SELECT 2")
+  expect_error(read_arrow_stream(res), "needs to be bound")
+
+  dbBind(res, list(1L))
+  stream <- read_arrow_stream(res, 1)
+  expect_identical(arrow_values(stream$get_next())$x, 1)
+
+  dbBind(res, list(3L))
+  expect_error(stream$get_next(), "after its result has been bound")
+  expect_error(stream$get_next(), "after its result has been bound")
+  # The schema read before stays readable
+  expect_identical(stream$get_schema()$children$x$format, "l")
+
+  # A new stream reads the new execution
+  values <- nanoarrow::convert_array_stream(
+    read_arrow_stream(res, 1),
+    data.frame(x = double())
+  )
+  expect_identical(values$x, c(3, 2))
+
+  # Also before a row was read
+  stream <- read_arrow_stream(res)
+  dbBind(res, list(4L))
+  expect_error(stream$get_schema(), "after its result has been bound")
+})
+
+test_that("a stream fails once its result is cleared", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- dbSendQuery(con, "SELECT 1 AS x UNION ALL SELECT 2")
+  stream <- read_arrow_stream(res, 1)
+  expect_identical(arrow_values(stream$get_next())$x, 1)
+
+  dbClearResult(res)
+  expect_error(stream$get_next(), "after its result has been cleared")
+  # The schema read before stays readable
+  expect_identical(stream$get_schema()$children$x$format, "l")
+
+  # Also before a row was read
+  res <- dbSendQuery(con, "SELECT 1 AS x")
+  stream <- read_arrow_stream(res)
+  dbClearResult(res)
+  expect_error(stream$get_schema(), "after its result has been cleared")
+  expect_error(stream$get_next(), "after its result has been cleared")
+  stream$release()
+})
+
+test_that("a result is fetched either as data frames or as an Arrow stream", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+
+  # A stream claims the result before it reads a row
+  res <- local_arrow_result(con, "SELECT 1 AS x")
+  stream <- read_arrow_stream(res)
+  expect_error(dbFetch(res), class = "RSQLite_error_fetch_kind")
+  expect_identical(arrow_values(stream$get_next())$x, 1)
+
+  dbClearResult(res)
+  res <- local_arrow_result(con, "SELECT 1 AS x")
+  dbFetch(res, 1)
+  expect_error(read_arrow_stream(res), class = "RSQLite_error_fetch_kind")
+})
+
+test_that("read_arrow_stream() checks `n`", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(con, "SELECT 1 AS x")
+  for (n in list(0, -2, 1.5, NA, "1", c(1, 2), 2^31)) {
+    expect_error(read_arrow_stream(res, n), "`n` must be", info = format(n))
+  }
+  values <- nanoarrow::convert_array_stream(
+    read_arrow_stream(res, -1),
+    data.frame(x = double())
+  )
+  expect_identical(values$x, 1)
+})

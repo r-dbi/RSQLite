@@ -115,6 +115,8 @@ public:
   // The values that the column types changed in the next chunk,
   // which it reports once: a chunk handed back with keep_arrow_chunk() has none
   const std::vector<ArrowCoercion>& arrow_chunk_coercions() const;
+  // The schema of the next chunk, after fetch_arrow_chunk()
+  const struct ArrowSchema* arrow_chunk_schema() const;
   // Moves the next chunk to `array` and `schema`, after fetch_arrow_chunk()
   void take_arrow_chunk(struct ArrowArray* array, struct ArrowSchema* schema);
   // Takes back a chunk that take_arrow_chunk() has handed out
@@ -126,6 +128,9 @@ public:
     int64_t execution
   );
   int64_t executions() const;
+  // Claims the result for Arrow fetches before any is made,
+  // as an Arrow stream does when it is created, see SqliteArrowStream.cpp
+  void claim_arrow_fetch();
   // Reads rows into `sink` until it has enough or the result is complete,
   // see SqliteRowSink.h
   void fetch_into(SqliteRowSink& sink);

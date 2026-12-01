@@ -24,10 +24,6 @@ struct ArrowArrayStream;
 class DbResult;
 typedef std::shared_ptr<DbResult> DbResultPtr;
 
-// The result that `stream` reads, if it is an Arrow stream of RSQLite
-// that hasn't ended, failed or been released, see SqliteArrowStream.cpp
-const DbResult* arrow_stream_result(const struct ArrowArrayStream* stream);
-
 // The error of an Arrow fetch of an execution
 // that an interrupt has ended, see SqliteResultImpl::check_interrupt()
 class ArrowFetchInterrupted : public std::runtime_error {
@@ -86,11 +82,10 @@ public:
     const std::vector<int>& indexes
   );
   // Checks the number and the types of the parameters from the schema
-  // of `stream`, without reading its arrays,
+  // of a stream, without reading its arrays,
   // and returns whether the stream must be read to its end before the bind,
   // see must_read_arrow_params_first()
   bool check_arrow_params(
-    const struct ArrowArrayStream* stream,
     const struct ArrowSchema* schema,
     const std::vector<int>& indexes
   );
@@ -120,9 +115,7 @@ public:
   cpp11::list get_column_info();
 
 private:
-  bool must_read_arrow_params_first(
-    const struct ArrowArrayStream* stream
-  ) const;
+  bool must_read_arrow_params_first() const;
   void validate_params(const cpp11::list& params) const;
 };
 

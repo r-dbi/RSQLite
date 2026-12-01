@@ -202,14 +202,18 @@ void SqliteResultImpl::check_arrow_params(
 }
 
 // sqlite3_stmt_busy(): stepped, and neither done nor reset
-bool SqliteResultImpl::connection_reading() const {
+bool SqliteResultImpl::other_statement_reading() const {
   for (sqlite3_stmt* s = sqlite3_next_stmt(conn, NULL); s != NULL;
        s = sqlite3_next_stmt(conn, s)) {
-    if (sqlite3_stmt_busy(s)) {
+    if (s != stmt && sqlite3_stmt_busy(s)) {
       return true;
     }
   }
   return false;
+}
+
+bool SqliteResultImpl::has_kept_arrow_chunk() const {
+  return !arrow_chunks_.empty();
 }
 
 void SqliteResultImpl::check_param_count(const R_xlen_t n) const {

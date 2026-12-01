@@ -66,7 +66,7 @@ bind_arrow_stream <- function(res, stream, call = dbi_call(parent.frame())) {
 
   indexes <- param_indexes - 1L
   read_first <- rethrow(
-    result_check_arrow_params(res@ptr, stream, schema, indexes),
+    result_check_arrow_params(res@ptr, schema, indexes),
     call = call
   )
   if (read_first) {
@@ -78,10 +78,13 @@ bind_arrow_stream <- function(res, stream, call = dbi_call(parent.frame())) {
 
 # `stream` read to its end, as a stream of the arrays read,
 # for a bind that DbResult::must_read_arrow_params_first() decides must not
-# read it lazily, as it may read the connection that the bind writes to.
+# read it lazily, as it may read the connection that the bind writes to,
+# or the result that the bind starts anew.
+# That holds whenever another result of the connection is reading,
+# also one that the stream doesn't read.
 # The arrays are held in memory until the bind has read them.
 # An error of the stream is raised here, before the bind,
-# which keeps the previous bind.
+# which keeps the previous bind and leaves `stream` read up to the error.
 read_stream_first <- function(stream, schema) {
   arrays <- nanoarrow::collect_array_stream(
     stream,

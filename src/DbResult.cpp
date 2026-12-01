@@ -164,14 +164,13 @@ void DbResult::bind_arrow(
 }
 
 bool DbResult::check_arrow_params(
-  const struct ArrowArrayStream* stream,
   const struct ArrowSchema* schema,
   const std::vector<int>& indexes
 ) {
   bool read_first = false;
   run_guarded(busy_, [&] {
     impl->check_arrow_params(schema, indexes);
-    read_first = must_read_arrow_params_first(stream);
+    read_first = must_read_arrow_params_first();
   });
   return read_first;
 }
@@ -181,22 +180,19 @@ bool DbResult::check_arrow_params(
 // an INSERT into the table that it reads could read its own rows
 // and never end.
 // Who made the stream doesn't matter, as it may wrap a stream of RSQLite,
-// so the rule looks at the connection:
-// a statement that is in the middle of reading its rows,
-// also the one of this result, may be what the stream reads.
-// An Arrow stream of RSQLite on the connection is read first as well:
-// one of this result may hold all its rows in a chunk already,
-// with its statement done, and the bind starts a new execution,
-// which the stream couldn't read on from.
-// Other streams are read as the rows are bound.
-bool DbResult::must_read_arrow_params_first(
-  const struct ArrowArrayStream* stream
-) const {
-  if (impl->connection_reading()) {
-    return true;
-  }
-  const DbResult* source = arrow_stream_result(stream);
-  return source != NULL && source->pConn_ == pConn_;
+// so the rule looks at the connection and at this result:
+// - another statement of the connection that is in the middle of reading
+//   its rows may be what the stream reads;
+//   any open result counts, also one the stream doesn't read;
+// - an Arrow stream that holds this result, or a chunk it keeps,
+//   would fail once the bind starts a new execution,
+//   also with the statement of this result done.
+// Other streams, of other connections or other producers,
+// are read as the rows are bound,
+// also after a bind of this result whose rows weren't all read.
+bool DbResult::must_read_arrow_params_first() const {
+  return n_streams_ > 0 || impl->has_kept_arrow_chunk() ||
+    impl->other_statement_reading();
 }
 
 cpp11::list DbResult::fetch(const int n_max) {

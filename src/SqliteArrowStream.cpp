@@ -425,14 +425,6 @@ cpp11::integers arrow_stream_error_codes() {
   );
 }
 
-// Recognizes a stream of RSQLite by its release callback
-const DbResult* arrow_stream_result(const struct ArrowArrayStream* stream) {
-  if (stream->release != &stream_release || stream->private_data == NULL) {
-    return NULL;
-  }
-  return get_state(const_cast<struct ArrowArrayStream*>(stream))->result.get();
-}
-
 // Claims the result for Arrow fetches first,
 // so that a data frame fetch fails before the stream reads a row
 void init_arrow_stream(

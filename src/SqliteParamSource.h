@@ -56,8 +56,12 @@ public:
   virtual bool bind_next_row(sqlite3_stmt* stmt);
 
 private:
-  void bind_parameter(sqlite3_stmt* stmt, int pos, R_xlen_t row, SEXP value_)
-    const;
+  void bind_parameter(
+    sqlite3_stmt* stmt,
+    int pos,
+    R_xlen_t row,
+    SEXP value_
+  ) const;
 };
 
 #endif  // RSQLITE_SQLITEPARAMSOURCE_H

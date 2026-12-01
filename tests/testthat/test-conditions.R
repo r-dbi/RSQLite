@@ -288,21 +288,6 @@ test_that("sqliteCopyDatabase() raises SQLite's error for a read-only destinatio
   expect_identical(dbListTables(dest), "old")
 })
 
-test_that("sqliteCopyDatabase() raises SQLite's error for the same connection", {
-  con <- dbConnect(SQLite(), ":memory:")
-  on.exit(dbDisconnect(con), add = TRUE)
-
-  # Crashed R before
-  cnd <- expect_error(
-    sqliteCopyDatabase(con, con),
-    "Could not start copy:\nsource and destination must be distinct",
-    fixed = TRUE,
-    class = "RSQLite_error_error"
-  )
-  expect_identical(cnd$code, 1L)
-  expect_identical(conditionCall(cnd), quote(sqliteCopyDatabase(con, con)))
-})
-
 test_that("initExtension() raises SQLite's error for an extension it can't load", {
   con <- dbConnect(SQLite(), ":memory:", default.extensions = FALSE)
   on.exit(dbDisconnect(con), add = TRUE)

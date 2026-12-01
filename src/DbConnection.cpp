@@ -102,7 +102,7 @@ void DbConnection::copy_to(const DbConnectionPtr& pDest) {
       pConn_,
       rc
     );
-    // Releases the backup and its locks; the error was read above.
+    // Releases the backup and its locks; the message was read above.
     sqlite3_backup_finish(backup);
     throw error;
   }

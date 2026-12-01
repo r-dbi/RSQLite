@@ -31,6 +31,9 @@ public:
 
 public:
   void set_col_value();
+  // The type that set_col_value() gives the column for the current row,
+  // decided without reading the value
+  DATA_TYPE peek_type() const;
   void finalize(const int n_);
   void warn_type_conflicts(const cpp11::r_string& name) const;
   void warn_invalid_strings(const std::string& name) const;

@@ -35,6 +35,17 @@ DATA_TYPE DbColumnStorage::get_data_type() const {
   return dt;
 }
 
+DATA_TYPE DbColumnStorage::get_value_data_type() const {
+  const DATA_TYPE new_dt = source.get_data_type();
+  if (dt == DT_UNKNOWN) {
+    return new_dt;
+  }
+  if (dt == DT_INT && (new_dt == DT_INT64 || new_dt == DT_REAL)) {
+    return new_dt;
+  }
+  return dt;
+}
+
 SEXP DbColumnStorage::allocate(const R_xlen_t length, DATA_TYPE dt) {
   SEXPTYPE type = sexptype_from_datatype(dt);
   cpp11::sexp class_ = class_from_datatype(dt);
@@ -97,12 +108,9 @@ DbColumnStorage* DbColumnStorage::append_data() {
   if (i >= get_capacity()) {
     return append_data_to_new(dt);
   }
-  DATA_TYPE new_dt = source.get_data_type();
-  if (dt == DT_INT && new_dt == DT_INT64) {
-    return append_data_to_new(DT_INT64);
-  }
-  if (dt == DT_INT && new_dt == DT_REAL) {
-    return append_data_to_new(DT_REAL);
+  const DATA_TYPE new_dt = get_value_data_type();
+  if (new_dt != dt) {
+    return append_data_to_new(new_dt);
   }
 
   fetch_value();

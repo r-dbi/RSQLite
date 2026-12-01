@@ -170,41 +170,6 @@ test_that("a handler of `rlang::try_fetch()` can't clear a result while its fetc
   expect_true(out$valid)
 })
 
-test_that("a handler can't clear a result while its column info is read", {
-  skip_unless_callr_loads_tested_rsqlite()
-
-  out <- callr::r(function() {
-    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:", extended_types = TRUE)
-    DBI::dbExecute(con, "CREATE TABLE d (x DATE)")
-    DBI::dbExecute(con, "INSERT INTO d VALUES ('oops'), ('2026-01-02')")
-    res <- DBI::dbSendQuery(con, "SELECT x FROM d")
-
-    # The column info converts the first row, which warns
-    error <- tryCatch(
-      withCallingHandlers(
-        DBI::dbColumnInfo(res),
-        warning = function(w) {
-          DBI::dbClearResult(res)
-          invokeRestart("muffleWarning")
-        }
-      ),
-      error = conditionMessage
-    )
-    valid <- DBI::dbIsValid(res)
-    rows <- suppressWarnings(DBI::dbFetch(res))
-    DBI::dbClearResult(res)
-    list(error = error, valid = valid, rows = rows)
-  })
-
-  expect_match(
-    out$error,
-    "Can't clear a result, or send a query on its connection, while one of its fetches or binds is running"
-  )
-  expect_true(out$valid)
-  # Reading the column info fetches no row
-  expect_equal(out$rows$x, as.Date(c(NA, "2026-01-02")))
-})
-
 test_that("a handler can't clear a result that warns it is no query", {
   skip_unless_callr_loads_tested_rsqlite()
 

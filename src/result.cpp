@@ -850,10 +850,10 @@ SEXP arrow_uint64_beyond_int64(SEXP array_xptr, SEXP schema_xptr, int column) {
   if (found_row < 0) {
     return R_NilValue;
   }
-  return cpp11::writable::list({
-    cpp11::as_sexp(static_cast<double>(found_row + 1)),
-    cpp11::as_sexp(std::to_string(found_value))
-  });
+  return cpp11::writable::list(
+    { cpp11::as_sexp(static_cast<double>(found_row + 1)),
+      cpp11::as_sexp(std::to_string(found_value)) }
+  );
 }
 
 // Held for the whole call, as every call that uses the statement is,

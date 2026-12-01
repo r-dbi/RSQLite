@@ -141,22 +141,21 @@ test_that("values convert silently after the first chunk fixed the type", {
   expect_identical(arrow_values(rest)$e, NA)
 })
 
-test_that("text in a column of the null type fails the chunk", {
+test_that("text and blobs in a column of the null type are NULL", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
   dbExecute(con, "CREATE TABLE t (id INTEGER)")
-  dbExecute(con, "INSERT INTO t VALUES (1), (2)")
+  dbExecute(con, "INSERT INTO t VALUES (1), (2), (3)")
   res <- local_arrow_result(
     con,
-    "SELECT CASE WHEN id > 1 THEN 'a' END AS e FROM t ORDER BY id"
+    "SELECT CASE WHEN id = 2 THEN 'a' WHEN id = 3 THEN x'00' END AS e FROM t ORDER BY id"
   )
 
   expect_equal(arrow_formats(fetch_arrow_chunk(res, 1)), c(e = "n"))
-  expect_error(
-    fetch_arrow_chunk(res),
-    "Column `e`: Arrow arrays of text values are not supported yet.",
-    fixed = TRUE
-  )
+  rest <- fetch_arrow_chunk(res)
+  expect_valid_chunk(rest)
+  expect_equal(arrow_formats(rest), c(e = "n"))
+  expect_identical(arrow_values(rest)$e, c(NA, NA))
   expect_true(dbHasCompleted(res))
 })
 
@@ -165,23 +164,19 @@ test_that("declared types take their affinity by SQLite's rules", {
   con <- local_arrow_con()
   dbExecute(con, paste(
     "CREATE TABLE t (a FLOATING POINT, b CHARINT, c STRING,",
-    "d DOUBLE PRECISION, e NUMERIC(10,2), v VARCHAR)"
+    "d DOUBLE PRECISION, e NUMERIC(10,2), v VARCHAR, w CLOB, x BLOB)"
   ))
-  dbExecute(con, "INSERT INTO t VALUES (NULL, NULL, NULL, NULL, NULL, NULL)")
+  dbExecute(con, paste(
+    "INSERT INTO t VALUES",
+    "(NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)"
+  ))
 
-  # As dbFetch() types these columns
-  chunks <- expect_same_chunks(con, "SELECT a, b, c, d, e FROM t", -1)
+  # As dbFetch() types these columns;
+  # VARCHAR and CLOB have TEXT affinity
+  chunks <- expect_same_chunks(con, "SELECT * FROM t", -1)
   expect_equal(
     arrow_formats(chunks[[1]]),
-    c(a = "l", b = "l", c = "g", d = "g", e = "g")
-  )
-
-  # VARCHAR has TEXT affinity
-  res <- local_arrow_result(con, "SELECT v FROM t")
-  expect_error(
-    fetch_arrow_chunk(res),
-    "Column `v`: Arrow arrays of text values are not supported yet.",
-    fixed = TRUE
+    c(a = "l", b = "l", c = "g", d = "g", e = "g", v = "u", w = "u", x = "z")
   )
 })
 
@@ -269,23 +264,32 @@ test_that("a column of NULL values in the first chunk takes its declared affinit
   expect_equal(arrow_formats(chunks[[1]]), c(e = "n"))
 })
 
-test_that("a column of NULL values declared as text or blob fails the chunk", {
+test_that("a column of NULL values declared as text or blob is utf8 or binary", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
-  dbExecute(con, "CREATE TABLE t (s TEXT, b BLOB)")
-  dbExecute(con, "INSERT INTO t VALUES (NULL, NULL)")
+  dbExecute(con, "CREATE TABLE t (id INTEGER, s TEXT, b BLOB)")
+  dbExecute(con, "INSERT INTO t VALUES (1, NULL, NULL), (2, NULL, NULL)")
+  dbExecute(con, "INSERT INTO t VALUES (3, 'a', x'00'), (4, 4, 4.5)")
+  formats <- c(s = "u", b = "z")
 
-  for (column in c("s", "b")) {
-    res <- local_arrow_result(con, paste("SELECT", column, "FROM t"))
-    type <- if (column == "s") "text" else "blob"
-    expect_error(
-      fetch_arrow_chunk(res),
-      paste0("Column `", column, "`: Arrow arrays of ", type, " values are not supported yet."),
-      fixed = TRUE
-    )
-    expect_true(dbHasCompleted(res))
-    dbClearResult(res)
+  # As dbFetch() types these columns, also in a chunk of no rows
+  sql <- "SELECT s, b FROM t ORDER BY id"
+  chunks <- expect_same_chunks(con, paste(sql, "LIMIT 2"), c(1, 1, 1))
+  for (chunk in chunks) {
+    expect_equal(arrow_formats(chunk), formats)
   }
+
+  # The later chunks keep the types;
+  # TEXT affinity stores 4 as text, and a BLOB column keeps 4.5 as a real
+  res <- local_arrow_result(con, sql)
+  expect_equal(arrow_formats(fetch_arrow_chunk(res, 2)), formats)
+  rest <- fetch_arrow_chunk(res)
+  expect_valid_chunk(rest)
+  expect_equal(arrow_formats(rest), formats)
+  expect_identical(
+    arrow_values(rest),
+    data.frame(s = c("a", "4"), b = blob::blob(as.raw(0), charToRaw("4.5")))
+  )
 })
 
 test_that("each execution decides its own types", {

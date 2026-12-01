@@ -3,6 +3,8 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "sqlite3-cpp.h"
 #include "DbArrow.h"
@@ -12,20 +14,35 @@
 //
 // SQLite is dynamically typed, so the first chunk of an execution types each
 // column by its values: the first value that is not NULL decides,
-// int64 for an integer and double for a real.
+// int64 for an integer, double for a real, utf8 for text and binary for a blob.
 // An int64 column widens to double when a real arrives later in that chunk.
 // A column whose values in that chunk are all NULL, also in a chunk of no rows,
 // takes the type of its declared affinity, as dbFetch() does:
 // int64 for INTEGER, double for REAL and NUMERIC, such as BOOLEAN,
+// utf8 for TEXT, such as VARCHAR, binary for BLOB,
 // and the null type without a declared type, as for an expression.
 //
-// The later chunks of the execution keep these types,
+// Values of another storage class than the type of their column
+// are read as SQLite converts them, in any chunk:
+// - numbers in a utf8 or binary column are the text that SQLite renders,
+//   as dbFetch() reads them;
+// - text in a binary column is its bytes as UTF-8 text;
+// - a blob in a utf8 column keeps its bytes;
+// - text and blobs in an int64 or double column are their leading integer
+//   or leading real, as for CAST(), and NULL where SQLite would saturate
+//   the leading integer in an int64 column.
+//   Text and blobs in an int64 column that a real widens later in the first
+//   chunk take the readings as reals that they would have in a double column,
+//   so that the values don't depend on the order of the rows.
+// TODO: Check that utf8 values are valid UTF-8 (F2b).
+//
+// The later chunks of the execution keep the types of the first,
 // and convert the values that don't fit:
 // an integer in a double column becomes the nearest double,
 // exact up to 2^53 in magnitude;
 // a real in an int64 column is truncated toward zero,
 // and NULL beyond the range of int64, infinities included;
-// any integer or real value in a column of the null type is NULL.
+// any value in a column of the null type is NULL.
 //
 // These conversions are silent until the conversion reports (F4a) exist;
 // the chunks are fetched only through unexported entry points until then.
@@ -41,9 +58,9 @@
 // TODO: Report the values that these conversions change,
 // and the integers that change when an int64 column widens to double.
 //
-// Text and blob values are not supported yet: either fails the chunk,
-// also in a column of the null type,
-// as does a column of NULL values whose declared affinity is TEXT or BLOB.
+// A value that SQLite can't convert for lack of memory fails the chunk,
+// and so do utf8 or binary values of one chunk that exceed the 2^31 - 1 bytes
+// that the 32-bit offsets of these arrays can address.
 class SqliteArrowColumn {
   sqlite3_stmt* stmt;
   int j;
@@ -56,6 +73,10 @@ class SqliteArrowColumn {
   nanoarrow::UniqueArray array;
   // Rows of the chunk seen while undecided, all of them NULL
   int64_t pending_nulls;
+  // Rows of the chunk whose text or blob an open int64 column has read
+  // as an integer, with their reading as a real where it differs,
+  // for promote_to_double()
+  std::vector<std::pair<int64_t, double> > text_reals;
 
 public:
   // `fixed_kind` is the kind that an earlier chunk of the execution decided,
@@ -81,13 +102,16 @@ private:
   ARROW_KIND kind_from_decltype() const;
 
   void start(ARROW_KIND kind_);
-  void append_integer();
-  void append_real();
+  void append_value(int column_type);
+  void append_int64(int column_type);
+  void append_bytes(int column_type);
   void append_null();
   void append_double(double value);
   void append_truncated(double value);
+  bool leading_integer_fits(int64_t value) const;
+  const char* value_text() const;
   void promote_to_double();
-  [[noreturn]] void stop_unsupported(const char* type) const;
+  [[noreturn]] void stop_out_of_memory() const;
 };
 
 #endif  // RSQLITE_SQLITEARROWCOLUMN_H

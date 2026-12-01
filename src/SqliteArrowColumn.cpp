@@ -2,6 +2,8 @@
 #include "SqliteArrowColumn.h"
 #include "affinity.h"
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <stdexcept>
 
 SqliteArrowColumn::SqliteArrowColumn(
@@ -28,29 +30,24 @@ ARROW_KIND SqliteArrowColumn::get_kind() const {
 
 void SqliteArrowColumn::append() {
   const int column_type = sqlite3_column_type(stmt, j);
-  switch (column_type) {
-  case SQLITE_NULL:
+  if (column_type == SQLITE_NULL) {
     if (kind == AK_UNDECIDED) {
       ++pending_nulls;
     } else {
       append_null();
     }
-    break;
-
-  case SQLITE_INTEGER:
-    append_integer();
-    break;
-
-  case SQLITE_FLOAT:
-    append_real();
-    break;
-
-  case SQLITE_TEXT:
-    stop_unsupported("text");
-
-  default:
-    stop_unsupported("blob");
+    return;
   }
+
+  if (kind == AK_UNDECIDED) {
+    start(
+      column_type == SQLITE_INTEGER ? AK_INT64
+      : column_type == SQLITE_FLOAT ? AK_DOUBLE
+      : column_type == SQLITE_TEXT  ? AK_STRING
+                                    : AK_BINARY
+    );
+  }
+  append_value(column_type);
 }
 
 void SqliteArrowColumn::finish() {
@@ -72,6 +69,12 @@ void SqliteArrowColumn::set_schema(struct ArrowSchema* schema) const {
     break;
   case AK_DOUBLE:
     type = NANOARROW_TYPE_DOUBLE;
+    break;
+  case AK_STRING:
+    type = NANOARROW_TYPE_STRING;
+    break;
+  case AK_BINARY:
+    type = NANOARROW_TYPE_BINARY;
     break;
   case AK_UNDECIDED:
   default:
@@ -101,9 +104,9 @@ ARROW_KIND SqliteArrowColumn::kind_from_decltype() const {
   case SQLITE_AFF_REAL:
     return AK_DOUBLE;
   case SQLITE_AFF_TEXT:
-    stop_unsupported("text");
+    return AK_STRING;
   default:
-    stop_unsupported("blob");
+    return AK_BINARY;
   }
 }
 
@@ -111,6 +114,8 @@ ARROW_KIND SqliteArrowColumn::kind_from_decltype() const {
 void SqliteArrowColumn::start(const ARROW_KIND kind_) {
   enum ArrowType type = kind_ == AK_INT64    ? NANOARROW_TYPE_INT64
                         : kind_ == AK_DOUBLE ? NANOARROW_TYPE_DOUBLE
+                        : kind_ == AK_STRING ? NANOARROW_TYPE_STRING
+                        : kind_ == AK_BINARY ? NANOARROW_TYPE_BINARY
                                              : NANOARROW_TYPE_NA;
   check_arrow(
     ArrowArrayInitFromType(array.get(), type),
@@ -128,39 +133,36 @@ void SqliteArrowColumn::start(const ARROW_KIND kind_) {
   kind = kind_;
 }
 
-void SqliteArrowColumn::append_integer() {
-  const int64_t value = sqlite3_column_int64(stmt, j);
+// Appends a value that is not NULL to the array of the decided kind,
+// converted as the class comment describes
+void SqliteArrowColumn::append_value(const int column_type) {
   switch (kind) {
-  case AK_UNDECIDED:
-    start(AK_INT64);
-    // fallthrough
   case AK_INT64:
-    check_arrow(
-      ArrowArrayAppendInt(array.get(), value),
-      "Can't append to Arrow array"
-    );
+    append_int64(column_type);
     break;
 
   case AK_DOUBLE:
-    // The nearest double, see the class comment
-    append_double(static_cast<double>(value));
+    // Integers become the nearest double, text and blobs their leading real
+    append_double(sqlite3_column_double(stmt, j));
+    break;
+
+  case AK_STRING:
+  case AK_BINARY:
+    append_bytes(column_type);
     break;
 
   case AK_NA:
     append_null();
     break;
+
+  case AK_UNDECIDED:
+    throw std::runtime_error("Internal error: Arrow type not decided.");
   }
 }
 
-void SqliteArrowColumn::append_real() {
-  const double value = sqlite3_column_double(stmt, j);
-  switch (kind) {
-  case AK_UNDECIDED:
-    start(AK_DOUBLE);
-    append_double(value);
-    break;
-
-  case AK_INT64:
+void SqliteArrowColumn::append_int64(const int column_type) {
+  if (column_type == SQLITE_FLOAT) {
+    const double value = sqlite3_column_double(stmt, j);
     if (fixed) {
       append_truncated(value);
     } else {
@@ -168,16 +170,72 @@ void SqliteArrowColumn::append_real() {
       promote_to_double();
       append_double(value);
     }
-    break;
-
-  case AK_DOUBLE:
-    append_double(value);
-    break;
-
-  case AK_NA:
-    append_null();
-    break;
+    return;
   }
+
+  int64_t value = sqlite3_column_int64(stmt, j);
+  bool fits = true;
+  if (column_type != SQLITE_INTEGER) {
+    fits = leading_integer_fits(value);
+    if (!fixed) {
+      // The reading as a real, for a real that may widen the column later
+      // in this chunk, where it differs from the reading as an integer
+      const double real = sqlite3_column_double(stmt, j);
+      const double integer = static_cast<double>(value);
+      if (!fits || std::memcmp(&real, &integer, sizeof(double)) != 0) {
+        text_reals.push_back(std::make_pair(array->length, real));
+      }
+    }
+  }
+
+  if (!fits) {
+    append_null();
+    return;
+  }
+  check_arrow(
+    ArrowArrayAppendInt(array.get(), value),
+    "Can't append to Arrow array"
+  );
+}
+
+// Appends the bytes of a value to a utf8 or binary column.
+// A blob keeps its bytes, also in a utf8 column;
+// text and numbers are read as UTF-8 text, also in a binary column,
+// as dbFetch() reads them.
+void SqliteArrowColumn::append_bytes(const int column_type) {
+  struct ArrowBufferView bytes;
+  if (column_type == SQLITE_BLOB) {
+    // The size of a blob needs no conversion, and comes first:
+    // sqlite3_column_blob() gives NULL for a blob of no bytes,
+    // and if it runs out of memory while expanding a zeroblob()
+    bytes.size_bytes = sqlite3_column_bytes(stmt, j);
+    bytes.data.data = sqlite3_column_blob(stmt, j);
+    if (bytes.data.data == NULL) {
+      if (bytes.size_bytes > 0) {
+        stop_out_of_memory();
+      }
+      bytes.data.data = "";
+    }
+  } else {
+    // sqlite3_column_text() converts the value,
+    // and comes before sqlite3_column_bytes()
+    bytes.data.data = value_text();
+    bytes.size_bytes = sqlite3_column_bytes(stmt, j);
+  }
+
+  // The data of the chunk so far, which the 32-bit offsets address
+  const int64_t offset = ArrowArrayBuffer(array.get(), 2)->size_bytes;
+  if (bytes.size_bytes > INT32_MAX - offset) {
+    throw std::runtime_error(
+      "Column `" + name +
+      "`: the values of this Arrow chunk would exceed 2^31 - 1 bytes, " +
+      "the limit of " + (kind == AK_STRING ? "a utf8" : "a binary") + " array."
+    );
+  }
+  check_arrow(
+    ArrowArrayAppendBytes(array.get(), bytes),
+    "Can't append to Arrow array"
+  );
 }
 
 void SqliteArrowColumn::append_null() {
@@ -212,8 +270,57 @@ void SqliteArrowColumn::append_truncated(const double value) {
   );
 }
 
+// Whether the magnitude of the integer at the start of `text` fits int64,
+// read as SQLite reads text into an integer: after spaces and a sign,
+// the digits up to the first other character
+static bool digits_fit_int64(const char* text, const int size) {
+  const char* end = text + size;
+  while (text < end && (*text == ' ' || (*text >= '\t' && *text <= '\r'))) {
+    ++text;
+  }
+  bool negative = false;
+  if (text < end && (*text == '-' || *text == '+')) {
+    negative = (*text == '-');
+    ++text;
+  }
+  // A negative integer reaches the magnitude of INT64_MIN
+  const uint64_t limit = negative ? UINT64_C(9223372036854775808) : INT64_MAX;
+  uint64_t magnitude = 0;
+  for (; text < end && *text >= '0' && *text <= '9'; ++text) {
+    const unsigned digit = static_cast<unsigned>(*text - '0');
+    if (magnitude > (limit - digit) / 10) {
+      return false;
+    }
+    magnitude = magnitude * 10 + digit;
+  }
+  return true;
+}
+
+// Whether `value`, the reading of text or a blob as an integer by SQLite,
+// is its leading integer: false where SQLite saturates it
+bool SqliteArrowColumn::leading_integer_fits(const int64_t value) const {
+  if (value != INT64_MAX && value != INT64_MIN) {
+    return true;
+  }
+  // SQLite reads the digits as text in the encoding of the database
+  const char* text = value_text();
+  return digits_fit_int64(text, sqlite3_column_bytes(stmt, j));
+}
+
+// The current value as UTF-8 text, as SQLite converts it.
+// For a value that isn't NULL, sqlite3_column_text() gives NULL
+// only if the conversion runs out of memory.
+const char* SqliteArrowColumn::value_text() const {
+  const unsigned char* text = sqlite3_column_text(stmt, j);
+  if (text == NULL) {
+    stop_out_of_memory();
+  }
+  return reinterpret_cast<const char*>(text);
+}
+
 // Rebuilds the int64 array of the chunk so far as a double array,
-// with the nearest double of each integer
+// with the nearest double of each integer,
+// and the reading as a real of text and blobs where it differs
 void SqliteArrowColumn::promote_to_double() {
   nanoarrow::UniqueArray ints;
   array.move(ints.get());
@@ -225,18 +332,23 @@ void SqliteArrowColumn::promote_to_double() {
 
   start(AK_DOUBLE);
   check_arrow(ArrowArrayReserve(array.get(), n), "Can't allocate Arrow array");
+  std::vector<std::pair<int64_t, double> >::const_iterator text =
+    text_reals.begin();
   for (int64_t i = 0; i < n; ++i) {
-    if (has_nulls && !ArrowBitGet(validity->buffer.data, i)) {
+    if (text != text_reals.end() && text->first == i) {
+      append_double((text++)->second);
+    } else if (has_nulls && !ArrowBitGet(validity->buffer.data, i)) {
       append_null();
     } else {
       append_double(static_cast<double>(values[i]));
     }
   }
+  // Read only while the type is int64
+  std::vector<std::pair<int64_t, double> >().swap(text_reals);
 }
 
-void SqliteArrowColumn::stop_unsupported(const char* type) const {
+void SqliteArrowColumn::stop_out_of_memory() const {
   throw std::runtime_error(
-    "Column `" + name + "`: Arrow arrays of " + type +
-    " values are not supported yet."
+    "Column `" + name + "`: out of memory while reading a value."
   );
 }

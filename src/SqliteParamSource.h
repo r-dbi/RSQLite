@@ -129,7 +129,8 @@ public:
   virtual bool bind_next_row(sqlite3_stmt* stmt);
 
 private:
-  bool next_array();
+  bool next_array(sqlite3_stmt* stmt);
+  void check_dictionary_indexes(sqlite3_stmt* stmt) const;
   void bind_parameter(
     sqlite3_stmt* stmt,
     int pos,

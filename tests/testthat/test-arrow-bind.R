@@ -65,7 +65,7 @@ test_that("text and blobs bind as text and blobs, also when empty", {
   }
 })
 
-test_that("half floats bind as reals, as dbBind() binds their conversion", {
+test_that("half floats bind as reals, also subnormals, infinities and NaN", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
   column <- nanoarrow::as_nanoarrow_array(
@@ -75,6 +75,24 @@ test_that("half floats bind as reals, as dbBind() binds their conversion", {
   out <- expect_bound_as_dbBind(con, column)
   expect_identical(out$x, c(1.5, NA, -65504))
   expect_identical(out$t, c("real", "null", "real"))
+
+  # By their bits: the smallest and the largest subnormal,
+  # the smallest normal number, zero, negative zero, infinities and NaN.
+  # nanoarrow converts subnormals to R as the wrong numbers.
+  bits <- c(0x0001, 0x03ff, 0x0400, 0x0000, 0x8000, 0x7c00, 0xfc00, 0x7e00)
+  out <- bind_arrow_values(
+    con,
+    arrow_int_array(bits, nanoarrow::na_half_float(), 2)
+  )
+  expected <- c(2^-24, 1023 * 2^-24, 2^-14, 0, -0, Inf, -Inf, NA)
+  expect_identical(out$x, expected)
+  expect_identical(1 / out$x[4:5], c(Inf, -Inf))
+  expect_identical(out$t, c(rep("real", 7), "null"))
+
+  # A NaN binds NULL, as with dbBind()
+  res <- local_arrow_result(con, "SELECT $x AS x, typeof($x) AS t")
+  dbBind(res, list(x = c(expected[1:7], NaN)))
+  expect_identical(dbFetch(res), out)
 })
 
 test_that("dates, times, timestamps and durations of every unit bind as dbBind() binds their conversion", {
@@ -246,6 +264,28 @@ test_that("a dictionary binds the values its indices point to", {
   )
   out <- expect_bound_as_dbBind(con, column)
   expect_identical(out$x, c("c", "b", "d"))
+
+  # A dictionary of a scaled type
+  column <- nanoarrow::nanoarrow_array_modify(
+    arrow_int_array(
+      c(1, 0, NA),
+      nanoarrow::na_dictionary(nanoarrow::na_timestamp("ms", "UTC"), nanoarrow::na_int8()),
+      1
+    ),
+    list(dictionary = arrow_int_array(c(9, -1500), nanoarrow::na_timestamp("ms", "UTC"), 8))
+  )
+  out <- expect_bound_as_dbBind(con, column)
+  expect_identical(out$x, c(-1500, 9, NA) * 1e-3)
+
+  # A dictionary that changes from one array of the stream to the next
+  arrays <- lapply(list(c("a", "b"), c("z", "y", "x")), function(levels) {
+    nanoarrow::as_nanoarrow_array(
+      data.frame(x = factor(rev(levels), levels = levels))
+    )
+  })
+  res <- local_arrow_result(con, "SELECT $x AS x")
+  bind_arrow_stream(res, nanoarrow::basic_array_stream(arrays))
+  expect_identical(dbFetch(res), data.frame(x = c("b", "a", "x", "y", "z")))
 })
 
 test_that("a dictionary index out of range or of values that can't be bound fails", {
@@ -267,11 +307,45 @@ test_that("a dictionary index out of range or of values that can't be bound fail
   )
   expect_error(
     bind_arrow_stream(res, nanoarrow::basic_array_stream(list(params), validate = FALSE)),
-    "Invalid Arrow parameters: [1] Expected dictionary index >= 0 and < 2 but found value 2",
+    "Can't bind parameter 1 ($x) in row 2: the dictionary index 2 is out of range for 2 values.",
     fixed = TRUE,
     class = "RSQLite_error"
   )
   expect_error(dbFetch(res), "Query needs to be bound before fetching")
+
+  # A negative index, and a uint64 index beyond the range of int64,
+  # in a later array of the stream
+  indexes <- list(
+    list(nanoarrow::na_int8(), 1, -1, "-1"),
+    list(nanoarrow::na_uint64(), 8, 2^63, "9223372036854775808")
+  )
+  for (index in indexes) {
+    schema <- nanoarrow::na_dictionary(nanoarrow::na_string(), index[[1]])
+    arrays <- lapply(list(c(0, 1), c(1, index[[3]])), function(values) {
+      column <- nanoarrow::nanoarrow_array_modify(
+        arrow_int_array(values, schema, index[[2]]),
+        list(dictionary = nanoarrow::as_nanoarrow_array(c("a", "b"))),
+        validate = FALSE
+      )
+      nanoarrow::nanoarrow_array_modify(
+        nanoarrow::nanoarrow_array_init(nanoarrow::na_struct(list(x = schema))),
+        list(length = 2, children = list(x = column)),
+        validate = FALSE
+      )
+    })
+    bind_arrow_stream(res, nanoarrow::basic_array_stream(arrays, validate = FALSE))
+    expect_identical(dbFetch(res, n = 2), data.frame(x = c("a", "b")))
+    expect_error(
+      dbFetch(res),
+      paste0(
+        "Can't bind parameter 1 ($x) in row 4: the dictionary index ",
+        index[[4]],
+        " is out of range for 2 values."
+      ),
+      fixed = TRUE,
+      class = "RSQLite_error"
+    )
+  }
 
   struct <- nanoarrow::na_struct(list(y = nanoarrow::na_int32()))
   column <- nanoarrow::nanoarrow_array_init(nanoarrow::na_dictionary(struct))
@@ -601,7 +675,27 @@ test_that("checks that need only the schema come before a stream is read to the 
   con <- local_arrow_con(extended_types = TRUE)
   dbWriteTable(con, "t", data.frame(a = 1:3, d = Sys.Date() + 0:2))
 
-  # The number of parameters; every type of a stream of RSQLite can be bound
+  # A type that can't be bound, while another result of the connection reads,
+  # which would make the bind read the stream to the end first;
+  # every type of a stream of RSQLite can be bound
+  other <- local_second_result(con, "SELECT a FROM t")
+  expect_identical(dbFetch(other, n = 1), data.frame(a = 1L))
+  params <- data.frame(a = 1:3)
+  params$d <- data.frame(y = 1:3)
+  stream <- nanoarrow::as_nanoarrow_array_stream(params)
+  res <- dbSendStatement(con, "INSERT INTO t (a, d) VALUES ($a, $d)")
+  expect_error(
+    bind_arrow_stream(res, stream),
+    "Can't bind parameter 2 ($d) of Arrow type struct<y: int32>.",
+    fixed = TRUE,
+    class = "RSQLite_error"
+  )
+  expect_identical(nanoarrow::convert_array_stream(stream), params)
+  expect_identical(dbFetch(other), data.frame(a = 2:3))
+  dbClearResult(res)
+  dbClearResult(other)
+
+  # The number of parameters
   other <- local_second_result(con, "SELECT a AS '', a AS '' FROM t")
   stream <- read_arrow_stream(other, 1)
   res <- dbSendStatement(con, "INSERT INTO t (a) VALUES (?)")

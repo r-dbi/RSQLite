@@ -3,6 +3,7 @@
 #include "SqliteError.h"
 #include "integer64.h"
 #include "utf8.h"
+#include <cmath>
 #include <cstring>
 #include <string>
 
@@ -239,6 +240,26 @@ double scale_of(const struct ArrowSchemaView& type) {
   }
 }
 
+// The value of the IEEE 754 binary16 `bits`.
+// Unlike ArrowHalfFloatToFloat() of nanoarrow 0.9.0,
+// which R's nanoarrow uses to convert half floats,
+// this decodes subnormals as their mantissa times 2^-24
+// rather than as subnormals of a float.
+// A NaN binds NULL, as SQLite binds any NaN.
+double half_float_to_double(uint16_t bits) {
+  const int exponent = (bits >> 10) & 0x1f;
+  const int mantissa = bits & 0x3ff;
+  double value;
+  if (exponent == 0) {
+    value = std::ldexp(static_cast<double>(mantissa), -24);
+  } else if (exponent == 0x1f) {
+    value = mantissa == 0 ? HUGE_VAL : std::nan("");
+  } else {
+    value = std::ldexp(static_cast<double>(mantissa + 0x400), exponent - 25);
+  }
+  return (bits & 0x8000) != 0 ? -value : value;
+}
+
 }  // namespace
 
 // The checks need only the schema, so that bind_arrow_stream() in R
@@ -318,7 +339,7 @@ SqliteArrowParamSource::SqliteArrowParamSource(
 bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
   // Empty arrays bind nothing
   while (array->release == NULL || i >= array->length) {
-    if (!next_array()) {
+    if (!next_array(stmt)) {
       return false;
     }
   }
@@ -347,7 +368,7 @@ bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
 
 // Reads the next array of the stream, or returns false at its end.
 // A failure throws a SqliteError, like a value that can't be bound.
-bool SqliteArrowParamSource::next_array() {
+bool SqliteArrowParamSource::next_array(sqlite3_stmt* stmt) {
   array.reset();
   i = 0;
   struct ArrowArrayStream* s = stream.get();
@@ -362,20 +383,66 @@ bool SqliteArrowParamSource::next_array() {
 
   struct ArrowError error;
   ArrowErrorInit(&error);
-  // The full validation also checks every offset of utf8 and binary arrays,
-  // which the default one checks only at the ends
-  if (ArrowArrayViewSetArray(view.get(), array.get(), &error) != NANOARROW_OK ||
-      ArrowArrayViewValidate(
-        view.get(),
-        NANOARROW_VALIDATION_LEVEL_FULL,
-        &error
-      ) != NANOARROW_OK) {
-    throw SqliteError(
-      std::string("Invalid Arrow parameters: ") + error.message,
-      SQLITE_ERROR
-    );
+  if (ArrowArrayViewSetArray(view.get(), array.get(), &error) == NANOARROW_OK) {
+    check_dictionary_indexes(stmt);
+    // The full validation also checks every offset of utf8 and binary arrays,
+    // which the default one checks only at the ends
+    if (ArrowArrayViewValidate(
+          view.get(),
+          NANOARROW_VALIDATION_LEVEL_FULL,
+          &error
+        ) == NANOARROW_OK) {
+      return true;
+    }
   }
-  return true;
+  throw SqliteError(
+    std::string("Invalid Arrow parameters: ") + error.message,
+    SQLITE_ERROR
+  );
+}
+
+// Checks the dictionary index of each row of the current array,
+// before the full validation, which would also refuse an index out of range,
+// but names neither the parameter nor the row,
+// and reads a uint64 index beyond INT64_MAX as a negative number.
+// The rows are those of the struct array, also null ones,
+// and are counted across the arrays of the stream.
+void SqliteArrowParamSource::check_dictionary_indexes(
+  sqlite3_stmt* stmt
+) const {
+  for (size_t k = 0; k < indexes.size(); ++k) {
+    const struct ArrowArrayView* values = view->children[indexes[k]];
+    if (values->dictionary == NULL) {
+      continue;
+    }
+    const uint64_t n = static_cast<uint64_t>(values->dictionary->length);
+    for (int64_t r = 0; r < view->length; ++r) {
+      const int64_t row = view->offset + r;
+      if (ArrowArrayViewIsNull(values, row)) {
+        continue;
+      }
+      std::string index;
+      if (values->storage_type == NANOARROW_TYPE_UINT64) {
+        const uint64_t value = ArrowArrayViewGetUIntUnsafe(values, row);
+        if (value < n) {
+          continue;
+        }
+        index = std::to_string(value);
+      } else {
+        const int64_t value = ArrowArrayViewGetIntUnsafe(values, row);
+        if (value >= 0 && static_cast<uint64_t>(value) < n) {
+          continue;
+        }
+        index = std::to_string(value);
+      }
+      throw SqliteError(
+        bind_error_prefix(stmt, static_cast<int>(k) + 1, sets + r) +
+          ": the dictionary index " + index + " is out of range for " +
+          std::to_string(n) + " values.",
+        SQLITE_ERROR
+      );
+    }
+  }
 }
 
 // Binds the value of `row` of the child of placeholder `pos`
@@ -395,7 +462,7 @@ void SqliteArrowParamSource::bind_parameter(
     return;
   }
   // A dictionary binds the value its index points to, or NULL.
-  // The full validation in next_array() has checked the indices.
+  // next_array() has checked the indices.
   if (values->dictionary != NULL) {
     row = ArrowArrayViewGetIntUnsafe(values, row);
     values = values->dictionary;
@@ -424,6 +491,14 @@ void SqliteArrowParamSource::bind_parameter(
       break;
     }
   case NANOARROW_TYPE_HALF_FLOAT:
+    rc = sqlite3_bind_double(
+      stmt,
+      pos,
+      half_float_to_double(
+        values->buffer_views[1].data.as_uint16[values->offset + row]
+      )
+    );
+    break;
   case NANOARROW_TYPE_FLOAT:
   case NANOARROW_TYPE_DOUBLE:
     rc = sqlite3_bind_double(

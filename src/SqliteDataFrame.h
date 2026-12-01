@@ -55,8 +55,11 @@ public:
   // The data frame made by finish()
   cpp11::list get_data() const;
   // Moves the warnings to `out`:
-  // one for each value that a date or time column couldn't convert,
-  // row by row, then those about the columns, made by finish()
+  // those about the values that a date or time column couldn't convert,
+  // row by row, then those about the columns, made by finish().
+  // A message that repeats in a row takes one entry with a count;
+  // messages that alternate take one entry per switch,
+  // so that memory then grows with the number of switches.
   void take_warnings(FetchWarnings& out);
 };
 

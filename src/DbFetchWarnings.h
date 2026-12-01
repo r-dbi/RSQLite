@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-// The warnings about the values of a data frame fetch,
+// The warnings of a data frame fetch, about its values and its columns,
 // which result_fetch() raises once the fetch has returned,
 // as runs of the same message in the order they arose:
 // a message that repeats for many values in a row takes one entry,

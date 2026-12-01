@@ -37,7 +37,7 @@
 // - EIO for an error of SQLite or another failure of the fetch;
 // - EINTR for an interrupt of the fetch, which ends the result's execution:
 //   every later Arrow fetch of the execution fails too,
-//   see SqliteResultImpl::check_interrupt();
+//   as after the other failures of a fetch, see SqliteResultImpl::read_into();
 // - EINVAL for a result that is cleared or bound to new parameters,
 //   and for a stream released during a callback, see stream_release();
 // - EAGAIN for a chunk that the result keeps for the next get_next(),
@@ -141,9 +141,6 @@ void fetch_chunk(StreamState* state, DbResult* result) {
   } catch (const ArrowFetchInterrupted& e) {
     throw StreamError(EINTR, e.what());
   } catch (const cpp11::unwind_exception&) {
-    if (result->arrow_interrupted()) {
-      throw StreamError(EINTR, ArrowFetchInterrupted().what());
-    }
     // Such as an R error of a busy handler
     throw StreamError(EIO, condition_error);
   }

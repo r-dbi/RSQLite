@@ -364,7 +364,7 @@ test_that("text that runs out of memory fails its chunk at once", {
         info = sql
       )
     })
-    expect_true(dbHasCompleted(res))
+    expect_false(dbHasCompleted(res))
     expect_equal(dbGetRowCount(res), 1L)
     dbClearResult(res)
   }

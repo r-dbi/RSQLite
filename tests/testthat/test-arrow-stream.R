@@ -172,7 +172,8 @@ test_that("an error of SQLite in the middle of a stream comes through get_next()
   stream <- read_arrow_stream(res, 3)
   expect_identical(arrow_values(stream$get_next())$id, c(1, 2, 3))
   expect_error(stream$get_next(), "malformed JSON")
-  expect_true(dbHasCompleted(res))
+  # The rows after the failure can't be read, see the next test
+  expect_false(dbHasCompleted(res))
 
   # The failure of the step after a full chunk comes with the next one
   dbClearResult(res)
@@ -205,7 +206,7 @@ test_that("a failure of a stream is final", {
   for (i in 1:3) {
     expect_error(stream$get_next(), failed, fixed = TRUE)
   }
-  expect_true(dbHasCompleted(res))
+  expect_false(dbHasCompleted(res))
   # The schema read before stays readable
   expect_identical(stream$get_schema()$children$id$format, "l")
 
@@ -350,13 +351,61 @@ test_that("a handler that clears or rebinds the result and exits fails the strea
   check("bind")
 })
 
+test_that("an error of SQLite fails every later Arrow fetch of the execution", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_json_error_at_5()
+  res <- local_arrow_result(con, "SELECT id, length(json(v)) AS j FROM t1")
+  failed <- stream_error("EIO", "malformed JSON")
+
+  stream <- read_arrow_stream(res, 3)
+  other <- read_arrow_stream(res, 3)
+  expect_identical(arrow_values(stream$get_next())$id, c(1, 2, 3))
+  expect_error(stream$get_next(), failed, fixed = TRUE)
+  # The rows of the failed fetch are lost, and the rest can't be read:
+  # the result isn't complete, and no read ends as if it were
+  expect_false(dbHasCompleted(res))
+  expect_error(other$get_next(), failed, fixed = TRUE)
+  expect_error(read_arrow_stream(res)$get_next(), failed, fixed = TRUE)
+  expect_error(
+    fetch_arrow_chunk(res),
+    "malformed JSON",
+    class = "RSQLite_error"
+  )
+  expect_false(dbHasCompleted(res))
+})
+
+test_that("an R error while a fetch checks for interrupts fails its Arrow fetches", {
+  skip_on_cran()
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(
+    con,
+    paste(
+      "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1e9)",
+      "SELECT x FROM c"
+    )
+  )
+  stream <- read_arrow_stream(res, -1)
+  # R raises the error of the limit as it processes events,
+  # which the fetch does when it checks for interrupts
+  withr::defer(setTimeLimit())
+  setTimeLimit(elapsed = 0.2, transient = TRUE)
+  message <- tryCatch(stream$get_next(), error = conditionMessage)
+  setTimeLimit()
+  # With EIO and the condition's message, rather than as an interrupt
+  expect_match(message, stream_error("EIO", ""), fixed = TRUE)
+  expect_match(message, "time limit", fixed = TRUE)
+  expect_false(dbHasCompleted(res))
+  expect_error(read_arrow_stream(res)$get_next(), "time limit", fixed = TRUE)
+})
+
 test_that("an interrupt of a fetch fails every later Arrow fetch of the execution", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
   dbWriteTable(con, "t", data.frame(a = 1:10))
   res <- dbSendQuery(con, "SELECT a FROM t WHERE a <= ? ORDER BY a", params = list(10L))
   withr::defer(if (dbIsValid(res)) dbClearResult(res))
-  message <- "Can't fetch more Arrow chunks of a result after an interrupt has ended its fetch."
+  message <- "An interrupt has ended the Arrow fetches of this result."
   interrupted <- stream_error("EINTR", message)
 
   stream <- read_arrow_stream(res, 4)
@@ -378,7 +427,8 @@ test_that("an interrupt of a fetch fails every later Arrow fetch of the executio
   expect_error(fetch_arrow_chunk(res), message, fixed = TRUE)
   expect_false(dbHasCompleted(res))
 
-  # Until a bind starts a new execution
+  # Until a bind starts a new execution, which disarms the simulated interrupt
+  result_set_interrupt_after_rows(res@ptr, 1)
   dbBind(res, list(3L))
   values <- nanoarrow::convert_array_stream(
     read_arrow_stream(res, 2),
@@ -395,7 +445,7 @@ test_that("an interrupt of a fetch from a warning handler fails the stream that 
     con,
     "SELECT column1 AS x FROM (VALUES (1), ('a'), (3), (4), (5))"
   )
-  message <- "Can't fetch more Arrow chunks of a result after an interrupt has ended its fetch."
+  message <- "An interrupt has ended the Arrow fetches of this result."
   first <- read_arrow_stream(res, 2)
   second <- read_arrow_stream(res, 2)
 

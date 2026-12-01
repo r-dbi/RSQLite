@@ -27,6 +27,17 @@ struct KeptArrowChunk;
 // see SqliteResultImpl::claim_fetch_kind()
 enum FETCH_KIND { FK_NONE, FK_DATA_FRAME, FK_ARROW };
 
+// The kind of failure that ended an execution claimed for Arrow fetches
+enum ARROW_FAILURE {
+  AF_NONE,
+  // A SqliteError, raised again as one
+  AF_SQLITE,
+  // An interrupt, see check_interrupt()
+  AF_INTERRUPT,
+  // Another error, raised again as a std::runtime_error
+  AF_ERROR
+};
+
 class SqliteResultImpl : public boost::noncopyable {
 private:
   // Wrapped pointer
@@ -83,11 +94,13 @@ private:
   // The most bytes of text or blobs in a utf8 or binary column of a chunk,
   // the 2^31 - 1 that their 32-bit offsets address unless a test lowers them
   int64_t arrow_max_bytes_;
-  // Set when an interrupt ends an execution claimed for Arrow fetches,
-  // see check_interrupt(): its later Arrow fetches fail
-  bool arrow_interrupted_;
-  // For the tests: the row of the next fetch after which an interrupt is
-  // simulated, none if 0, see check_interrupt()
+  // The failure that ended an execution claimed for Arrow fetches,
+  // which its later Arrow fetches raise again, see read_into()
+  ARROW_FAILURE arrow_failure_;
+  std::string arrow_error_;
+  int arrow_error_code_;
+  // For the tests: the row of the next Arrow fetch after which an interrupt
+  // is simulated, none if 0, see check_interrupt()
   int64_t interrupt_after_rows_;
 
 public:
@@ -157,8 +170,6 @@ public:
     int64_t execution
   );
   int64_t executions() const;
-  // Whether an interrupt has ended the execution, see check_interrupt()
-  bool arrow_interrupted() const;
   // Claims the result for Arrow fetches before any is made,
   // as an Arrow stream does when it is created, see SqliteArrowStream.cpp
   void claim_arrow_fetch();
@@ -186,6 +197,7 @@ private:
   bool step_run();
   bool step_done();
   void check_interrupt(bool simulate = false);
+  void raise_arrow_failure() const;
   cpp11::list peek_first_row();
 
 private:

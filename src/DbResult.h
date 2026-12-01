@@ -111,8 +111,6 @@ public:
     int64_t execution
   );
   int64_t executions() const;
-  // See SqliteResultImpl::check_interrupt()
-  bool arrow_interrupted() const;
   // See SqliteResultImpl::claim_arrow_fetch()
   void claim_arrow_fetch();
   // Fetches into a sink other than a data frame's, see SqliteRowSink.h,

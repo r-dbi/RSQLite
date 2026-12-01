@@ -146,8 +146,8 @@ int64_t SqliteResultImpl::n_rows_fetched() {
   return nrows_;
 }
 
-// Before the first bind, NA_INTEGER, which result_rows_affected() returns as NA.
-// Changes count from the latest bind, also if it failed.
+// Before the first bind, NA_INTEGER, which result_rows_affected() returns as
+// NA. Changes count from the latest bind, also if it failed.
 int64_t SqliteResultImpl::n_rows_affected() {
   if (!ready_ && !bind_started_) {
     return NA_INTEGER;

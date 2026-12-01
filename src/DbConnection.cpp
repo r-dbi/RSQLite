@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "DbConnection.h"
+#include "SqliteError.h"
 
 DbConnection::DbConnection(
   const std::string& path,
@@ -26,11 +27,15 @@ DbConnection::DbConnection(
     // SQLite usually allocates a handle even when opening fails,
     // and the destructor does not run when the constructor throws,
     // so close the handle here.
-    // The message comes from the handle and must be read first.
-    std::string msg = getException();
+    // The message and the code come from the handle and must be read first.
+    SqliteError error = SqliteError::from_connection(
+      "Could not connect to database:\n" + getException(),
+      pConn_,
+      rc
+    );
     sqlite3_close_v2(pConn_);
     pConn_ = NULL;
-    cpp11::stop("Could not connect to database:\n%s", msg.c_str());
+    throw error;
   }
   if (allow_ext) {
     sqlite3_enable_load_extension(pConn_, 1);
@@ -83,19 +88,26 @@ void DbConnection::copy_to(const DbConnectionPtr& pDest) {
   if (backup == NULL) {
     // SQLite reports the error on the destination,
     // for instance when it is the same connection as the source.
-    cpp11::stop("Could not start copy:\n%s", sqlite3_errmsg(dest));
+    throw SqliteError::from_connection(
+      std::string("Could not start copy:\n") + sqlite3_errmsg(dest),
+      dest,
+      sqlite3_errcode(dest)
+    );
   }
 
   int rc = sqlite3_backup_step(backup, -1);
   if (rc != SQLITE_DONE) {
-    std::string msg = getException();
+    // sqlite3_backup_step() doesn't set the error code on the connection,
+    // so the code comes from its return value.
+    SqliteError error("Failed to copy all data:\n" + getException(), rc);
     // Releases the backup and its locks; the message was read above.
     sqlite3_backup_finish(backup);
-    cpp11::stop("Failed to copy all data:\n%s", msg.c_str());
+    throw error;
   }
   rc = sqlite3_backup_finish(backup);
   if (rc != SQLITE_OK) {
-    cpp11::stop("Could not finish copy:\n%s", getException().c_str());
+    // sqlite3_backup_finish() sets the error code on the destination only.
+    throw SqliteError("Could not finish copy:\n" + getException(), rc);
   }
 }
 

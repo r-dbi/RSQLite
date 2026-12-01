@@ -411,9 +411,14 @@ arrow_unvalidated_stream <- function(...) {
 
 # An array of the utf8 or binary type `schema` with the offsets `offsets`
 # over the bytes `data`, without nulls and not validated:
-# 64-bit offsets for large utf8 and large binary, 32-bit ones otherwise
+# 64-bit offsets for large utf8 and large binary, 32-bit ones otherwise,
+# in the native byte order
 arrow_offsets_array <- function(schema, offsets, data) {
   size <- if (schema$format %in% c("U", "Z")) 8 else 4
+  offset_bytes <- function(offset) {
+    bytes <- arrow_int_bytes(offset, size)
+    if (.Platform$endian == "big") rev(bytes) else bytes
+  }
   nanoarrow::nanoarrow_array_modify(
     nanoarrow::nanoarrow_array_init(schema),
     list(
@@ -421,7 +426,7 @@ arrow_offsets_array <- function(schema, offsets, data) {
       null_count = 0,
       buffers = list(
         NULL,
-        unlist(lapply(offsets, arrow_int_bytes, size)),
+        unlist(lapply(offsets, offset_bytes)),
         data
       )
     ),

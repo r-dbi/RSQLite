@@ -47,13 +47,12 @@ using enable_if_dbconnection_ptr =
 
 template <typename T>
 enable_if_dbconnection_ptr<T> as_cpp(SEXP x) {
-  check_connection_tag(x);
-  DbConnectionPtr* con = (DbConnectionPtr*)(R_ExternalPtrAddr(x));
-  if (!con) {
-    // A connection saved and restored
+  // Saved and restored, also without the tag, as in connection_valid()
+  if (TYPEOF(x) == EXTPTRSXP && R_ExternalPtrAddr(x) == NULL) {
     cpp11::stop("Invalid or closed connection");
   }
-  return con;
+  check_connection_tag(x);
+  return (DbConnectionPtr*)(R_ExternalPtrAddr(x));
 }
 
 template <typename T>

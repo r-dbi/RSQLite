@@ -46,9 +46,7 @@ DbConnection::~DbConnection() {
 }
 
 sqlite3* DbConnection::conn() const {
-  if (!is_valid()) {
-    cpp11::stop("disconnected");
-  }
+  check_connection();
   return pConn_;
 }
 

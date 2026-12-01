@@ -20,3 +20,291 @@ test_that("accessing cleared result throws error", {
   expect_error(dbFetch(res), "Invalid result set")
   expect_error(dbGetInfo(res), "closed")
 })
+
+# A handler that frees a result while its fetch or bind runs crashes R
+# if the guard fails, so these tests run the handler in another session.
+
+test_that("a handler can't clear a result while its fetch runs", {
+  skip_unless_callr_loads_tested_rsqlite()
+
+  out <- callr::r(function() {
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    DBI::dbExecute(con, "CREATE TABLE m (x)")
+    DBI::dbExecute(con, "INSERT INTO m VALUES (1), (2), ('a'), (4), (5)")
+    res <- DBI::dbSendQuery(con, "SELECT x FROM m")
+    DBI::dbFetch(res, n = 2)
+
+    # The mixed types of the next rows give a warning
+    error <- tryCatch(
+      withCallingHandlers(
+        DBI::dbFetch(res, n = 2),
+        warning = function(w) {
+          DBI::dbClearResult(res)
+          stop("not reached")
+        }
+      ),
+      error = conditionMessage
+    )
+    valid <- DBI::dbIsValid(res)
+    DBI::dbFetch(res)
+    DBI::dbClearResult(res)
+    list(error = error, valid = valid)
+  })
+
+  expect_match(
+    out$error,
+    "Can't clear a result while one of its fetches or binds is running"
+  )
+  expect_true(out$valid)
+})
+
+test_that("a handler can't clear a result and muffle the warning of its fetch", {
+  skip_unless_callr_loads_tested_rsqlite()
+
+  out <- callr::r(function() {
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:", extended_types = TRUE)
+    DBI::dbExecute(con, "CREATE TABLE d (x DATE)")
+    DBI::dbExecute(
+      con,
+      "INSERT INTO d VALUES ('2026-01-01'), ('oops'), ('2026-01-03')"
+    )
+    res <- DBI::dbSendQuery(con, "SELECT x FROM d")
+
+    # The muffled fetch would go on with the statement of the cleared result
+    error <- tryCatch(
+      withCallingHandlers(
+        DBI::dbFetch(res),
+        warning = function(w) {
+          DBI::dbClearResult(res)
+          invokeRestart("muffleWarning")
+        }
+      ),
+      error = conditionMessage
+    )
+    valid <- DBI::dbIsValid(res)
+    DBI::dbClearResult(res)
+    list(error = error, valid = valid)
+  })
+
+  expect_match(
+    out$error,
+    "Can't clear a result while one of its fetches or binds is running"
+  )
+  expect_true(out$valid)
+})
+
+test_that("a handler of `rlang::try_fetch()` can't clear a result while its fetch runs", {
+  skip_unless_callr_loads_tested_rsqlite()
+
+  out <- callr::r(function() {
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:", extended_types = TRUE)
+    DBI::dbExecute(con, "CREATE TABLE d (x DATE)")
+    DBI::dbExecute(
+      con,
+      "INSERT INTO d VALUES ('2026-01-01'), ('oops'), ('2026-01-03')"
+    )
+    res <- DBI::dbSendQuery(con, "SELECT x FROM d")
+
+    # The handler runs before the fetch is left
+    error <- tryCatch(
+      rlang::try_fetch(
+        DBI::dbFetch(res),
+        warning = function(cnd) {
+          DBI::dbClearResult(res)
+          NULL
+        }
+      ),
+      error = conditionMessage
+    )
+    valid <- DBI::dbIsValid(res)
+    DBI::dbClearResult(res)
+    list(error = error, valid = valid)
+  })
+
+  expect_match(
+    out$error,
+    "Can't clear a result while one of its fetches or binds is running"
+  )
+  expect_true(out$valid)
+})
+
+test_that("a handler can't clear a result while its column info is read", {
+  skip_unless_callr_loads_tested_rsqlite()
+
+  out <- callr::r(function() {
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:", extended_types = TRUE)
+    DBI::dbExecute(con, "CREATE TABLE d (x DATE)")
+    DBI::dbExecute(con, "INSERT INTO d VALUES ('oops'), ('2026-01-02')")
+    res <- DBI::dbSendQuery(con, "SELECT x FROM d")
+
+    # The column info converts the first row, which warns
+    error <- tryCatch(
+      withCallingHandlers(
+        DBI::dbColumnInfo(res),
+        warning = function(w) {
+          DBI::dbClearResult(res)
+          invokeRestart("muffleWarning")
+        }
+      ),
+      error = conditionMessage
+    )
+    valid <- DBI::dbIsValid(res)
+    rows <- suppressWarnings(DBI::dbFetch(res))
+    DBI::dbClearResult(res)
+    list(error = error, valid = valid, rows = rows)
+  })
+
+  expect_match(
+    out$error,
+    "Can't clear a result while one of its fetches or binds is running"
+  )
+  expect_true(out$valid)
+  # Reading the column info fetches no row
+  expect_equal(out$rows$x, as.Date(c(NA, "2026-01-02")))
+})
+
+test_that("a handler can't clear a result that warns it is no query", {
+  skip_unless_callr_loads_tested_rsqlite()
+
+  out <- callr::r(function() {
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    res <- DBI::dbSendQuery(con, "CREATE TABLE t (x)")
+
+    error <- tryCatch(
+      withCallingHandlers(
+        DBI::dbFetch(res),
+        warning = function(w) {
+          DBI::dbClearResult(res)
+          invokeRestart("muffleWarning")
+        }
+      ),
+      error = conditionMessage
+    )
+    valid <- DBI::dbIsValid(res)
+    DBI::dbClearResult(res)
+    list(error = error, valid = valid)
+  })
+
+  expect_match(
+    out$error,
+    "Can't clear a result while one of its fetches or binds is running"
+  )
+  expect_true(out$valid)
+})
+
+test_that("a busy handler can't clear the result whose bind waits for it", {
+  skip_unless_callr_loads_tested_rsqlite()
+
+  out <- callr::r(function() {
+    path <- tempfile(fileext = ".sqlite")
+    con <- DBI::dbConnect(RSQLite::SQLite(), path)
+    DBI::dbExecute(con, "CREATE TABLE t (x)")
+    DBI::dbExecute(con, "INSERT INTO t VALUES (1)")
+
+    con2 <- DBI::dbConnect(RSQLite::SQLite(), path)
+    res <- DBI::dbSendQuery(con2, "SELECT x FROM t WHERE x = ?")
+
+    # The busy handler swallows errors, the message is kept here
+    cleared <- NULL
+    RSQLite::sqliteSetBusyHandler(con2, function(n) {
+      cleared <<- tryCatch(DBI::dbClearResult(res), error = conditionMessage)
+      0L
+    })
+
+    DBI::dbExecute(con, "BEGIN EXCLUSIVE")
+    error <- tryCatch(DBI::dbBind(res, list(1)), error = conditionMessage)
+    DBI::dbExecute(con, "COMMIT")
+
+    valid <- DBI::dbIsValid(res)
+    DBI::dbBind(res, list(1))
+    rows <- DBI::dbFetch(res)
+    DBI::dbClearResult(res)
+    list(error = error, cleared = cleared, valid = valid, rows = rows)
+  })
+
+  expect_match(out$error, "locked")
+  expect_match(
+    out$cleared,
+    "Can't clear a result while one of its fetches or binds is running"
+  )
+  expect_true(out$valid)
+  expect_equal(out$rows$x, 1)
+})
+
+test_that("a handler can't use a result while its fetch runs", {
+  skip_unless_callr_loads_tested_rsqlite()
+
+  out <- callr::r(function() {
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:", extended_types = TRUE)
+    DBI::dbExecute(con, "CREATE TABLE d (x DATE)")
+    DBI::dbExecute(
+      con,
+      "INSERT INTO d VALUES ('2026-01-01'), ('oops'), ('2026-01-03'), ('2026-01-04')"
+    )
+    res <- DBI::dbSendQuery(con, "SELECT x FROM d")
+
+    # A fetch, a bind or the column info would step the statement
+    # under the running fetch.
+    # A new query on the connection would clear the result first.
+    inner <- list()
+    rows <- withCallingHandlers(
+      DBI::dbFetch(res),
+      warning = function(w) {
+        inner$fetch <<- tryCatch(DBI::dbFetch(res), error = conditionMessage)
+        inner$bind <<- tryCatch(DBI::dbBind(res, list()), error = conditionMessage)
+        inner$info <<- tryCatch(DBI::dbColumnInfo(res), error = conditionMessage)
+        inner$query <<- tryCatch(
+          suppressWarnings(DBI::dbGetQuery(con, "SELECT 1")),
+          error = conditionMessage
+        )
+        invokeRestart("muffleWarning")
+      }
+    )
+    count <- DBI::dbGetRowCount(res)
+    DBI::dbClearResult(res)
+    list(inner = inner, rows = rows, count = count)
+  })
+
+  for (call in c("fetch", "bind", "info")) {
+    expect_match(
+      out$inner[[call]],
+      "Can't use a result while one of its fetches or binds is running",
+      info = call
+    )
+  }
+  expect_match(
+    out$inner$query,
+    "Can't clear a result while one of its fetches or binds is running"
+  )
+  # The fetch goes on unaffected
+  expect_equal(
+    out$rows$x,
+    as.Date(c("2026-01-01", NA, "2026-01-03", "2026-01-04"))
+  )
+  expect_equal(out$count, 4L)
+})
+
+test_that("a result can be cleared once its fetch is left", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  dbExecute(con, "CREATE TABLE m (x)")
+  dbExecute(con, "INSERT INTO m VALUES (1), (2), ('a'), (4), (5)")
+
+  # An exiting handler runs after the fetch is left
+  res <- dbSendQuery(con, "SELECT x FROM m")
+  expect_true(tryCatch(
+    dbFetch(res),
+    warning = function(w) dbClearResult(res)
+  ))
+  expect_false(dbIsValid(res))
+
+  # A fetch left with an error
+  res <- dbSendQuery(con, "SELECT x FROM m")
+  withr::with_options(
+    list(warn = 2),
+    expect_error(dbFetch(res), "mixed type")
+  )
+  expect_true(dbClearResult(res))
+  expect_false(dbIsValid(res))
+})

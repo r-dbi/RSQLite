@@ -180,8 +180,9 @@ or when R's main thread releases a stream of the connection,
 also by the garbage collector, which reports them as top-level warnings;
 whichever comes first.
 They are lost if none of these comes,
-as when R drops the connection without another call,
-or when the last stream is released on another thread after \code{dbDisconnect()}.
+as when R drops the connection without another call
+and the stream is released on another thread,
+or when the stream is released on another thread after \code{dbDisconnect()}.
 The warnings name the column, not the statement,
 and they can surface at a call that has nothing to do with the stream.
 Before a query, a warning that \code{options(warn = 2)} or a handler turns into an error

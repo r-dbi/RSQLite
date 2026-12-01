@@ -24,8 +24,9 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   also on another thread.
   `dbGetQueryArrow()` hands its result over to the stream, which frees it once it has been read or released.
   The warnings of chunks read on another thread come later on R's main thread,
-  for such a stream at the next call on its connection or when R's main thread releases it,
-  and are lost if R drops the connection first or the stream is released on another thread after `dbDisconnect()`.
+  for such a stream at the next call on its connection or when R's main thread releases it.
+  They are lost if none of these comes: when R drops the connection without another call and the stream is released on another thread,
+  or when the stream is released on another thread after `dbDisconnect()`.
   `dbReadTableArrow()` uses these methods through DBI's default.
 
 - `dbCreateTableArrow()`, `dbAppendTableArrow()` and `dbWriteTableArrow()` have RSQLite's own methods,

@@ -260,8 +260,8 @@ void SqliteResultImpl::fetch_arrow_chunk(const int64_t n_max) {
   sink.append_coercions(arrow_chunks_.back()->coercions);
 }
 
-const std::vector<ArrowCoercion>& SqliteResultImpl::arrow_chunk_coercions(
-) const {
+const std::vector<ArrowCoercion>& SqliteResultImpl::
+  arrow_chunk_coercions() const {
   return arrow_chunks_.front()->coercions;
 }
 

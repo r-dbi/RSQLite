@@ -7,6 +7,7 @@
 #' Requires the optional http extension to be available; see [sqliteHasHttpVFS()].
 #'
 #' @param url Remote HTTP/HTTPS URL to a SQLite database file.
+#'   It may contain a query string, as presigned URLs do.
 #' @param immutable Logical, append `immutable=1` to the URI.
 #' @param ... Passed through to [DBI::dbConnect()].
 #' @return A [SQLiteConnection-class] object.
@@ -27,9 +28,12 @@ sqliteRemote <- function(url, immutable = TRUE, ...) {
   # SQLite URI parameters are introduced after '?'.
   # If we appended them directly to the HTTP URL, they would become part of the HTTP request and can cause a 404 on static hosts.
   # Instead, wrap the URL in a SQLite file: URI.
-  if (grepl("[?#]", url)) {
-    stop("url must not contain a query string or fragment", call. = FALSE)
-  }
+  # SQLite decodes %HH escapes in the path of a URI filename,
+  # so escaping '%', '?' and '#' passes the URL unchanged to the HTTP VFS,
+  # including a query string, as in presigned URLs.
+  path <- gsub("%", "%25", url, fixed = TRUE)
+  path <- gsub("?", "%3F", path, fixed = TRUE)
+  path <- gsub("#", "%23", path, fixed = TRUE)
 
   # Ensure the HTTP VFS is registered in this process; try to lazily init if needed.
   if (!sqliteHasHttpVFS()) {
@@ -42,7 +46,7 @@ sqliteRemote <- function(url, immutable = TRUE, ...) {
     stop("HTTP VFS not available in this build", call. = FALSE)
   }
 
-  uri <- paste0("file:", url)
+  uri <- paste0("file:", path)
   params <- c("vfs=http")
   if (isTRUE(immutable)) {
     params <- c(params, "immutable=1")

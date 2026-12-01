@@ -21,6 +21,42 @@ test_that("dbConnect() accepts vfs = 'http'", {
   expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 3L)
 })
 
+test_that("sqliteRemote() sends the query string of the URL", {
+  skip_if_no_http_vfs()
+
+  # Like a presigned URL, with an escaped character in the query string.
+  query <- "?X-Amz-Credential=a%2Fb&X-Amz-Signature=c"
+  server <- local_http_handler(
+    # Runs in another process, so it repeats the query string.
+    function(req, body) {
+      if (
+        !identical(
+          req$QUERY_STRING,
+          "?X-Amz-Credential=a%2Fb&X-Amz-Signature=c"
+        )
+      ) {
+        return(list(status = 403L, headers = list(), body = "bad signature"))
+      }
+      list(status = 200L, headers = list(), body = body)
+    },
+    http_test_db(c(
+      "CREATE TABLE t(x INTEGER);",
+      "INSERT INTO t VALUES (1), (2), (3);"
+    ))
+  )
+
+  # The fragment is not sent.
+  con <- sqliteRemote(paste0(server$url, query, "#fragment"))
+  withr::defer(dbDisconnect(con))
+
+  expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 3L)
+  expect_match(
+    server$requests(),
+    "/db.sqlite?X-Amz-Credential=a%2Fb&X-Amz-Signature=c",
+    fixed = TRUE
+  )
+})
+
 test_that("http VFS reads a database from a server that rejects HEAD", {
   skip_if_no_http_vfs()
 
@@ -106,6 +142,21 @@ test_that("sqliteRemote() accepts a URL longer than 1024 characters", {
 
   # The test server serves the database at any path.
   con <- sqliteRemote(paste0(server$url, "/", strrep("a", 2000)))
+  withr::defer(dbDisconnect(con))
+
+  expect_equal(dbListTables(con), "t")
+})
+
+test_that("sqliteRemote() accepts a query string longer than 1024 characters", {
+  skip_if_no_http_vfs()
+
+  server <- local_http_server(
+    http_test_db("CREATE TABLE t(x INTEGER);"),
+    ranges = TRUE
+  )
+
+  # Presigned URLs are long because of their query string.
+  con <- sqliteRemote(paste0(server$url, "?pad=", strrep("a", 2000)))
   withr::defer(dbDisconnect(con))
 
   expect_equal(dbListTables(con), "t")

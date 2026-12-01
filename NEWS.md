@@ -28,6 +28,13 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   It ran a parameter set that had failed to bind with `NULL`, and a write that had failed, also in `dbBind()`, once more.
   `dbGetRowCount()` counts the rows of a fetch only once they are returned (#935).
 
+- After a `dbBind()` whose parameters fail to bind or to run, also in the first row,
+  `dbHasCompleted()` returns `FALSE`
+  and `dbGetRowsAffected()` counts the rows changed since that bind.
+  `dbFetch()` then asks for a new bind with "Query needs to be bound before fetching".
+  Input that `dbBind()` refuses before binding, such as the wrong number of parameters, keeps the previous binding.
+  RSQLite 3.54.1 returned `TRUE` and `NA` when the first row failed to bind (#936).
+
 
 # RSQLite 3.54.1 (2026-11-28)
 

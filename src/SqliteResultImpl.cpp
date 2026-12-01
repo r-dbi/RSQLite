@@ -44,6 +44,7 @@ SqliteResultImpl::SqliteResultImpl(
       cache(stmt),
       complete_(false),
       ready_(false),
+      bind_started_(false),
       nrows_(0),
       total_changes_start_(sqlite3_total_changes64(conn)),
       group_(0),
@@ -146,9 +147,11 @@ int64_t SqliteResultImpl::n_rows_fetched() {
   return nrows_;
 }
 
-// Before a bind, NA_INTEGER, which result_rows_affected() returns as NA
+// Before the first bind, NA_INTEGER,
+// which result_rows_affected() returns as NA.
+// Changes count from the latest bind, also if it failed.
 int64_t SqliteResultImpl::n_rows_affected() {
-  if (!ready_) {
+  if (!ready_ && !bind_started_) {
     return NA_INTEGER;
   }
   return sqlite3_total_changes64(conn) - total_changes_start_;
@@ -182,11 +185,12 @@ void SqliteResultImpl::bind(const cpp11::list& params) {
   group_ = 0;
 
   total_changes_start_ = sqlite3_total_changes64(conn);
+  bind_started_ = true;
 
   // Until the first row is bound, the result counts as unbound,
   // so that a failed bind doesn't leave the previous binding's state behind.
   ready_ = false;
-  complete_ = true;
+  complete_ = false;
   nrows_ = 0;
 
   // A new execution starts: the error kept from the previous one is dropped
@@ -194,8 +198,22 @@ void SqliteResultImpl::bind(const cpp11::list& params) {
   kept_error_.clear();
   kept_error_code_ = SQLITE_OK;
 
-  bool has_params = bind_row();
-  after_bind(has_params);
+  try {
+    bool has_params = bind_row();
+    after_bind(has_params);
+  } catch (...) {
+    // Parameters that fail to bind or to execute leave the result unbound,
+    // whichever row fails:
+    // fetching asks for a new bind instead of running them again,
+    // dbHasCompleted() returns FALSE,
+    // and dbGetRowsAffected() counts the changes since this bind
+    params_ = cpp11::list();
+    groups_ = 0;
+    ready_ = false;
+    complete_ = false;
+    nrows_ = 0;
+    throw;
+  }
 }
 
 cpp11::list SqliteResultImpl::fetch(const int n_max) {
@@ -515,11 +533,12 @@ cpp11::list SqliteResultImpl::peek_first_row() {
   SqliteDataFrame
     data(stmt, cache.names_, 1, types_, with_alt_types_, check_utf8_);
 
-  // After a failed step, the statement is on no row:
+  // Before a bind, after a failed bind, and after a failed step,
+  // the statement is on no row:
   // the kept error is left for the next fetch that reads rows.
   // An error while converting the row leaves the result as it is,
   // because peeking reads no row.
-  if (!complete_ && !error_kept_) {
+  if (ready_ && !complete_ && !error_kept_) {
     data.set_col_values();
   }
   // Not calling data.advance(), remains a zero-row data frame
@@ -544,7 +563,8 @@ void SqliteResultImpl::raise_sqlite_exception(sqlite3* conn) {
 // A value SQLite refuses to bind, such as one over its length limit,
 // would otherwise be bound as NULL.
 // The result is marked complete, so that no fetch reads the reset statement;
-// the next dbBind() resets the statement and binds afresh.
+// in dbBind(), the result is left unbound instead.
+// The next dbBind() resets the statement and binds afresh.
 // It throws a step_error with SQLite's result code,
 // so that read_ahead() can keep it like the error of a step.
 void SqliteResultImpl::raise_bind_exception(int j, int rc) {

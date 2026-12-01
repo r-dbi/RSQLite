@@ -93,8 +93,8 @@ test_that("a failed dbBind() leaves a fetched result unbound", {
   expect_equal(dbGetRowCount(res), 1L)
 
   expect_error(dbBind(res, list(strrep("a", 31))), "too big")
-  expect_true(dbHasCompleted(res))
-  expect_true(is.na(dbGetRowsAffected(res)))
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowsAffected(res), 0L)
   expect_error(dbFetch(res), "needs to be bound")
   expect_equal(dbGetRowCount(res), 0L)
 
@@ -115,14 +115,14 @@ test_that("a failed dbBind() leaves a statement unbound", {
   expect_equal(dbGetRowsAffected(res), 2L)
 
   expect_error(dbBind(res, list(strrep("a", 31))), "too big")
-  expect_true(dbHasCompleted(res))
-  expect_true(is.na(dbGetRowsAffected(res)))
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowsAffected(res), 0L)
 
   dbBind(res, list("c"))
   expect_equal(dbGetRowsAffected(res), 1L)
 })
 
-test_that("an unsupported parameter type leaves a completed, unbound result", {
+test_that("an unsupported parameter type leaves an unbound result", {
   con <- dbConnect(SQLite(), ":memory:")
   on.exit(dbDisconnect(con), add = TRUE)
 
@@ -134,11 +134,87 @@ test_that("an unsupported parameter type leaves a completed, unbound result", {
   expect_false(dbHasCompleted(res))
 
   expect_error(dbBind(res, list(list(1))), "raw vectors")
-  expect_true(dbHasCompleted(res))
+  expect_false(dbHasCompleted(res))
   expect_error(dbFetch(res), "needs to be bound")
 
   dbBind(res, list("c"))
   expect_identical(dbFetch(res)$x, "c")
+})
+
+test_that("a failed dbBind() leaves the result unbound whichever row fails", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+  dbExecute(con, "CREATE TABLE u (x INTEGER UNIQUE)")
+
+  res <- dbSendStatement(con, "INSERT INTO u VALUES (?)")
+
+  # The third row fails in the statement, after the first two were written
+  expect_error(dbBind(res, list(c(1L, 2L, 1L, 3L))), "UNIQUE")
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowsAffected(res), 2L)
+  expect_error(dbFetch(res), "needs to be bound")
+
+  # The first row fails to bind
+  expect_error(dbBind(res, list(list(1))), "raw vectors")
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowsAffected(res), 0L)
+  expect_error(dbFetch(res), "needs to be bound")
+  expect_equal(dbGetRowCount(res), 0L)
+
+  # A new bind counts its own changes
+  dbBind(res, list(3:4))
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowsAffected(res), 2L)
+  dbClearResult(res)
+
+  expect_equal(dbGetQuery(con, "SELECT x FROM u ORDER BY x")$x, 1:4)
+})
+
+test_that("a query whose first row fails in dbBind() asks for a new bind", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  res <- dbSendQuery(con, "SELECT json(?) AS j")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  # The first row fails in the statement
+  expect_error(dbBind(res, list(c("oops", "[2]"))), "malformed JSON")
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowsAffected(res), 0L)
+  expect_error(dbFetch(res), "needs to be bound")
+  expect_equal(dbGetRowCount(res), 0L)
+
+  dbBind(res, list(c("[1]", "[2]")))
+  expect_equal(dbFetch(res)$j, c("[1]", "[2]"))
+  expect_true(dbHasCompleted(res))
+})
+
+test_that("dbColumnInfo() after a failed dbBind() is the same as before binding", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  res <- dbSendQuery(con, "SELECT json(?) AS j, 1 AS one")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  info <- dbColumnInfo(res)
+  expect_error(dbBind(res, list("oops")), "malformed JSON")
+  expect_identical(dbColumnInfo(res), info)
+})
+
+test_that("dbBind() with input refused before binding keeps the previous binding", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  res <- dbSendQuery(con, "SELECT ? AS x")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  dbBind(res, list(1:3))
+  dbFetch(res, n = 1)
+  # Wrong number of parameters
+  expect_error(dbBind(res, list(1, 2)))
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 1)
+  expect_equal(dbFetch(res)$x, 2:3)
 })
 
 test_that("dbBind() binds a list whose names are all empty by position", {

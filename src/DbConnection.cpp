@@ -3,6 +3,7 @@
 #include "MainThread.h"
 #include "SqliteError.h"
 #include <csetjmp>
+#include <stdexcept>
 
 namespace {
 
@@ -37,7 +38,7 @@ SEXP busy_call_body(void* data) {
   if (result == NA_INTEGER) {
     Rf_errorcall(
       R_NilValue,
-      "A busy handler must return a single number that isn't NA."
+      "A busy handler must return a single number or logical that isn't NA."
     );
   }
   call->result = result;
@@ -83,10 +84,25 @@ void init_busy_unwind(DllInfo* dll) {
 }
 
 void continue_busy_unwind() {
-  if (busy_unwind_pending && on_main_thread()) {
+  if (on_main_thread() && busy_unwind_pending) {
     busy_unwind_pending = false;
     throw cpp11::unwind_exception(busy_unwind_token);
   }
+}
+
+// A jump that a call of SQLite left pending belongs to that call:
+// it is never continued by an unrelated one, see continue_busy_unwind()
+void check_no_busy_unwind() {
+  if (on_main_thread() && busy_unwind_pending) {
+    busy_unwind_pending = false;
+    throw std::logic_error(
+      "RSQLite internal error: a jump out of a busy handler was left pending."
+    );
+  }
+}
+
+extern "C" int rsqlite_busy_unwind_pending(void) {
+  return on_main_thread() && busy_unwind_pending;
 }
 
 bool busy_handler_running() {
@@ -182,6 +198,7 @@ std::string DbConnection::getException() const {
 
 void DbConnection::copy_to(const DbConnectionPtr& pDest) {
   check_connection();
+  check_no_busy_unwind();
   sqlite3* dest = pDest->conn();
   sqlite3_backup* backup = sqlite3_backup_init(dest, "main", pConn_, "main");
   if (backup == NULL) {

@@ -106,6 +106,9 @@ bool connection_import_file(
   const std::string& eol,
   const int skip
 ) {
+  check_no_busy_unwind();
+  // A jump out of the busy handler makes it return 0 at once,
+  // see rsqlite_busy_unwind_pending() in import-file.c
   const int ok = RS_sqlite_import(
     con->get()->conn(),
     name.c_str(),

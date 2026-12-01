@@ -190,21 +190,23 @@ void DbResult::take_arrow_chunk(
 
 // Calls no R API, so that it can run while an R error unwinds,
 // see result_fetch_arrow_chunk().
-// Not while a fetch runs, which may be adding a chunk:
-// the chunk stays with its owner then.
+// Not while a fetch runs, which may be adding a chunk,
+// nor once the result is cleared, as by a finalizer that R runs meanwhile:
+// the chunk stays with its owner then, which releases it.
 void DbResult::keep_arrow_chunk(
   struct ArrowArray* array,
   struct ArrowSchema* schema,
   std::vector<ArrowCoercion>& coercions,
   const int64_t execution
 ) {
-  if (!busy_) {
+  if (!busy_ && impl) {
     impl->keep_arrow_chunk(array, schema, coercions, execution);
   }
 }
 
+// A cleared result has no execution left to fail
 bool DbResult::arrow_interrupted() const {
-  return impl->arrow_interrupted();
+  return impl && impl->arrow_interrupted();
 }
 
 int64_t DbResult::executions() const {

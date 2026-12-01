@@ -72,8 +72,8 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   An SQLite error in `dbExecute()` names `dbSendStatement()` as its call instead of `dbSendQuery()`.
 
 - `dbDisconnect()` unregisters a busy handler set by `sqliteSetBusyHandler()` with a function,
-  so that a step of a result left open on the connection fails at once
-  instead of calling the released handler, which could crash R (#966).
+  so that a step of a result left open on the connection fails with an error without calling the released handler,
+  which could crash R (#966).
   A busy timeout set with an integer still applies.
 
 - `dbColumnInfo()` and `dbFetch(n = 0)` decide the column types of the next row without converting its values.

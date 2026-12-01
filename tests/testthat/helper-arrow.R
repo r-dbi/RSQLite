@@ -57,17 +57,20 @@ as_double_columns <- function(df) {
 }
 
 # Expects `chunk` to pass nanoarrow's full validation,
-# which reading it back from the Arrow IPC format runs
-# with nanoarrow 0.6.0 or later, which can write it,
-# and its utf8 values to be valid UTF-8, which nanoarrow doesn't check
+# which reading it back from the Arrow IPC format runs,
+# and its utf8 values to be valid UTF-8, which nanoarrow doesn't check.
+# Skips the calling test with nanoarrow before 0.6.0, which can't write IPC,
+# rather than letting the validation pass unchecked
 expect_valid_chunk <- function(chunk) {
-  if (utils::packageVersion("nanoarrow") >= "0.6.0") {
-    path <- withr::local_tempfile()
-    nanoarrow::write_nanoarrow(chunk, path)
-    stream <- nanoarrow::read_nanoarrow(path)
-    expect_equal(stream$get_next()$length, chunk$length)
-    stream$release()
-  }
+  skip_if(
+    utils::packageVersion("nanoarrow") < "0.6.0",
+    "nanoarrow 0.6.0 or later is needed to validate Arrow chunks"
+  )
+  path <- withr::local_tempfile()
+  nanoarrow::write_nanoarrow(chunk, path)
+  stream <- nanoarrow::read_nanoarrow(path)
+  expect_equal(stream$get_next()$length, chunk$length)
+  stream$release()
 
   for (child in chunk$children[arrow_formats(chunk) == "u"]) {
     expect_true(all(validUTF8(nanoarrow::convert_array(child, character()))))

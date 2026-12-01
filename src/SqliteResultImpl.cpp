@@ -13,7 +13,8 @@
 
 SqliteResultImpl::SqliteResultImpl(
   const DbConnectionPtr& conn_,
-  const std::string& sql
+  const std::string& sql,
+  bool is_statement
 )
     : conn(conn_->conn()),
       stmt(prepare(conn, sql)),
@@ -21,6 +22,7 @@ SqliteResultImpl::SqliteResultImpl(
       complete_(false),
       ready_(false),
       bind_started_(false),
+      run_to_end_(is_statement && !sqlite3_stmt_readonly(stmt)),
       nrows_(0),
       total_changes_start_(sqlite3_total_changes64(conn)),
       group_(0),
@@ -470,9 +472,17 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
 // a SqliteError, reaches R at the entry point:
 // stepping again would silently restart a statement that failed.
 // Resetting the statement ends it, also for the first step in dbBind().
+// A statement that writes and returns rows, such as INSERT ... RETURNING,
+// stops on its first row; if it was sent with dbSendStatement(),
+// no fetch reads its rows, so the first step runs it to the end instead,
+// dropping the rows:
+// every parameter set runs, an error of any of them is raised,
+// and SQLite counts the changes, which it does when the statement finishes.
+// A statement that only reads changes nothing,
+// and its rows are left to dbFetch() as before.
 void SqliteResultImpl::step() {
   try {
-    while (step_run())
+    while (step_run() || (run_to_end_ && !complete_))
       ;
   } catch (...) {
     complete_ = true;

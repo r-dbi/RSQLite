@@ -32,6 +32,9 @@ private:
   bool ready_;
   // Set once a bind has started, also if it failed: see n_rows_affected()
   bool bind_started_;
+  // A statement that writes, sent with dbSendStatement():
+  // each execution runs to the end, see step()
+  const bool run_to_end_;
   // 64 bits: a result read in chunks can pass INT_MAX rows,
   // and a statement can change as many
   int64_t nrows_;
@@ -49,7 +52,11 @@ private:
   int kept_error_code_;
 
 public:
-  SqliteResultImpl(const DbConnectionPtr& conn_, const std::string& sql);
+  SqliteResultImpl(
+    const DbConnectionPtr& conn_,
+    const std::string& sql,
+    bool is_statement
+  );
   ~SqliteResultImpl();
 
 private:

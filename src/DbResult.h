@@ -43,6 +43,10 @@ class DbResult : boost::noncopyable {
   bool cleared_;
   // The Arrow streams that hold the result, see add_stream()
   int n_streams_;
+  // Those of them that read the execution `streams_execution_`,
+  // see must_read_arrow_params_first()
+  int n_execution_streams_;
+  int64_t streams_execution_;
 
 protected:
   boost::scoped_ptr<DbResultImpl> impl;
@@ -65,9 +69,10 @@ public:
   void drop_r_share(bool cleared);
   bool cleared() const;
   // An Arrow stream that holds the result keeps its connection open,
-  // see DbConnection::add_stream()
-  void add_stream();
-  void remove_stream();
+  // see DbConnection::add_stream();
+  // `execution` is the one the stream reads, see executions()
+  void add_stream(int64_t execution);
+  void remove_stream(int64_t execution);
 
   bool complete() const;
   bool is_active() const;

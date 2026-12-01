@@ -82,6 +82,8 @@ bind_arrow_stream <- function(res, stream, call = dbi_call(parent.frame())) {
 # or the result that the bind starts anew.
 # That holds whenever another result of the connection is reading,
 # also one that the stream doesn't read.
+# A lazy producer that fetches from `res` itself fails on the bind's busy guard,
+# and statements that a stream starts only during the bind aren't seen.
 # The arrays are held in memory until the bind has read them.
 # An error of the stream is raised here, before the bind,
 # which keeps the previous bind and leaves `stream` read up to the error.

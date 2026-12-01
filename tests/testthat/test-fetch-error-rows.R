@@ -11,7 +11,7 @@ test_that("the error of a fetch carries the rows it read before the error", {
   expect_equal(dbFetch(res, n = 1)$id, 1L)
 
   err <- expect_error(dbFetch(res, n = 10), class = "RSQLite_error_error")
-  expect_equal(conditionMessage(err), "malformed JSON")
+  expect_equal(err$message, "malformed JSON")
   expect_true(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 4L)
 
@@ -35,6 +35,81 @@ test_that("the error of dbGetQuery() carries the rows it read before the error",
     class = "RSQLite_error"
   )
   expect_identical(err$rows$id, 2:4)
+})
+
+test_that("the message of an error with rows points to them", {
+  con <- local_json_error_at_5()
+
+  err <- expect_error(dbGetQuery(con, "SELECT json(v) FROM t1"), class = "RSQLite_error")
+  expect_match(
+    conditionMessage(err),
+    "^malformed JSON\n.* 4 rows read before the error are in the condition's `rows` field[.]$"
+  )
+  expect_equal(err$message, "malformed JSON")
+
+  err <- expect_error(
+    dbGetQuery(con, "SELECT json(v) FROM t1 WHERE id >= 4"),
+    class = "RSQLite_error"
+  )
+  expect_match(
+    conditionMessage(err),
+    "^malformed JSON\n.* 1 row read before the error is in the condition's `rows` field[.]$"
+  )
+
+  # Without rows, SQLite's message is the message
+  res <- dbSendQuery(con, "SELECT json(v) FROM t1")
+  withr::defer(dbClearResult(res))
+  dbFetch(res, n = 4)
+  err <- expect_error(dbFetch(res), class = "RSQLite_error")
+  expect_equal(nrow(err$rows), 0L)
+  expect_equal(conditionMessage(err), "malformed JSON")
+})
+
+test_that("a warning about the values doesn't replace the error of a fetch", {
+  con <- dbConnect(SQLite(), ":memory:")
+  withr::defer(dbDisconnect(con))
+  df <- data.frame(x = c("1", "2", "a", "4"), v = c("[1]", "[2]", "[3]", "oops"))
+  dbWriteTable(con, "t3", df)
+  # Column `x` has mixed types in the rows before the error
+  sql <- "SELECT CASE WHEN x GLOB '[0-9]' THEN CAST(x AS INT) ELSE x END AS x, json(v) AS j FROM t3"
+
+  err <- withr::with_options(
+    list(warn = 2),
+    expect_error(dbGetQuery(con, sql), class = "RSQLite_error_error")
+  )
+  expect_equal(err$message, "malformed JSON")
+  expect_equal(err$rows$j, c("[1]", "[2]", "[3]"))
+
+  out <- tryCatch(
+    dbGetQuery(con, sql),
+    warning = function(w) w,
+    RSQLite_error = function(e) e
+  )
+  expect_s3_class(out, "RSQLite_error")
+  expect_equal(nrow(out$rows), 3L)
+})
+
+test_that("a handled error of a fetch doesn't keep its rows alive", {
+  skip_on_cran()
+
+  con <- dbConnect(SQLite(), ":memory:")
+  withr::defer(dbDisconnect(con))
+  # 500000 rows of an integer and a double column, about 6 MB
+  sql <- paste(
+    "WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 500000)",
+    "SELECT i, i * 1.5 AS x, CASE WHEN i = 500000 THEN json('oops') END AS j FROM c"
+  )
+
+  vcells <- function() {
+    gc()
+    gc()[2, 1]
+  }
+  before <- vcells()
+  err <- tryCatch(dbGetQuery(con, sql), RSQLite_error = identity)
+  expect_equal(nrow(err$rows), 499999L)
+  rm(err)
+  # Vcells are 8 bytes: much less than the rows
+  expect_lt(vcells() - before, 250000)
 })
 
 test_that("the rows of an error get the row names that the fetch would set", {

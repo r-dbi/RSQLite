@@ -384,6 +384,7 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
   bool failed = false;
   std::string error_message;
   int error_code = SQLITE_OK;
+  cpp11::sexp error_rows;
   try {
     // An R error that R's API raises while values are read, such as a failed
     // allocation, longjmps instead of unwinding the C++ frames.
@@ -423,7 +424,13 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
           }
         }
 
-        out = data.get_data(types_);
+        // Without the warnings about the values if the fetch failed:
+        // a warning made an error or left by a handler would replace
+        // the SQLite error, and its rows with it
+        out = data.get_data(types_, !failed);
+        if (failed) {
+          error_rows = static_cast<SEXP>(out);
+        }
       } catch (...) {
         cpp_error = std::current_exception();
       }
@@ -433,7 +440,7 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
     }
     if (failed) {
       nrows_ += n_fetched;
-      throw SqliteError(error_message, error_code, out);
+      throw SqliteError(error_message, error_code, std::move(error_rows));
     }
   } catch (...) {
     // An error that unwinds through the C++ frames of a fetch ends the

@@ -10,7 +10,8 @@
 // An error from SQLite, or from a parameter that cannot be bound,
 // with SQLite's result code and extended result code:
 // SQLITE_ERROR for a parameter of a type that cannot be bound.
-// The error of a fetch also carries the rows that the fetch read before it.
+// The error of a fetch also carries the rows that the fetch read before it,
+// and result_fetch() returns it to R instead, see there.
 // It leaves the C++ code through with_sqlite_errors() at the entry points,
 // which raises it as an RSQLite_error condition, see R/conditions.R.
 class SqliteError : public std::runtime_error {
@@ -18,10 +19,16 @@ public:
   SqliteError(const std::string& message, int extended_code)
       : std::runtime_error(message), extended_code_(extended_code) {}
 
-  SqliteError(const std::string& message, int extended_code, SEXP rows)
+  // Takes over `rows` without calling R's API,
+  // so that the error can be made outside of cpp11::unwind_protect()
+  SqliteError(
+    const std::string& message,
+    int extended_code,
+    cpp11::sexp&& rows
+  )
       : std::runtime_error(message),
         extended_code_(extended_code),
-        rows_(rows) {}
+        rows_(std::move(rows)) {}
 
   // The error SQLite reports for `rc` on the connection:
   // sqlite3_extended_errcode() gives the extended code if it belongs to `rc`
@@ -63,8 +70,7 @@ private:
 // Defined in result.cpp.
 [[noreturn]] void signal_sqlite_error(
   const std::string& message,
-  int extended_code,
-  SEXP rows
+  int extended_code
 );
 
 // Runs the body of an entry point
@@ -76,15 +82,13 @@ template <typename F>
 auto with_sqlite_errors(F&& body) -> decltype(body()) {
   std::string message;
   int extended_code = SQLITE_ERROR;
-  std::unique_ptr<cpp11::sexp> rows;
   try {
     return body();
-  } catch (SqliteError& e) {
+  } catch (const SqliteError& e) {
     message = e.what();
     extended_code = e.extended_code();
-    rows = e.take_rows();
   }
-  signal_sqlite_error(message, extended_code, *rows);
+  signal_sqlite_error(message, extended_code);
 }
 
 #endif  // RSQLITE_SQLITEERROR_H

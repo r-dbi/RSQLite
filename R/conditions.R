@@ -23,6 +23,9 @@
 #' The message is SQLite's own message, as returned by `sqlite3_errmsg()`;
 #' for a parameter that fails to bind,
 #' it names the parameter and the row of the parameters.
+#' For an error of a fetch that read rows before the error,
+#' a line that points to the `rows` field follows SQLite's message,
+#' see below.
 #' For the errors of opening, copying and loading,
 #' SQLite's message follows a description of the step, such as `"Could not connect to database:"`.
 #' A parameter of a type that RSQLite cannot bind raises an error with the
@@ -52,6 +55,9 @@
 #' - `rows`: only for an error of [DBI::dbFetch()], also through [DBI::dbGetQuery()]:
 #'   a data frame with the rows that the fetch read before the error,
 #'   with the columns and the row names that the fetch would have returned.
+#'   Row names that can't be set leave the rows as they were read.
+#'   Building the rows raises no warnings, such as the one about a column of mixed types,
+#'   so that a warning doesn't replace the error.
 #'   It has zero rows for an error raised before the fetch read a row,
 #'   such as the error of the step past the last row of the previous fetch.
 #'   These rows count in [DBI::dbGetRowCount()].
@@ -111,12 +117,15 @@
 NULL
 
 # Builds a classed rlang error carrying SQLite's result codes and signals it.
-# Called from C++ by `with_sqlite_errors()` at the entry points, see `src/SqliteError.h`.
+# Called from C++ by `with_sqlite_errors()` at the entry points, see `src/SqliteError.h`,
+# and for an error of a fetch by `check_fetch_error()`.
 # `message` is SQLite's message, kept as it is.
 # `extended_code` is SQLite's extended result code;
 # its low byte is the primary result code.
 # `rows` is the data frame of the rows that a fetch read before the error,
 # or `NULL` for an error that is not one of a fetch, which then has no `rows` field.
+# If the fetch read rows, the message gets a line that points to them;
+# the `message` field stays SQLite's message.
 #
 # cpp11 evaluates this helper in the global environment,
 # so it runs detached from the caller's frames and cannot find the user-facing call.
@@ -155,8 +164,30 @@ signal_sqlite_error <- function(message, extended_code, rows = NULL) {
   )
   if (!is.null(rows)) {
     cnd$rows <- rows
+    n <- nrow(rows)
+    if (n > 0L) {
+      cnd$body <- rlang::format_error_bullets(c(i = paste0(
+        n,
+        if (n == 1L) " row" else " rows",
+        " read before the error ",
+        if (n == 1L) "is" else "are",
+        " in the condition's `rows` field."
+      )))
+    }
   }
   stop(cnd)
+}
+
+# `result_fetch()` returns the SQLite error of a fetch
+# as a list of class `"RSQLite_fetch_error"` instead of raising it,
+# with the rows that the fetch read before the error, see `src/result.cpp`.
+# This raises it from R, after the C++ frames have returned,
+# so that cpp11 doesn't keep a reference to the condition and its rows.
+check_fetch_error <- function(ret) {
+  if (inherits(ret, "RSQLite_fetch_error")) {
+    signal_sqlite_error(ret$message, ret$extended_code, ret$rows)
+  }
+  ret
 }
 
 # The primary result codes from 0 (SQLITE_OK) to 28 (SQLITE_WARNING),
@@ -295,6 +326,8 @@ sqlite_extended_codes <- c(
 # runs their destructors, and resumes it past the `.Call()` boundary.
 # The class and the fields stay as they were;
 # only the `call` changes.
+# An error of a fetch is raised by `check_fetch_error()` from R instead,
+# and this handler treats it the same.
 #
 # `rethrow()` wraps the cpp11 entry points that can raise an `RSQLite_error`.
 # Base `withCallingHandlers()` rather than `rlang::try_fetch()`,
@@ -302,15 +335,20 @@ sqlite_extended_codes <- c(
 #
 # `rows`, if given, converts the `rows` field of the condition of a fetch
 # as the caller converts the rows it returns.
-# If that conversion fails, the field keeps the rows as RSQLite read them,
-# so that the SQLite error is raised and no row is lost.
+# Its warnings are muffled,
+# and if it fails, the field keeps the rows as RSQLite read them,
+# so that neither a warning made an error nor a handler that exits on a warning
+# replaces the SQLite error, and no row is lost.
 rethrow <- function(expr, call = dbi_call(parent.frame()), rows = NULL) {
   withCallingHandlers(
     expr,
     RSQLite_error = function(cnd) {
       cnd$call <- call
       if (!is.null(rows) && !is.null(cnd$rows)) {
-        cnd$rows <- tryCatch(rows(cnd$rows), error = function(e) cnd$rows)
+        cnd$rows <- tryCatch(
+          suppressWarnings(rows(cnd$rows)),
+          error = function(e) cnd$rows
+        )
       }
       stop(cnd)
     }

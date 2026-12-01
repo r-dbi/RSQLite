@@ -15,14 +15,9 @@ static SEXP row_count_as_sexp(int64_t n) {
 
 // Looked up on every call rather than cached in a static,
 // so that a reloaded namespace is honored; this only runs on errors.
-// `rows` is NULL for an error that is not one of a fetch.
-void signal_sqlite_error(
-  const std::string& message,
-  int extended_code,
-  SEXP rows
-) {
+void signal_sqlite_error(const std::string& message, int extended_code) {
   cpp11::function signal = cpp11::package("RSQLite")["signal_sqlite_error"];
-  signal(message, extended_code, rows);
+  signal(message, extended_code);
 
   // signal_sqlite_error() always raises an error; an unreachable fallback.
   throw std::runtime_error(message);  // # nocov
@@ -75,9 +70,34 @@ bool result_valid(cpp11::external_pointer<DbResult> res_) {
   return res->is_active();
 }
 
+// The SQLite error of a fetch, with the rows that the fetch read before it,
+// is returned as a list of class "RSQLite_fetch_error"
+// rather than raised through with_sqlite_errors(),
+// and check_fetch_error() in R raises it, see R/conditions.R.
+// An error raised from here through cpp11 stays referenced
+// by cpp11's unwind token until the next error that unwinds through it,
+// and with it the rows.
 [[cpp11::register]]
 cpp11::list result_fetch(DbResult* res, const int n) {
-  return with_sqlite_errors([&] { return res->fetch(n); });
+  std::string message;
+  int extended_code = SQLITE_ERROR;
+  std::unique_ptr<cpp11::sexp> rows;
+  try {
+    return res->fetch(n);
+  } catch (SqliteError& e) {
+    message = e.what();
+    extended_code = e.extended_code();
+    rows = e.take_rows();
+  }
+
+  using namespace cpp11::literals;
+  cpp11::writable::list out({
+    "message"_nm = message,
+    "extended_code"_nm = extended_code,
+    "rows"_nm = static_cast<SEXP>(*rows),
+  });
+  out.attr("class") = "RSQLite_fetch_error";
+  return out;
 }
 
 [[cpp11::register]]

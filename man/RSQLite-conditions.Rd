@@ -26,6 +26,9 @@ or to load an extension in \code{\link[=initExtension]{initExtension()}} or with
 The message is SQLite's own message, as returned by \code{sqlite3_errmsg()};
 for a parameter that fails to bind,
 it names the parameter and the row of the parameters.
+For an error of a fetch that read rows before the error,
+a line that points to the \code{rows} field follows SQLite's message,
+see below.
 For the errors of opening, copying and loading,
 SQLite's message follows a description of the step, such as \code{"Could not connect to database:"}.
 A parameter of a type that RSQLite cannot bind raises an error with the
@@ -53,6 +56,9 @@ It equals \code{code_name} when SQLite has no extended code for the error.
 \item \code{rows}: only for an error of \code{\link[DBI:dbFetch]{DBI::dbFetch()}}, also through \code{\link[DBI:dbGetQuery]{DBI::dbGetQuery()}}:
 a data frame with the rows that the fetch read before the error,
 with the columns and the row names that the fetch would have returned.
+Row names that can't be set leave the rows as they were read.
+Building the rows raises no warnings, such as the one about a column of mixed types,
+so that a warning doesn't replace the error.
 It has zero rows for an error raised before the fetch read a row,
 such as the error of the step past the last row of the previous fetch.
 These rows count in \code{\link[DBI:dbGetRowCount]{DBI::dbGetRowCount()}}.

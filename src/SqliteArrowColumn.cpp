@@ -345,6 +345,42 @@ void SqliteArrowColumn::append_date(const int column_type) {
   );
 }
 
+// The microseconds of `seconds`, rounded to the one nearest to the value
+// that the double holds, halves to even.
+// False beyond the range of int64 microseconds, and for its smallest value,
+// which bit64 reads as NA, as for an integer.
+static bool seconds_to_micros(const double seconds, int64_t& micros) {
+  // The whole seconds and their fraction, both exact
+  double whole;
+  const double fraction = std::modf(seconds, &whole);
+  // False for an infinity, whose cast would be undefined
+  if (!(whole >= -INT64_MAX / 1000000 && whole <= INT64_MAX / 1000000)) {
+    return false;
+  }
+  const int64_t base = static_cast<int64_t>(whole) * 1000000;
+
+  // The fraction in microseconds is rounded to a double first,
+  // and the fused multiply-add gives the error of that rounding exactly.
+  // That rounding misleads only where it gives a half that the value isn't:
+  // 2.5e-6 holds a little more than 2.5 microseconds and becomes 3,
+  // where CPython's datetime.fromtimestamp() takes the half and gives 2.
+  // Rounding the seconds times 1e6 would round twice too,
+  // and miss the nearest microsecond of one present-day timestamp in eight.
+  const double scaled = fraction * 1e6;
+  const double error = std::fma(fraction, 1e6, -scaled);
+  double rounded = std::nearbyint(scaled);
+  if (std::fabs(scaled - rounded) == 0.5 && error != 0) {
+    rounded = std::floor(scaled) + (error > 0 ? 1 : 0);
+  }
+  // At most a second, with the sign of the seconds
+  const int64_t part = static_cast<int64_t>(rounded);
+  if (part >= 0 ? base > INT64_MAX - part : base < -INT64_MAX - part) {
+    return false;
+  }
+  micros = base + part;
+  return true;
+}
+
 // Appends the microseconds of a time since midnight, or of a timestamp
 // since 1970-01-01 00:00:00 UTC, as dbFetch() reads their seconds:
 // text as SqliteColumnDataSource::parse_time() or parse_datetime_local()
@@ -368,28 +404,13 @@ void SqliteArrowColumn::append_time(const int column_type) {
     }
   } else if (column_type == SQLITE_FLOAT) {
     const double seconds = sqlite3_column_double(stmt, j);
-    // The whole seconds and their fraction, both exact,
-    // and the fraction rounded to the nearest microsecond,
-    // halves to even in the default rounding mode, as CPython does it.
-    // Rounding the seconds times 1e6 would round twice, to a double first,
-    // and miss the nearest microsecond of one present-day timestamp in eight.
-    double whole;
-    const double fraction = std::modf(seconds, &whole);
-    // False for an infinity, whose cast would be undefined
-    ok = whole >= -INT64_MAX / 1000000 && whole <= INT64_MAX / 1000000;
-    if (ok) {
-      const int64_t base = static_cast<int64_t>(whole) * 1000000;
-      // At most a second, with the sign of the seconds
-      const int64_t part = static_cast<int64_t>(std::nearbyint(fraction * 1e6));
-      // Within the int64 microseconds but their smallest value,
-      // which bit64 reads as NA, as for an integer
-      ok = (part >= 0) ? base <= INT64_MAX - part : base >= -INT64_MAX - part;
-      if (ok) {
-        micros = base + part;
-      }
-    }
-    // Rounding a time before midnight stops at the last microsecond of the day
-    if (kind == AK_TIME64 && micros == day && seconds < 86400) {
+    // A time is within the day when its seconds are, before rounding:
+    // rounding neither takes a time out of the day nor brings one in,
+    // so -1e-7 is NULL as -0.1 is,
+    // and 86399.9999996 stops at the last microsecond of the day
+    ok = (kind != AK_TIME64 || (seconds >= 0 && seconds < 86400)) &&
+         seconds_to_micros(seconds, micros);
+    if (kind == AK_TIME64 && micros == day) {
       micros = day - 1;
     }
   } else if (column_type == SQLITE_TEXT) {

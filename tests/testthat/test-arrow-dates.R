@@ -54,7 +54,7 @@ test_that("numbers are days or seconds since 1970, as dbFetch() reads them", {
     c(19724, 19724, 0, 2460311)
   )
   # Seconds are rounded to the microsecond nearest to what the double holds,
-  # which dbFetch() keeps, as CPython's datetime.fromtimestamp() rounds them:
+  # which dbFetch() keeps:
   # exact halves (7812.5 and 23437.5) to even, an odd count between 2^52 and
   # 2^53 as it is, present-day timestamps that the seconds times 1e6 would
   # round one off, and a time before midnight to its last microsecond
@@ -68,6 +68,51 @@ test_that("numbers are days or seconds since 1970, as dbFetch() reads them", {
     "5000000000000001", "-5000000000000001", "1759618878077843",
     "1743364568366239", "1722323896460701"
   ))
+})
+
+test_that("reals round to the microsecond nearest to the double", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con(extended_types = TRUE)
+  dbExecute(con, "CREATE TABLE t (id INTEGER, tm TIME, ts TIMESTAMP)")
+  # The doubles of 2.5e-6 and 4.5e-6 hold a little more than the half,
+  # those of 3.5e-6 and 5.5e-6 a little less,
+  # and their seconds times 1e6 round to the half either way
+  dbExecute(con, paste(
+    "INSERT INTO t VALUES (1, 2.5e-6, -2.5e-6), (2, 3.5e-6, -3.5e-6),",
+    "(3, 4.5e-6, -4.5e-6), (4, 5.5e-6, -5.5e-6), (5, 0.5e-6, 0.5e-6),",
+    "(6, 1.5e-6, 1.5e-6), (7, 0.999999, 0.9999995)"
+  ))
+  chunk <- fetch_arrow_all(con, "SELECT tm, ts FROM t ORDER BY id")
+  expect_identical(
+    arrow_micros(chunk, "tm"),
+    c("3", "3", "5", "5", "0", "2", "999999")
+  )
+  expect_identical(
+    arrow_micros(chunk, "ts"),
+    c("-3", "-3", "-5", "-5", "0", "2", "1000000")
+  )
+})
+
+test_that("a negative real is no time of day, however close to zero", {
+  skip_if_not_installed("nanoarrow")
+  skip_if_not_installed("hms")
+  con <- local_arrow_con(extended_types = TRUE)
+  dbExecute(con, "CREATE TABLE t (id INTEGER, tm TIME)")
+  dbExecute(con, paste(
+    "INSERT INTO t VALUES (1, -1e-7), (2, -4e-7), (3, -0.1), (4, 1e-7),",
+    "(5, 4e-7), (6, 86399.9999996)"
+  ))
+  chunk <- fetch_arrow_all(con, "SELECT tm FROM t ORDER BY id")
+  expect_identical(
+    arrow_micros(chunk, "tm"),
+    c(NA, NA, NA, "0", "0", "86399999999")
+  )
+  # dbFetch() keeps the negative durations
+  expected <- dbGetQuery(con, "SELECT tm FROM t ORDER BY id")
+  expect_equal(
+    as.numeric(expected$tm),
+    c(-1e-7, -4e-7, -0.1, 1e-7, 4e-7, 86399.9999996)
+  )
 })
 
 test_that("fractional seconds keep their microseconds", {

@@ -123,6 +123,67 @@ test_that("busy_handler", {
   expect_equal(num, 5L)
 })
 
+test_that("a busy handler whose value isn't a number fails the call (#941)", {
+  dbfile <- withr::local_tempfile(fileext = ".sqlite")
+  con1 <- dbConnect(SQLite(), dbfile)
+  withr::defer(dbDisconnect(con1))
+  con2 <- dbConnect(SQLite(), dbfile)
+  withr::defer(dbDisconnect(con2))
+  dbExecute(con1, "CREATE TABLE t (x)")
+  sqliteSetBusyHandler(con2, function(n) "not a number")
+
+  dbExecute(con1, "BEGIN EXCLUSIVE")
+  expect_error(
+    dbGetQuery(con2, "SELECT * FROM t"),
+    "A busy handler must return a single number or logical that isn't NA.",
+    fixed = TRUE
+  )
+  dbExecute(con1, "COMMIT")
+  # The connection works on
+  expect_identical(nrow(dbGetQuery(con2, "SELECT * FROM t")), 0L)
+})
+
+test_that("a condition that leaves a busy handler reaches R after SQLite (#941)", {
+  dbfile <- withr::local_tempfile(fileext = ".sqlite")
+  con1 <- dbConnect(SQLite(), dbfile)
+  withr::defer(dbDisconnect(con1))
+  con2 <- dbConnect(SQLite(), dbfile)
+  withr::defer(dbDisconnect(con2))
+  con3 <- dbConnect(SQLite(), dbfile)
+  withr::defer(dbDisconnect(con3))
+  dbExecute(con1, "CREATE TABLE t (x)")
+  # The schema is read, so that the handler runs in the step,
+  # not in preparing the statement
+  expect_identical(nrow(dbGetQuery(con2, "SELECT * FROM t")), 0L)
+  calls <- 0
+  handler <- function(n) {
+    calls <<- calls + 1
+    message("busy")
+    1L
+  }
+  sqliteSetBusyHandler(con2, handler)
+  sqliteSetBusyHandler(con3, handler)
+
+  dbExecute(con1, "BEGIN EXCLUSIVE")
+  for (i in 1:2) {
+    expect_identical(
+      tryCatch(dbGetQuery(con2, "SELECT * FROM t"), message = conditionMessage),
+      "busy\n"
+    )
+    # Each wait calls the handler again
+    expect_equal(calls, i)
+  }
+  # In preparing a statement, which reads the schema first
+  expect_identical(
+    tryCatch(dbSendQuery(con3, "SELECT * FROM t"), message = conditionMessage),
+    "busy\n"
+  )
+  expect_identical(calls, 3)
+  dbExecute(con1, "COMMIT")
+  expect_identical(nrow(dbGetQuery(con2, "SELECT * FROM t")), 0L)
+  expect_identical(nrow(dbGetQuery(con3, "SELECT * FROM t")), 0L)
+})
+
 test_that("error in busy handler", {
   dbfile <- tempfile()
   con1 <- dbConnect(SQLite(), dbfile)

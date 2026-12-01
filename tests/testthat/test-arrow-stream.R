@@ -195,8 +195,8 @@ test_that("a failure of a stream is final", {
   skip_if_not_installed("nanoarrow")
   con <- local_json_error_at_5()
   sql <- "SELECT id, length(json(v)) AS j FROM t1"
-  # The error code EIO and the message of get_last_error(), as nanoarrow reports them
-  failed <- "[5] malformed JSON"
+  # The error code and the message of get_last_error(), as nanoarrow reports them
+  failed <- stream_error("EIO", "malformed JSON")
 
   # Not the end of a complete stream: every later call fails the same way
   res <- local_arrow_result(con, sql)
@@ -230,7 +230,7 @@ test_that("a failure of a stream is final", {
   for (i in 1:3) {
     expect_error(
       stream$get_next(),
-      "[22] Can't read an Arrow stream after its result has been cleared.",
+      stream_error("EINVAL", "Can't read an Arrow stream after its result has been cleared."),
       fixed = TRUE
     )
   }
@@ -250,7 +250,7 @@ test_that("a condition that leaves the warnings keeps the chunk for the next cal
     list(warn = 2),
     expect_error(
       stream$get_next(),
-      paste("[11] (converted from warning)", converted),
+      stream_error("EAGAIN", paste("(converted from warning)", converted)),
       fixed = TRUE
     )
   )
@@ -266,7 +266,7 @@ test_that("a condition that leaves the warnings keeps the chunk for the next cal
   stream <- read_arrow_stream(res, 2)
   expect_error(
     tryCatch(stream$get_next(), warning = function(w) "exited"),
-    paste("[11]", converted),
+    stream_error("EAGAIN", converted),
     fixed = TRUE
   )
   expect_identical(arrow_values(stream$get_next())$x, c(1, 0))
@@ -288,7 +288,7 @@ test_that("a condition that leaves the warnings keeps the chunk while nanoarrow 
     list(warn = 2),
     expect_error(
       nanoarrow::convert_array_stream(stream, ptype),
-      paste("(11): (converted from warning)", converted),
+      stream_convert_error("EAGAIN", paste("(converted from warning)", converted)),
       fixed = TRUE
     )
   )
@@ -306,11 +306,47 @@ test_that("a condition that leaves the warnings keeps the chunk while nanoarrow 
       nanoarrow::convert_array_stream(stream, ptype),
       warning = function(w) "exited"
     ),
-    paste("(11):", converted),
+    stream_convert_error("EAGAIN", converted),
     fixed = TRUE
   )
   values <- expect_warnings(nanoarrow::convert_array_stream(stream, ptype))
   expect_identical(values$x, c(1, 0, 3, 4, 5))
+})
+
+test_that("a handler that clears or rebinds the result and exits fails the stream", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  sql <- "SELECT column1 AS x FROM (VALUES (1), ('a'), (3)) WHERE ? = 1"
+  for (action in c("clear", "bind")) {
+    res <- dbSendQuery(con, sql, params = list(1))
+    stream <- read_arrow_stream(res, 2)
+    expected <- if (action == "clear") {
+      "Can't read an Arrow stream after its result has been cleared."
+    } else {
+      "Can't read an Arrow stream after its result has been bound to new parameters."
+    }
+    # Final with EINVAL, rather than EAGAIN with the warning's message
+    for (i in 1:2) {
+      expect_error(
+        withRestarts(
+          withCallingHandlers(
+            stream$get_next(),
+            warning = function(w) {
+              if (action == "clear") dbClearResult(res) else dbBind(res, list(1))
+              invokeRestart("exit")
+            }
+          ),
+          exit = function() "exited"
+        ),
+        stream_error("EINVAL", expected),
+        fixed = TRUE,
+        info = action
+      )
+    }
+    if (dbIsValid(res)) {
+      dbClearResult(res)
+    }
+  }
 })
 
 test_that("a stream can be released from a handler of its own warning", {
@@ -373,7 +409,7 @@ test_that("a stream released from a handler fails its later callbacks", {
         invokeRestart("muffleWarning")
       }
     ),
-    "(22): Can't read an Arrow stream after it has been released.",
+    stream_convert_error("EINVAL", "Can't read an Arrow stream after it has been released."),
     fixed = TRUE
   )
   # The rest stays with the result

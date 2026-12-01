@@ -795,7 +795,14 @@ void SqliteArrowColumn::append_time(const int column_type) {
       if (kind != AK_TIMESTAMP && starts_negative(text)) {
         nanos = -nanos;
       }
-      if (parsed_time.has_offset) {
+      // parse_time() allows a time with an offset up to 24:00:00 in
+      // microseconds, as SQLite's `time()` does; the full precision counts,
+      // so that 24:00:00.0000005 fails as 24:00:00.000001 does
+      if (parsed_time.has_offset && kind != AK_TIMESTAMP &&
+          micros == day_micros && nanos != 0) {
+        ok = false;
+        parsed = false;
+      } else if (parsed_time.has_offset) {
         // A time east of UTC is ahead of it
         micros -= static_cast<int64_t>(parsed_time.offset_secs) * 1000000;
         if (kind != AK_TIMESTAMP) {
@@ -806,7 +813,9 @@ void SqliteArrowColumn::append_time(const int column_type) {
         }
       }
 
-      if (unit == AU_NANO) {
+      if (!ok) {
+        // Not parsed, see above
+      } else if (unit == AU_NANO) {
         ok = scale_add(micros, 1000, nanos, value);
       } else {
         const int64_t micros_per_unit = 1000000 / per_second;

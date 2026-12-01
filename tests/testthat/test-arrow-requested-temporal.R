@@ -147,6 +147,33 @@ test_that("times of day take every unit", {
   ))
 })
 
+test_that("a time with an offset ends at 24:00:00 also in nanoseconds", {
+  skip_if_not_installed("nanoarrow")
+  skip_if_not_installed("bit64")
+  con <- local_arrow_con()
+  values <- c(
+    "'24:00:00+00:00'", "'24:00:00.0000005+00:00'", "'24:00:00.000001+00:00'"
+  )
+  # As SQLite's time() reads them
+  expect_identical(
+    dbGetQuery(con, paste0("SELECT time(", values, ") AS t", collapse = " UNION ALL "))$t,
+    c("00:00:00", NA, NA)
+  )
+  write_values_table(con, values)
+  for (type in list(
+    nanoarrow::na_time64("ns"),
+    nanoarrow::na_duration("ns"),
+    nanoarrow::na_time32("s")
+  )) {
+    name <- switch(type$format, ttn = "time64[ns]", tDn = "duration[ns]", tts = "time32[s]")
+    x <- fetch_requested(con, type, paste0(
+      "Column `x`: 2 values of type text can't be read as ", name,
+      ", NULL is returned"
+    ))
+    expect_identical(arrow_units(x), c("0", NA, NA), info = name)
+  }
+})
+
 test_that("timestamps take every unit and time zone", {
   skip_if_not_installed("nanoarrow")
   skip_if_not_installed("bit64")

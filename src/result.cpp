@@ -263,7 +263,10 @@ ARROW_UNIT requested_arrow_unit(const struct ArrowSchemaView& view) {
 // and time, timestamp and duration in any unit, see SqliteArrowColumn.h.
 // nanoarrow has checked that time32 is in seconds or milliseconds
 // and time64 in microseconds or nanoseconds.
-// A timestamp keeps its time zone as it is, without checking it;
+// A timestamp keeps its time zone as it is, without checking it,
+// also one that names no zone, such as "Not/AZone":
+// it is only metadata, and a check would need a time zone database
+// that the worker threads of a stream can't take from R;
 // an empty one is none, as in Arrow's format.
 ArrowColumnType requested_arrow_type(const struct ArrowSchema* schema) {
   struct ArrowSchemaView view;

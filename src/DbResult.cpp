@@ -17,8 +17,10 @@ namespace {
 // R_ExecWithCleanup() resets the flag when the body returns, and also when an
 // R error leaves the body by a longjmp instead of through cpp11,
 // such as a failed allocation in R's API.
-// Such a longjmp still skips the C++ destructors of the body,
-// and can leave the statement in the middle of a step.
+// In a bind or in reading the column info, such a longjmp still skips
+// the C++ destructors of the body, and can leave the statement in the middle
+// of a step; a fetch turns it into a C++ exception with
+// cpp11::unwind_protect() and completes the result.
 // C++ exceptions are caught inside the body and rethrown after
 // R_ExecWithCleanup() has returned, so that none crosses R's C frames.
 struct GuardedCall {

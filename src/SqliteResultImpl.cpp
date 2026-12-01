@@ -5,6 +5,7 @@
 #include "DbColumnStorage.h"
 #include "DbConnection.h"
 #include "integer64.h"
+#include <exception>
 #include <stdexcept>
 
 namespace {
@@ -407,34 +408,48 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
       raise_kept_error();
     }
 
-    while (!complete_) {
-      data.set_col_values();
-      // The step past the last row of a full fetch only reads ahead
-      if (++n_fetched == n_max) {
-        read_ahead();
-      } else {
-        step();
-      }
-      if (!data.advance()) {
-        break;
-      }
-    }
+    // An R error that R's API raises while values are read, such as a failed
+    // allocation, longjmps instead of unwinding the C++ frames.
+    // cpp11::unwind_protect() turns it into a cpp11::unwind_exception,
+    // which the catch below sees and cpp11's entry point resumes.
+    // A C++ exception must not leave through the C frames of R_UnwindProtect(),
+    // so it is kept and thrown again after.
+    std::exception_ptr cpp_error;
+    cpp11::unwind_protect([&] {
+      try {
+        while (!complete_) {
+          data.set_col_values();
+          // The step past the last row of a full fetch only reads ahead
+          if (++n_fetched == n_max) {
+            read_ahead();
+          } else {
+            step();
+          }
+          if (!data.advance()) {
+            break;
+          }
+        }
 
-    out = data.get_data(types_);
+        out = data.get_data(types_);
+      } catch (...) {
+        cpp_error = std::current_exception();
+      }
+    });
+    if (cpp_error) {
+      std::rethrow_exception(cpp_error);
+    }
   } catch (...) {
     // An error that unwinds through the C++ frames of a fetch ends the
     // execution: a failed step or a kept error, an error that the conversion
-    // raises through cpp11, a warning raised through cpp11 that becomes an
-    // error or that a handler leaves the fetch on, or an interrupt.
+    // raises, a warning raised through cpp11 that becomes an error
+    // or that a handler leaves the fetch on, or an interrupt.
     // Stepping again would silently restart a statement that failed,
     // and fetching again would convert the same value again
     // or go on after the rows of this fetch.
     // Resetting the statement ends it, so that it releases its read lock.
     // The statement is still there: a handler can't clear the result while
     // the fetch runs, see run_guarded() in DbResult.cpp.
-    // An R error that longjmps past these frames, such as a failed allocation
-    // in R's API while values are read, skips this: the result stays
-    // incomplete, and the next fetch goes on after the rows that were lost.
+    // Nothing here calls R's API: the error is still unwinding.
     complete_ = true;
     error_kept_ = false;
     kept_error_.clear();
@@ -449,13 +464,15 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
 
 // A failed step ends the execution for every caller, and its error,
 // a step_error, reaches R at the entry point:
-// stepping again would silently restart a statement that failed
+// stepping again would silently restart a statement that failed.
+// Resetting the statement ends it, also for the first step in dbBind().
 void SqliteResultImpl::step() {
   try {
     while (step_run())
       ;
   } catch (...) {
     complete_ = true;
+    sqlite3_reset(stmt);
     throw;
   }
 }

@@ -19,7 +19,10 @@ dbFetch_SQLiteResult <- function(res, n = -1, ...,
     ret <- convert_bigint(ret, res@bigint)
     sqlColumnToRownames(ret, row.names)
   }
-  ret <- rethrow(result_fetch(res@ptr, n = n), rows = convert_rows)
+  ret <- rethrow(
+    check_fetch_error(result_fetch(res@ptr, n = n)),
+    rows = convert_rows
+  )
   convert_rows(ret)
 }
 #' @rdname SQLiteResult-class

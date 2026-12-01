@@ -157,12 +157,11 @@ void result_drop_r_share(cpp11::external_pointer<DbResultPtr> res) {
 // for `bigint`, the `bigint` of the connection, see ARROW_INTEGERS
 [[cpp11::register]]
 void result_claim_arrow(DbResult* res, std::string bigint) {
-  const ARROW_INTEGERS integers = bigint == "integer64" ? AI_INTEGER64
-                                  : bigint == "integer" ? AI_INTEGER
-                                  : bigint == "numeric" ? AI_NUMERIC
-                                  : bigint == "character"
-                                    ? AI_CHARACTER
-                                    : AI_INT64;
+  const ARROW_INTEGERS integers = bigint == "integer64"   ? AI_INTEGER64
+                                  : bigint == "integer"   ? AI_INTEGER
+                                  : bigint == "numeric"   ? AI_NUMERIC
+                                  : bigint == "character" ? AI_CHARACTER
+                                                          : AI_INT64;
   if (integers == AI_INT64) {
     cpp11::stop("Unknown `bigint`: %s.", bigint.c_str());
   }

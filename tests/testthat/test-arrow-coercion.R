@@ -52,20 +52,21 @@ test_that("text whose integer a double doesn't hold is converted, not rounded", 
   expect_identical(arrow_values(chunk)$x, c(1, 2^53, 2^53, 0.5))
 })
 
-test_that("text that saturates int64 is its real once a real widens the column", {
+test_that("text saturating int64 reads as double when a real widens the column", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
 
-  # The leading integer saturates to -2^63, whose double equals the real
-  # reading of the text: only the saturation tells that the row is NULL
-  # as int64 and a value as double
+  # The reading of the text as an integer saturates to INT64_MIN,
+  # which a double holds exactly and which equals the reading as a real:
+  # only the saturation keeps the row for the widening,
+  # which turns the NULL of the int64 column into that real
   chunk <- fetch_arrow_all(
     con,
     "SELECT column1 AS x FROM (VALUES (1), ('-9223372036854775809'), (0.5))",
     "Column `x`: 1 value of type text converted to double"
   )
   expect_identical(arrow_values(chunk)$x, c(1, -2^63, 0.5))
-  expect_equal(chunk$children$x$null_count, 0)
+  expect_identical(chunk$children$x$null_count, 0L)
 })
 
 test_that("one warning per column and kind, whatever the number of values", {

@@ -516,3 +516,74 @@ test_that("mixed storage classes across chunks agree with dbFetch()", {
     }
   }
 })
+
+# The sizes depend on how SQLite allocates, so CRAN skips this test
+test_that("running out of memory while reading a real fails the chunk at once", {
+  skip_on_cran()
+  skip_if_not_installed("nanoarrow")
+  # A UTF-16 database with a text of 4 million characters in the second row:
+  # stepping to it takes 8 MB, reading it as a real takes a copy of 4 MB,
+  # and converting it to UTF-8 takes 16 MB
+  con <- local_arrow_con()
+  dbExecute(con, "PRAGMA encoding = 'UTF-16le'")
+  dbExecute(con, "CREATE TABLE t (id INTEGER PRIMARY KEY, s TEXT)")
+  dbExecute(
+    con,
+    "INSERT INTO t VALUES (1, 'a'), (2, ?), (3, 'c')",
+    params = list(paste0("2.5", strrep("x", 4e6)))
+  )
+
+  # In a double column, the second row is the last of a chunk of one row,
+  # whose step past it only reads ahead and would keep the error;
+  # a heap limit of 2 MB above what SQLite uses fails the reading
+  for (value in c("s", "CAST(s AS BLOB)")) {
+    res <- local_arrow_result(con, paste0(
+      "SELECT iif(id = 1, 1.5, ", value, ") AS x FROM t ORDER BY id"
+    ))
+    expect_equal(fetch_arrow_chunk(res, 1)$length, 1L)
+    local({
+      local_sqlite_heap_limit(2e6)
+      expect_error(
+        fetch_arrow_chunk(res, 1),
+        "Column `x`: out of memory while reading a value.",
+        fixed = TRUE,
+        info = value
+      )
+    })
+    expect_true(dbHasCompleted(res))
+    expect_equal(dbGetRowCount(res), 1L)
+    dbClearResult(res)
+  }
+
+  # In the first chunk, an int64 column reads text also as a real,
+  # for a real that may widen it later in the chunk;
+  # a heap limit of 10 MB lets the step to the second row succeed
+  res <- local_arrow_result(
+    con,
+    "SELECT iif(id = 1, 1, s) AS x FROM t ORDER BY id"
+  )
+  local({
+    local_sqlite_heap_limit(10e6)
+    expect_error(
+      fetch_arrow_chunk(res, 2),
+      "Column `x`: out of memory while reading a value.",
+      fixed = TRUE
+    )
+  })
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 0L)
+  dbClearResult(res)
+
+  # A double column reads a zeroblob() as 0 without expanding it
+  res <- local_arrow_result(con, paste(
+    "SELECT iif(column1 = 1, 1.5, zeroblob(50000000)) AS x",
+    "FROM (VALUES (1), (2), (3))"
+  ))
+  expect_equal(fetch_arrow_chunk(res, 1)$length, 1L)
+  local({
+    local_sqlite_heap_limit(16e6)
+    expect_identical(arrow_values(fetch_arrow_chunk(res, 1))$x, 0)
+  })
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 2L)
+})

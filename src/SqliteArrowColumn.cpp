@@ -144,7 +144,7 @@ void SqliteArrowColumn::append_value(const int column_type) {
 
   case AK_DOUBLE:
     // Integers become the nearest double, text and blobs their leading real
-    append_double(sqlite3_column_double(stmt, j));
+    append_double(value_real(column_type));
     break;
 
   case AK_STRING:
@@ -181,7 +181,7 @@ void SqliteArrowColumn::append_int64(const int column_type) {
     if (!fixed) {
       // The reading as a real, for a real that may widen the column later
       // in this chunk, where it differs from the reading as an integer
-      const double real = sqlite3_column_double(stmt, j);
+      const double real = value_real(column_type);
       const double integer = static_cast<double>(value);
       if (!fits || std::memcmp(&real, &integer, sizeof(double)) != 0) {
         text_reals.push_back(std::make_pair(array->length, real));
@@ -329,6 +329,35 @@ const char* SqliteArrowColumn::value_text() const {
     stop_out_of_memory();
   }
   return reinterpret_cast<const char*>(text);
+}
+
+// The current value as SQLite reads it into a real, as for CAST(x AS REAL).
+// sqlite3_column_double() reads text and blobs from a copy
+// unless they are UTF-8 text with a terminating NUL,
+// and gives 0 if that copy runs out of memory.
+double SqliteArrowColumn::value_real(const int column_type) const {
+  if (column_type == SQLITE_TEXT) {
+    // Reading the text as UTF-8 first tells a failed conversion
+    // by its NULL pointer, and leaves sqlite3_column_double() no copy to make
+    value_text();
+    return sqlite3_column_double(stmt, j);
+  }
+  if (column_type != SQLITE_BLOB) {
+    return sqlite3_column_double(stmt, j);
+  }
+
+  // A blob isn't read as text, which would expand a zeroblob()
+  // that SQLite reads as 0 without it.
+  // Only the error code of the connection tells that the copy ran out
+  // of memory, as for check_out_of_memory() in the data-frame path;
+  // a code left from an earlier call hides that, and the next step fails.
+  sqlite3* conn = sqlite3_db_handle(stmt);
+  const bool failed_before = (sqlite3_errcode(conn) == SQLITE_NOMEM);
+  const double real = sqlite3_column_double(stmt, j);
+  if (!failed_before && sqlite3_errcode(conn) == SQLITE_NOMEM) {
+    stop_out_of_memory();
+  }
+  return real;
 }
 
 // Rebuilds the int64 array of the chunk so far as a double array,

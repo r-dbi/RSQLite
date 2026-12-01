@@ -67,9 +67,13 @@
 // TODO: Report the values that these conversions change,
 // and the integers that change when an int64 column widens to double.
 //
-// A value that SQLite can't convert for lack of memory fails the chunk,
+// A value that SQLite can't convert for lack of memory fails the chunk at once,
+// also on the last row of a chunk, whose error the next step would only keep,
 // and so do utf8 or binary values of one chunk that exceed the 2^31 - 1 bytes
 // that the 32-bit offsets of these arrays can address.
+// SQLite tells only by the error code of the connection that reading a blob
+// as a real ran out of memory; when an earlier call on the connection left
+// that code, the next step fails instead.
 class SqliteArrowColumn {
   sqlite3_stmt* stmt;
   int j;
@@ -119,6 +123,7 @@ private:
   void append_truncated(double value);
   bool leading_integer_fits(int64_t value) const;
   const char* value_text() const;
+  double value_real(int column_type) const;
   void promote_to_double();
   [[noreturn]] void stop_out_of_memory() const;
 };

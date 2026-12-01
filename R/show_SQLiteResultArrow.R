@@ -12,10 +12,16 @@ show_SQLiteResultArrow <- function(object) {
   }
   cat("  SQL  ", res@sql, "\n", sep = "")
   # Without the warnings that dbHasCompleted() raises,
-  # and without its error while another thread reads a stream of the result
+  # and without the error while another thread reads a stream of the result,
+  # which has no class of its own, see DbResult::Hold
   rows <- tryCatch(
     list(result_rows_fetched(res@ptr), result_has_completed(res@ptr)),
-    error = function(e) NULL
+    error = function(e) {
+      if (!startsWith(conditionMessage(e), "Can't use a result while another thread reads")) {
+        stop(e)
+      }
+      NULL
+    }
   )
   if (is.null(rows)) {
     cat("  ROWS in use by another thread\n")

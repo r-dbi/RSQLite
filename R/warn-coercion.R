@@ -48,7 +48,7 @@ flush_thread_warnings <- function(ptr) {
 # Raises the warnings about the values of the Arrow chunks that streams read
 # on another thread from results of the connection `conn` that R no longer
 # holds, such as the stream of dbGetQueryArrow(),
-# see DbConnection::add_orphan_coercions():
+# see DbConnection::orphan_queue():
 # before R's next query on the connection and after dbDisconnect(), once.
 # R's calls on any result of the connection raise them too,
 # see flush_thread_warnings().

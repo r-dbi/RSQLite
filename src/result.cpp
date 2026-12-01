@@ -2,11 +2,11 @@
 #include "RSQLite_types.h"
 #include "SqliteError.h"
 #include "SqliteRowSink.h"
+#include <cstdlib>
 #include <memory>
+#include <new>
 #include <stdexcept>
-// The external pointers of the nanoarrow package, see
-// result_fetch_arrow_chunk()
-#include <nanoarrow/r.h>
+#include "nanoarrow/nanoarrow.h"
 
 // #include "DbResult.h"
 
@@ -132,6 +132,49 @@ cpp11::list result_fetch(DbResult* res, const int n) {
   return out;
 }
 
+namespace {
+
+// The external pointers of the nanoarrow package, see its nanoarrow/r.h,
+// made here so that RSQLite doesn't need nanoarrow to build:
+// a struct allocated with malloc(),
+// with a NULL release callback until it is filled,
+// the class "nanoarrow_array" or "nanoarrow_schema",
+// and a finalizer that releases a filled struct and frees it.
+template <typename T>
+void arrow_xptr_finalize(SEXP xptr) {
+  T* p = static_cast<T*>(R_ExternalPtrAddr(xptr));
+  if (p == NULL) {
+    return;
+  }
+  if (p->release != NULL) {
+    p->release(p);
+  }
+  free(p);
+  R_ClearExternalPtr(xptr);
+}
+
+template <typename T>
+cpp11::sexp arrow_owning_xptr(const char* cls) {
+  // Owned here until the finalizer is registered, as in result_create()
+  std::unique_ptr<T, void (*)(void*)> p(
+    static_cast<T*>(malloc(sizeof(T))),
+    free
+  );
+  if (!p) {
+    throw std::bad_alloc();
+  }
+  p->release = NULL;
+  cpp11::sexp xptr(
+    cpp11::safe[R_MakeExternalPtr](p.get(), R_NilValue, R_NilValue)
+  );
+  cpp11::safe[R_RegisterCFinalizerEx](xptr, arrow_xptr_finalize<T>, TRUE);
+  p.release();
+  xptr.attr("class") = cls;
+  return xptr;
+}
+
+}  // namespace
+
 // At most `n` rows, all of them for -1, as a nanoarrow_array of a struct type,
 // see SqliteArrowChunkSink.h.
 // Internal for now: no DBI method calls it yet.
@@ -142,14 +185,19 @@ SEXP result_fetch_arrow_chunk(DbResult* res, const int n) {
     cpp11::stop("`n` must be positive, or -1 for all rows.");
   }
   // Allocated before the fetch, so that a failed allocation loses no rows
-  cpp11::sexp array_xptr(cpp11::safe[nanoarrow_array_owning_xptr]());
-  cpp11::sexp schema_xptr(cpp11::safe[nanoarrow_schema_owning_xptr]());
+  cpp11::sexp array_xptr(
+    arrow_owning_xptr<struct ArrowArray>("nanoarrow_array")
+  );
+  cpp11::sexp schema_xptr(
+    arrow_owning_xptr<struct ArrowSchema>("nanoarrow_schema")
+  );
   struct ArrowArray* array =
-    cpp11::safe[nanoarrow_output_array_from_xptr](array_xptr);
+    static_cast<struct ArrowArray*>(R_ExternalPtrAddr(array_xptr));
   struct ArrowSchema* schema =
-    cpp11::safe[nanoarrow_output_schema_from_xptr](schema_xptr);
+    static_cast<struct ArrowSchema*>(R_ExternalPtrAddr(schema_xptr));
   with_sqlite_errors([&] { res->fetch_arrow_chunk(array, schema, n); });
-  // The schema of a nanoarrow_array lives in the tag of its external pointer
+  // The schema of a nanoarrow_array lives in the tag of its external pointer,
+  // which keeps it alive as long as the array
   R_SetExternalPtrTag(array_xptr, schema_xptr);
   return array_xptr;
 }

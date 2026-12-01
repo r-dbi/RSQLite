@@ -17,6 +17,27 @@ test_that("integer and NULL columns become int64 and null", {
   )
 })
 
+test_that("a chunk is a nanoarrow_array that holds its schema", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(con, "SELECT 1 AS i, NULL AS n")
+
+  chunk <- fetch_arrow_chunk(res)
+  expect_s3_class(chunk, "nanoarrow_array", exact = TRUE)
+  expect_identical(nanoarrow::as_nanoarrow_array(chunk), chunk)
+  expect_output(print(chunk), "<nanoarrow_array struct[1]>", fixed = TRUE)
+  schema <- nanoarrow::infer_nanoarrow_schema(chunk)
+  expect_s3_class(schema, "nanoarrow_schema", exact = TRUE)
+  # Validates the array against the schema
+  nanoarrow::nanoarrow_array_set_schema(chunk, schema, validate = TRUE)
+  expect_equal(arrow_values(chunk), data.frame(i = 1, n = NA))
+
+  # The schema outlives the array
+  rm(chunk)
+  gc()
+  expect_equal(schema$format, "+s")
+})
+
 test_that("64-bit integers keep every digit", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()

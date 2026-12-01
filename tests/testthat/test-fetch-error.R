@@ -175,7 +175,7 @@ test_that("a result that a kept error completes holds no lock", {
   expect_equal(dbGetRowCount(res), 4L)
 })
 
-test_that("a fetch whose conversion fails after reading its rows completes the result", {
+test_that("a warning made an error loses the rows of its fetch only", {
   con <- dbConnect(SQLite(), ":memory:")
   on.exit(dbDisconnect(con), add = TRUE)
 
@@ -187,21 +187,20 @@ test_that("a fetch whose conversion fails after reading its rows completes the r
 
   expect_equal(dbFetch(res, n = 2)$x, 1:2)
   # The mixed types in the next rows give a warning, made an error here,
-  # once these rows are read: they are lost, and the result ends
-  # instead of going on after them
+  # once the fetch has read these rows: they are lost but counted,
+  # and the next fetch goes on after them
   withr::with_options(
     list(warn = 2),
     expect_error(dbFetch(res, n = 2), "mixed type")
   )
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 4L)
+  expect_equal(dbFetch(res)$x, 5L)
   expect_true(dbHasCompleted(res))
-  expect_equal(dbGetRowCount(res), 2L)
-  out <- dbFetch(res)
-  expect_equal(nrow(out), 0L)
-  expect_named(out, "x")
-  expect_equal(dbGetRowCount(res), 2L)
+  expect_equal(dbGetRowCount(res), 5L)
 })
 
-test_that("a result completed by an error while converting holds no lock", {
+test_that("a warning made an error leaves the result reading", {
   path <- withr::local_tempfile(fileext = ".sqlite")
   con <- dbConnect(SQLite(), path)
   on.exit(dbDisconnect(con), add = TRUE)
@@ -224,14 +223,16 @@ test_that("a result completed by an error while converting holds no lock", {
     list(warn = 2),
     expect_error(dbFetch(res, n = 2), "mixed type")
   )
-  expect_true(dbHasCompleted(res))
+  expect_false(dbHasCompleted(res))
+  expect_error(dbExecute(con2, "INSERT INTO m VALUES (6)"), "locked")
 
-  # The statement is ended and holds no lock on the database
+  # Once the result is complete, its statement holds no lock on the database
+  expect_equal(dbFetch(res)$x, 5L)
+  expect_true(dbHasCompleted(res))
   expect_equal(dbExecute(con2, "INSERT INTO m VALUES (6)"), 1L)
-  expect_equal(nrow(dbFetch(res)), 0L)
 })
 
-test_that("a handler that leaves a fetch on a warning completes the result", {
+test_that("a handler that leaves a fetch on a warning loses the rows of that fetch only", {
   con <- dbConnect(SQLite(), ":memory:")
   on.exit(dbDisconnect(con), add = TRUE)
 
@@ -246,26 +247,29 @@ test_that("a handler that leaves a fetch on a warning completes the result", {
     tryCatch(dbFetch(res, n = 2), warning = function(w) "left"),
     "left"
   )
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 4L)
+  expect_equal(dbFetch(res)$x, 5L)
   expect_true(dbHasCompleted(res))
-  expect_equal(dbGetRowCount(res), 2L)
-  expect_equal(nrow(dbFetch(res)), 0L)
 })
 
-test_that("a fetch whose conversion fails before reading on completes the result", {
+test_that("a date that can't be parsed loses the rows of its fetch only if warnings are errors", {
   con <- dbConnect(SQLite(), ":memory:", extended_types = TRUE)
   on.exit(dbDisconnect(con), add = TRUE)
 
   dbExecute(con, "CREATE TABLE d (x DATE)")
   dbExecute(
     con,
-    "INSERT INTO d VALUES ('2026-01-01'), ('2026-01-02'), ('oops'), ('2026-01-04')"
+    "INSERT INTO d VALUES ('2026-01-01'), ('2026-01-02'), ('oops'), ('2026-01-04'), ('2026-01-05')"
   )
 
   res <- dbSendQuery(con, "SELECT x FROM d")
   on.exit(dbClearResult(res), add = TRUE, after = FALSE)
 
-  # Row 3 is not a date, which gives a warning, made an error here.
-  # A loop that handles the error ends, because row 3 is not converted again.
+  # Row 3 is not a date, which gives a warning, made an error here,
+  # once the fetch has read rows 3 and 4.
+  # A loop that handles the error goes on after them, and ends:
+  # row 3 is not converted again.
   out <- list()
   n_errors <- 0L
   withr::with_options(list(warn = 2), {
@@ -279,12 +283,15 @@ test_that("a fetch whose conversion fails before reading on completes the result
   })
   expect_true(dbHasCompleted(res))
   expect_equal(n_errors, 1L)
-  expect_equal(do.call(rbind, out)$x, as.Date(c("2026-01-01", "2026-01-02")))
-  expect_equal(dbGetRowCount(res), 2L)
+  expect_equal(
+    do.call(rbind, out)$x,
+    as.Date(c("2026-01-01", "2026-01-02", "2026-01-05"))
+  )
+  expect_equal(dbGetRowCount(res), 5L)
   expect_equal(nrow(dbFetch(res)), 0L)
 })
 
-test_that("a fetch whose conversion fails drops the error kept past its rows", {
+test_that("a warning made an error leaves the error kept past its rows", {
   con <- dbConnect(SQLite(), ":memory:")
   on.exit(dbDisconnect(con), add = TRUE)
 
@@ -295,14 +302,17 @@ test_that("a fetch whose conversion fails drops the error kept past its rows", {
   on.exit(dbClearResult(res), add = TRUE, after = FALSE)
 
   expect_equal(dbFetch(res, n = 1)$x, 1L)
-  # The step past row 2 fails, but the conversion of row 2 fails first
+  # The step past row 2 fails, and its error is kept for the next fetch;
+  # the warning about row 2 comes after, made an error here
   withr::with_options(
     list(warn = 2),
     expect_error(dbFetch(res, n = 1), "mixed type")
   )
+  expect_false(dbHasCompleted(res))
+  err <- expect_error(dbFetch(res), "malformed JSON", class = "RSQLite_error")
+  expect_equal(nrow(err$rows), 0L)
   expect_true(dbHasCompleted(res))
-  expect_equal(nrow(dbFetch(res)), 0L)
-  expect_equal(dbGetRowCount(res), 1L)
+  expect_equal(dbGetRowCount(res), 2L)
 })
 
 test_that("an interrupt completes the result of a fetch", {

@@ -3,6 +3,7 @@ SqliteDataFrame.o: \
   DbColumnDataSourceFactory.h \
   DbColumnDataType.h \
   DbDataFrame.h \
+  DbFetchWarnings.h \
   RSQLite.h \
   SqliteColumnDataSourceFactory.h \
   SqliteDataFrame.cpp \

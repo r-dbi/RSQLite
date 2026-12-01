@@ -95,8 +95,8 @@ test_that("a value beyond the limit on its own fails after the rows before it", 
   expect_error(
     fetch_arrow_chunk(res),
     paste(
-      "Column `s`: a value of 11 bytes exceeds the 10 bytes",
-      "that an Arrow utf8 or binary array can hold."
+      "Column `s`: a value of 11 bytes exceeds the limit of 10 bytes",
+      "per column of an Arrow chunk."
     ),
     fixed = TRUE
   )
@@ -110,11 +110,73 @@ test_that("a value beyond the limit on its own fails after the rows before it", 
   res <- local_limited_result(con, "SELECT b FROM t WHERE i = 3", 10)
   expect_error(
     fetch_arrow_chunk(res),
-    "Column `b`: a value of 11 bytes exceeds the 10 bytes",
+    "Column `b`: a value of 11 bytes exceeds the limit of 10 bytes",
     fixed = TRUE
   )
   expect_true(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 0)
+})
+
+test_that("a value beyond the limit on its own fails also in a column of NULLs", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  # Without a declared type, a first chunk of only NULL fixes the null type
+  sql <- paste(
+    "SELECT NULL AS a UNION ALL SELECT 'toolongvalue' UNION ALL SELECT 'ok'"
+  )
+  message <- "Column `a`: a value of 12 bytes exceeds the limit of 5 bytes"
+
+  # The first chunk ends before the value, the second fails with it
+  for (n in c(-1, 1)) {
+    res <- local_limited_result(con, sql, 5)
+    chunk <- fetch_arrow_chunk(res, n)
+    expect_equal(chunk$length, 1, info = n)
+    expect_equal(arrow_formats(chunk), c(a = "n"), info = n)
+    expect_error(fetch_arrow_chunk(res), message, fixed = TRUE)
+    expect_true(dbHasCompleted(res))
+    expect_equal(dbGetRowCount(res), 1)
+    dbClearResult(res)
+  }
+
+  # The same for a blob
+  res <- local_limited_result(
+    con,
+    "SELECT NULL AS a UNION ALL SELECT zeroblob(6)",
+    5
+  )
+  expect_equal(fetch_arrow_chunk(res)$length, 1)
+  expect_error(
+    fetch_arrow_chunk(res),
+    "Column `a`: a value of 6 bytes exceeds the limit of 5 bytes",
+    fixed = TRUE
+  )
+})
+
+test_that("a first chunk cut by the limit fixes the types of its own rows", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  # `s` ends the first chunk while `a` has held only NULL,
+  # so `a` is of the null type, as after a first chunk of `n` rows,
+  # and its later values that fit are NULL with a warning
+  res <- local_limited_result(
+    con,
+    paste(
+      "SELECT NULL AS a, 'xxxx' AS s",
+      "UNION ALL SELECT 'hello', 'yyyy' UNION ALL SELECT 'w', 'z'"
+    ),
+    5
+  )
+  chunk <- expect_warnings(fetch_arrow_chunk(res))
+  expect_equal(arrow_formats(chunk), c(a = "n", s = "u"))
+  expect_identical(arrow_values(chunk)$s, "xxxx")
+  chunk <- expect_warnings(
+    fetch_arrow_chunk(res),
+    "Column `a`: 2 values of type text in a column of the null type, NULL is returned"
+  )
+  expect_identical(arrow_values(chunk)$a, c(NA, NA))
+  expect_identical(arrow_values(chunk)$s, c("yyyy", "z"))
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 3)
 })
 
 test_that("a chunk ended by the limit leaves the read-ahead to the next one", {

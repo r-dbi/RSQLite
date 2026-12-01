@@ -29,7 +29,8 @@ SqliteArrowColumn::SqliteArrowColumn(
       fixed(false),
       pending_nulls(0),
       bytes_read(false),
-      bytes_valid(true) {
+      bytes_valid(true),
+      value_size(0) {
   bytes.data.data = NULL;
   bytes.size_bytes = 0;
   if (fixed_kind != AK_UNDECIDED) {
@@ -55,6 +56,7 @@ void SqliteArrowColumn::append() {
     } else {
       append_null();
     }
+    bytes_read = false;
     return;
   }
 
@@ -67,6 +69,8 @@ void SqliteArrowColumn::append() {
     );
   }
   append_value(column_type);
+  // The bytes that fits() read are for this row only
+  bytes_read = false;
 }
 
 void SqliteArrowColumn::finish() {
@@ -300,37 +304,62 @@ void SqliteArrowColumn::append_int64(const int column_type) {
 
 // Whether the data of the chunk can take the bytes of the current value
 // within `max_bytes`, for a utf8 or binary column, also one that the value
-// would decide; true for the other columns.
+// would decide.
 // The bytes are read here and kept for append().
 // Only what append() adds counts:
 // nothing for NULL, and nothing for text or a blob that a utf8 column makes
 // NULL as not valid UTF-8.
+// Text or a blob beyond `max_bytes` on its own doesn't fit either
+// in a column of the null type, which a first chunk that ended before it
+// may have fixed: the value fails in the next chunk rather than becoming NULL.
+// The other columns read text and blobs as numbers, dates or times,
+// and take every value.
 // Reading numbers as text doesn't change their storage class,
 // and reading a blob doesn't convert it,
 // so a row that the chunk doesn't take reads alike in the next one.
 bool SqliteArrowColumn::fits(const int64_t max_bytes) {
+  bytes_read = false;
   const int column_type = sqlite3_column_type(stmt, j);
+  if (column_type == SQLITE_NULL) {
+    return true;
+  }
+  const bool text_or_blob =
+    column_type == SQLITE_TEXT || column_type == SQLITE_BLOB;
+
+  if (kind == AK_NA) {
+    if (!text_or_blob) {
+      return true;
+    }
+    // The size needs no conversion in a UTF-8 database, and no copy
+    value_size = sqlite3_column_bytes(stmt, j);
+    return value_size <= max_bytes;
+  }
+
   const ARROW_KIND bytes_kind = kind != AK_UNDECIDED         ? kind
                                 : column_type == SQLITE_TEXT ? AK_STRING
                                 : column_type == SQLITE_BLOB ? AK_BINARY
                                                              : AK_UNDECIDED;
-  if (column_type == SQLITE_NULL ||
-      (bytes_kind != AK_STRING && bytes_kind != AK_BINARY)) {
+  if (bytes_kind != AK_STRING && bytes_kind != AK_BINARY) {
     return true;
   }
 
   read_bytes(column_type, bytes_kind);
+  value_size = bytes.size_bytes;
   // The data of the chunk so far, none while the column is undecided
   const int64_t data_bytes =
     kind == AK_UNDECIDED ? 0 : ArrowArrayBuffer(array.get(), 2)->size_bytes;
   return !bytes_valid || bytes.size_bytes <= max_bytes - data_bytes;
 }
 
+void SqliteArrowColumn::forget_bytes() {
+  bytes_read = false;
+}
+
 void SqliteArrowColumn::stop_too_long(const int64_t max_bytes) const {
   throw std::runtime_error(
-    "Column `" + name + "`: a value of " + std::to_string(bytes.size_bytes) +
-    " bytes exceeds the " + std::to_string(max_bytes) +
-    " bytes that an Arrow utf8 or binary array can hold."
+    "Column `" + name + "`: a value of " + std::to_string(value_size) +
+    " bytes exceeds the limit of " + std::to_string(max_bytes) +
+    " bytes per column of an Arrow chunk."
   );
 }
 
@@ -379,7 +408,6 @@ void SqliteArrowColumn::append_bytes(const int column_type) {
   if (!bytes_read) {
     read_bytes(column_type, kind);
   }
-  bytes_read = false;
 
   if (!bytes_valid) {
     coercions.record(CK_INVALID_UTF8, column_type);

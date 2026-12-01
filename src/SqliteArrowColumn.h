@@ -92,6 +92,8 @@
 // The bytes of a utf8 or binary column of a chunk must not exceed a limit,
 // the 2^31 - 1 that the 32-bit offsets of these arrays can address:
 // the chunk asks fits() before each row, see SqliteArrowChunkSink::takes_row().
+// Text or a blob beyond the limit on its own fails also in a column of the null
+// type, so that a value too long for any chunk never becomes NULL silently.
 //
 // A value that SQLite can't convert for lack of memory fails the chunk at once,
 // also on the last row of a chunk, whose error the next step would only keep.
@@ -128,6 +130,9 @@ class SqliteArrowColumn {
   bool bytes_read;
   struct ArrowBufferView bytes;
   bool bytes_valid;
+  // The bytes of the current value that fits() has checked,
+  // for the error of stop_too_long()
+  int64_t value_size;
 
 public:
   // `fixed_kind` is the kind that an earlier chunk of the execution decided,
@@ -144,8 +149,12 @@ public:
   ARROW_KIND get_kind() const;
 
   // Whether the data of a utf8 or binary column of the chunk can take
-  // the bytes of the current value within `max_bytes`; true for other types
+  // the bytes of the current value within `max_bytes`;
+  // a column of the null type takes no text or blob beyond them on its own,
+  // the other types take every value
   bool fits(int64_t max_bytes);
+  // Drops the bytes that fits() has read, for a row that the chunk doesn't take
+  void forget_bytes();
   // Fails for a value that fits() found beyond `max_bytes` on its own
   [[noreturn]] void stop_too_long(int64_t max_bytes) const;
   // Appends the value of the current row of the statement

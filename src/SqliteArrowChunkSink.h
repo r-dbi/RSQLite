@@ -59,8 +59,9 @@ public:
   );
   // False for a row that would take a utf8 or binary column beyond
   // `max_bytes`: the next chunk starts with it.
-  // A value beyond them on its own fails the chunk that it starts,
-  // after the rows before it have come out in the chunks before.
+  // Text or a blob beyond them on its own fails the chunk that it starts,
+  // after the rows before it have come out in the chunks before,
+  // also in a column that the first chunk fixed as the null type.
   bool takes_row();
   void append();
   int64_t remaining() const;

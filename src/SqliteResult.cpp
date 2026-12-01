@@ -38,3 +38,7 @@ void SqliteResult::set_rows_affected(int64_t n) {
 void SqliteResult::set_arrow_max_bytes(int64_t max_bytes) {
   impl->set_arrow_max_bytes(max_bytes);
 }
+
+void SqliteResult::set_interrupt_after_rows(int64_t n) {
+  impl->set_interrupt_after_rows(n);
+}

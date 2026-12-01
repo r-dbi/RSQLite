@@ -184,6 +184,22 @@ test_that("an SQLite message is not used as a format string", {
   expect_error(dbFetch(res, n = 1), msg, fixed = TRUE)
 })
 
+test_that("a kept SQLite message is not used as a format string", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+  paths <- c("$", "$", "$", "$", "%s%d%x", "$")
+  dbWriteTable(con, "t", data.frame(id = 1:6, p = paths))
+
+  res <- dbSendQuery(con, "SELECT id, json_extract('{}', p) AS j FROM t")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  # Row 5 fails in the step past the last row of the fetch
+  expect_equal(dbFetch(res, n = 4)$id, 1:4)
+  expect_false(dbHasCompleted(res))
+
+  expect_error(dbFetch(res), "bad JSON path: '%s%d%x'", fixed = TRUE)
+})
+
 test_that("the structure of a result stays available with an error kept", {
   con <- local_json_error_at_5()
   res <- dbSendQuery(con, "SELECT id, json(v) AS j FROM t1")

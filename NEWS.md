@@ -71,7 +71,8 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   `dbFetch()` then returns zero rows, the first time after each bind with a warning that the rows were discarded.
   `dbGetQuery()` and `dbSendQuery()` still return the rows, as `dbSendStatement()` does for a read-only statement or `EXPLAIN`.
   An interrupt stops a long run of parameter sets of any statement, like an error in one of them.
-  An SQLite error in `dbExecute()` names `dbSendStatement()` as its call instead of `dbSendQuery()`.
+  An SQLite error of such a statement in `dbExecute()` names `dbSendStatement()` as its call, or `dbBind()` when `params` are given.
+  RSQLite 3.54.1 gave no call.
 
 - `dbDisconnect()` unregisters a busy handler set by `sqliteSetBusyHandler()` with a function,
   so that a step of a result left open on the connection fails with an error without calling the released handler,

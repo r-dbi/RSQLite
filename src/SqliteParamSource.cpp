@@ -210,7 +210,9 @@ void call_stream(
 // The types that bind to a storage class of SQLite,
 // as dbBind() binds the R vectors that nanoarrow converts them to:
 // dates, times, timestamps and durations as the numbers in R's Date, hms,
-// POSIXct and difftime, see scale_of()
+// POSIXct and difftime, see scale_of().
+// Unlike these vectors, uint32, int64 and uint64 bind as integers,
+// which nanoarrow converts to doubles
 bool can_bind(enum ArrowType type) {
   switch (type) {
   case NANOARROW_TYPE_NA:
@@ -421,7 +423,9 @@ bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
   sqlite3_clear_bindings(stmt);
 
   // A null struct row binds NULL to every placeholder,
-  // as sqlite3_clear_bindings() left them
+  // as sqlite3_clear_bindings() left them,
+  // unlike the data frame that nanoarrow converts the array to,
+  // which keeps the values of the children
   if (!ArrowArrayViewIsNull(view.get(), row)) {
     for (size_t k = 0; k < indexes.size(); ++k) {
       // sqlite parameters are 1-indexed;

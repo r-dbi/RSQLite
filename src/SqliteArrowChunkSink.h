@@ -17,8 +17,8 @@
 // the declared types of dates and times decide the type of their columns.
 //
 // The first chunk of an execution types the columns by their values,
-// and the later chunks keep these types, see SqliteArrowColumn.h:
-// the values that they convert to fit are not reported yet.
+// and the later chunks keep these types, see SqliteArrowColumn.h.
+// The values that the types change are counted, see append_coercions().
 // A chunk that the sink builds fixes the types in `kinds`, kept by the result,
 // unless an earlier chunk of the execution did: `kinds` is empty until then.
 // A value that a column can't read, such as one that runs out of memory,
@@ -58,6 +58,9 @@ public:
 
   // Moves the struct array and its schema built by finish() to the caller
   void move_to(struct ArrowArray* array, struct ArrowSchema* schema);
+  // Appends the values of the chunk that the types changed,
+  // by column and kind, after finish()
+  void append_coercions(std::vector<ArrowCoercion>& out) const;
 };
 
 #endif  // RSQLITE_SQLITEARROWCHUNKSINK_H

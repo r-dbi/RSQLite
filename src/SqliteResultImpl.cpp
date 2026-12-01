@@ -374,16 +374,17 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
     );
   }
 
-  // Rows count as fetched once they are returned:
-  // not if the fetch fails, also not if their conversion fails
+  // Rows count as fetched once they are returned,
+  // also in the condition of an SQLite error that ends the fetch:
+  // not if their conversion fails
   int64_t n_fetched = 0;
   cpp11::list out;
+  // An SQLite error of a step or the kept error,
+  // raised after the rows read before it are made a data frame
+  bool failed = false;
+  std::string error_message;
+  int error_code = SQLITE_OK;
   try {
-    // The step past the rows of the previous fetch failed
-    if (error_kept_) {
-      raise_kept_error();
-    }
-
     // An R error that R's API raises while values are read, such as a failed
     // allocation, longjmps instead of unwinding the C++ frames.
     // cpp11::unwind_protect() turns it into a cpp11::unwind_exception,
@@ -393,15 +394,31 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
     std::exception_ptr cpp_error;
     cpp11::unwind_protect([&] {
       try {
-        while (!complete_) {
+        if (error_kept_) {
+          // The step past the rows of the previous fetch failed:
+          // this fetch has no rows
+          failed = true;
+          error_message = kept_error_;
+          error_code = kept_error_code_;
+        }
+        while (!failed && !complete_) {
           data.set_col_values();
-          // The step past the last row of a full fetch only reads ahead
-          if (++n_fetched == n_max) {
-            read_ahead();
-          } else {
-            step();
+          ++n_fetched;
+          bool more = data.advance();
+          try {
+            // The step past the last row of a full fetch only reads ahead
+            if (more) {
+              step();
+            } else {
+              read_ahead();
+            }
+          } catch (const SqliteError& e) {
+            // The row before the failed step is read and kept
+            failed = true;
+            error_message = e.what();
+            error_code = e.extended_code();
           }
-          if (!data.advance()) {
+          if (!more) {
             break;
           }
         }
@@ -413,6 +430,10 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
     });
     if (cpp_error) {
       std::rethrow_exception(cpp_error);
+    }
+    if (failed) {
+      nrows_ += n_fetched;
+      throw SqliteError(error_message, error_code, out);
     }
   } catch (...) {
     // An error that unwinds through the C++ frames of a fetch ends the
@@ -520,14 +541,6 @@ cpp11::list SqliteResultImpl::peek_first_row() {
   // Not calling data.advance(), remains a zero-row data frame
 
   return data.get_data(types_);
-}
-
-void SqliteResultImpl::raise_kept_error() {
-  SqliteError error(kept_error_, kept_error_code_);
-  error_kept_ = false;
-  kept_error_.clear();
-  kept_error_code_ = SQLITE_OK;
-  throw error;
 }
 
 // Throws a C++ exception rather than an R error:

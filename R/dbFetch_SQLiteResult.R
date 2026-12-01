@@ -14,10 +14,13 @@ dbFetch_SQLiteResult <- function(res, n = -1, ...,
   }
   if (is.infinite(n)) n <- -1
   if (trunc(n) != n) stopc("`n` must be a whole number")
-  ret <- rethrow(result_fetch(res@ptr, n = n))
-  ret <- convert_bigint(ret, res@bigint)
-  ret <- sqlColumnToRownames(ret, row.names)
-  ret
+  # Also for the rows in the condition of an SQLite error, see ?"RSQLite-conditions"
+  convert_rows <- function(ret) {
+    ret <- convert_bigint(ret, res@bigint)
+    sqlColumnToRownames(ret, row.names)
+  }
+  ret <- rethrow(result_fetch(res@ptr, n = n), rows = convert_rows)
+  convert_rows(ret)
 }
 #' @rdname SQLiteResult-class
 #' @export

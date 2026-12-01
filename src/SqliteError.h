@@ -1,6 +1,8 @@
 #ifndef RSQLITE_SQLITEERROR_H
 #define RSQLITE_SQLITEERROR_H
 
+#include <cpp11/sexp.hpp>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include "sqlite3-cpp.h"
@@ -8,12 +10,18 @@
 // An error from SQLite, or from a parameter that cannot be bound,
 // with SQLite's result code and extended result code:
 // SQLITE_ERROR for a parameter of a type that cannot be bound.
+// The error of a fetch also carries the rows that the fetch read before it.
 // It leaves the C++ code through with_sqlite_errors() at the entry points,
 // which raises it as an RSQLite_error condition, see R/conditions.R.
 class SqliteError : public std::runtime_error {
 public:
   SqliteError(const std::string& message, int extended_code)
       : std::runtime_error(message), extended_code_(extended_code) {}
+
+  SqliteError(const std::string& message, int extended_code, SEXP rows)
+      : std::runtime_error(message),
+        extended_code_(extended_code),
+        rows_(rows) {}
 
   // The error SQLite reports for `rc` on the connection:
   // sqlite3_extended_errcode() gives the extended code if it belongs to `rc`
@@ -37,8 +45,16 @@ public:
     return extended_code_;
   }
 
+  // The rows of a fetch, or NULL.
+  // The move leaves this error without them and calls no R API,
+  // so that it can run in a catch block.
+  std::unique_ptr<cpp11::sexp> take_rows() {
+    return std::unique_ptr<cpp11::sexp>(new cpp11::sexp(std::move(rows_)));
+  }
+
 private:
   int extended_code_;
+  cpp11::sexp rows_;
 };
 
 // Calls signal_sqlite_error() in R, which raises an RSQLite_error condition.
@@ -47,7 +63,8 @@ private:
 // Defined in result.cpp.
 [[noreturn]] void signal_sqlite_error(
   const std::string& message,
-  int extended_code
+  int extended_code,
+  SEXP rows
 );
 
 // Runs the body of an entry point
@@ -59,13 +76,15 @@ template <typename F>
 auto with_sqlite_errors(F&& body) -> decltype(body()) {
   std::string message;
   int extended_code = SQLITE_ERROR;
+  std::unique_ptr<cpp11::sexp> rows;
   try {
     return body();
-  } catch (const SqliteError& e) {
+  } catch (SqliteError& e) {
     message = e.what();
     extended_code = e.extended_code();
+    rows = e.take_rows();
   }
-  signal_sqlite_error(message, extended_code);
+  signal_sqlite_error(message, extended_code, *rows);
 }
 
 #endif  // RSQLITE_SQLITEERROR_H

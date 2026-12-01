@@ -1,6 +1,8 @@
 # An error that leaves a fetch completes the result,
 # so that no later fetch restarts the statement from its first row.
-# The rows that the failed fetch read are not returned and don't count.
+# The condition of an SQLite error carries the rows that the failed fetch read,
+# and they count;
+# the rows of a fetch that fails otherwise are not returned and don't count.
 
 test_that("an error in the middle of a result completes it", {
   con <- local_json_error_at_5()
@@ -10,16 +12,17 @@ test_that("an error in the middle of a result completes it", {
   expect_equal(dbFetch(res, n = 3)$id, 1:3)
   # The step onto row 5 is one of this fetch's own steps,
   # not one past its last row, so the error comes from this fetch
-  expect_error(dbFetch(res, n = 3), "malformed JSON")
+  err <- expect_error(dbFetch(res, n = 3), "malformed JSON")
+  expect_equal(err$rows$id, 4L)
   expect_true(dbHasCompleted(res))
-  expect_equal(dbGetRowCount(res), 3L)
+  expect_equal(dbGetRowCount(res), 4L)
 
   # The statement is not restarted from the first row
   out <- dbFetch(res)
   expect_equal(nrow(out), 0L)
   expect_named(out, c("id", "j"))
   expect_true(dbHasCompleted(res))
-  expect_equal(dbGetRowCount(res), 3L)
+  expect_equal(dbGetRowCount(res), 4L)
 
   # The structure stays available
   out <- dbFetch(res, n = 0)
@@ -28,7 +31,7 @@ test_that("an error in the middle of a result completes it", {
   info <- dbColumnInfo(res)
   expect_equal(info$name, c("id", "j"))
   expect_equal(info$type, c("integer", "character"))
-  expect_equal(dbGetRowCount(res), 3L)
+  expect_equal(dbGetRowCount(res), 4L)
 })
 
 test_that("an error in a later parameter set completes the result", {
@@ -38,11 +41,12 @@ test_that("an error in a later parameter set completes the result", {
 
   dbBind(res, list(c(6L, 1L)))
   expect_equal(dbFetch(res, n = 1)$id, 6L)
-  expect_error(dbFetch(res), "malformed JSON")
+  err <- expect_error(dbFetch(res), "malformed JSON")
+  expect_equal(err$rows$id, 1:4)
   expect_true(dbHasCompleted(res))
-  expect_equal(dbGetRowCount(res), 1L)
+  expect_equal(dbGetRowCount(res), 5L)
   expect_equal(nrow(dbFetch(res)), 0L)
-  expect_equal(dbGetRowCount(res), 1L)
+  expect_equal(dbGetRowCount(res), 5L)
 
   # A new bind makes the result usable again
   dbBind(res, list(6L))
@@ -60,10 +64,11 @@ test_that("a later parameter set that fails to bind is not run with NULL", {
   on.exit(dbClearResult(res), add = TRUE, after = FALSE)
 
   dbBind(res, list(list(as.raw(1), "a")))
-  expect_error(dbFetch(res), "raw vectors")
+  err <- expect_error(dbFetch(res), "raw vectors")
+  expect_equal(err$rows$x, blob::blob(as.raw(1)))
   expect_true(dbHasCompleted(res))
   expect_equal(nrow(dbFetch(res)), 0L)
-  expect_equal(dbGetRowCount(res), 0L)
+  expect_equal(dbGetRowCount(res), 1L)
 })
 
 test_that("a write that fails in a fetch is not run again", {
@@ -75,17 +80,21 @@ test_that("a write that fails in a fetch is not run again", {
 
   # The second parameter set fails while the fetch steps on
   dbBind(res, list(c(1L, -2L, 3L)))
-  expect_error(dbFetch(res), "CHECK constraint failed")
+  err <- expect_error(dbFetch(res), "CHECK constraint failed")
+  expect_equal(err$rows$x, 1L)
   expect_true(dbHasCompleted(res))
   expect_equal(nrow(expect_no_error(dbFetch(res))), 0L)
-  expect_equal(dbGetRowCount(res), 0L)
+  expect_equal(dbGetRowCount(res), 1L)
 
   # The second parameter set fails in the step past the last row of a fetch,
-  # which raises the error at once because the statement writes
+  # which raises the error at once because the statement writes:
+  # the row of the fetch comes with the error
   dbBind(res, list(c(4L, -5L, 6L)))
-  expect_error(dbFetch(res, n = 1), "CHECK constraint failed")
+  err <- expect_error(dbFetch(res, n = 1), "CHECK constraint failed")
+  expect_equal(err$rows$x, 4L)
   expect_true(dbHasCompleted(res))
   expect_equal(nrow(expect_no_error(dbFetch(res))), 0L)
+  expect_equal(dbGetRowCount(res), 1L)
   dbClearResult(res)
 
   expect_equal(dbGetQuery(con, "SELECT x FROM k")$x, c(1L, 4L))

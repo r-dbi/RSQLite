@@ -49,8 +49,20 @@
 #' - `extended_code_name`: the name of the extended result code, such as `"SQLITE_CONSTRAINT_UNIQUE"`.
 #'   It equals `code_name` when SQLite has no extended code for the error.
 #'
+#' - `rows`: only for an error of [DBI::dbFetch()], also through [DBI::dbGetQuery()]:
+#'   a data frame with the rows that the fetch read before the error,
+#'   with the columns and the row names that the fetch would have returned.
+#'   It has zero rows for an error raised before the fetch read a row,
+#'   such as the error of the step past the last row of the previous fetch.
+#'   These rows count in [DBI::dbGetRowCount()].
+#'
 #' A name is `NA` for a code that this version of RSQLite doesn't know;
 #' an unknown primary result code also gets no `RSQLite_error_<name>` subclass.
+#'
+#' An SQLite error in [DBI::dbFetch()] ends the result:
+#' [DBI::dbHasCompleted()] returns `TRUE`,
+#' and later fetches return zero rows.
+#' The rows after the error can't be read.
 #'
 #' See <https://www.sqlite.org/rescode.html> for the codes.
 #'
@@ -61,6 +73,8 @@
 #' by converting the values of a row,
 #' and by checks of the arguments in R or C++
 #' are ordinary errors without these classes and fields.
+#' Such an error in [DBI::dbFetch()], or an interrupt, also ends the result,
+#' and the rows that the fetch read before it are lost.
 #'
 #' @examples
 #' con <- dbConnect(SQLite())
@@ -83,6 +97,15 @@
 #' cnd$code_name
 #' cnd$extended_code_name
 #'
+#' # Recover the rows that a fetch read before an error
+#' dbWriteTable(con, "j", data.frame(v = c("[1]", "[2]", "oops", "[4]")))
+#' res <- dbSendQuery(con, "SELECT json(v) AS v FROM j")
+#' cnd <- tryCatch(dbFetch(res), RSQLite_error = identity)
+#' conditionMessage(cnd)
+#' cnd$rows
+#' dbHasCompleted(res)
+#' dbClearResult(res)
+#'
 #' dbDisconnect(con)
 #' @name RSQLite-conditions
 NULL
@@ -92,6 +115,8 @@ NULL
 # `message` is SQLite's message, kept as it is.
 # `extended_code` is SQLite's extended result code;
 # its low byte is the primary result code.
+# `rows` is the data frame of the rows that a fetch read before the error,
+# or `NULL` for an error that is not one of a fetch, which then has no `rows` field.
 #
 # cpp11 evaluates this helper in the global environment,
 # so it runs detached from the caller's frames and cannot find the user-facing call.
@@ -100,7 +125,7 @@ NULL
 # `stop()` with a condition from `rlang::error_cnd()` rather than `rlang::abort()`,
 # which would capture a backtrace on every error:
 # it costs about a millisecond, and from this detached frame it shows nothing useful.
-signal_sqlite_error <- function(message, extended_code) {
+signal_sqlite_error <- function(message, extended_code, rows = NULL) {
   extended_code <- as.integer(extended_code)
   code <- bitwAnd(extended_code, 255L)
   name <- sqlite_code_names[code + 1L]
@@ -119,7 +144,7 @@ signal_sqlite_error <- function(message, extended_code) {
     "RSQLite_error"
   )
 
-  stop(rlang::error_cnd(
+  cnd <- rlang::error_cnd(
     classes,
     message = message,
     call = NULL,
@@ -127,7 +152,11 @@ signal_sqlite_error <- function(message, extended_code) {
     extended_code = extended_code,
     code_name = code_name,
     extended_code_name = extended_name
-  ))
+  )
+  if (!is.null(rows)) {
+    cnd$rows <- rows
+  }
+  stop(cnd)
 }
 
 # The primary result codes from 0 (SQLITE_OK) to 28 (SQLITE_WARNING),
@@ -270,11 +299,19 @@ sqlite_extended_codes <- c(
 # `rethrow()` wraps the cpp11 entry points that can raise an `RSQLite_error`.
 # Base `withCallingHandlers()` rather than `rlang::try_fetch()`,
 # because it runs on every `dbFetch()` and costs less.
-rethrow <- function(expr, call = dbi_call(parent.frame())) {
+#
+# `rows`, if given, converts the `rows` field of the condition of a fetch
+# as the caller converts the rows it returns.
+# If that conversion fails, the field keeps the rows as RSQLite read them,
+# so that the SQLite error is raised and no row is lost.
+rethrow <- function(expr, call = dbi_call(parent.frame()), rows = NULL) {
   withCallingHandlers(
     expr,
     RSQLite_error = function(cnd) {
       cnd$call <- call
+      if (!is.null(rows) && !is.null(cnd$rows)) {
+        cnd$rows <- tryCatch(rows(cnd$rows), error = function(e) cnd$rows)
+      }
       stop(cnd)
     }
   )

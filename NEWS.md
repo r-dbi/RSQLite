@@ -51,6 +51,12 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   `sqliteCopyDatabase()` with the same connection as source and destination fails with SQLite's error instead of crashing R.
   A copy that fails releases its locks on the destination.
 
+- An SQLite error in `dbFetch()` or `dbGetQuery()` carries the rows that the fetch read before the error,
+  as a data frame in the field `rows` of the condition, instead of losing them (#872).
+  The rows have the types and row names that the fetch would have returned, and count in `dbGetRowCount()`.
+  The error of the step past the rows of the previous fetch carries zero rows.
+  Errors while converting values and interrupts carry no rows.
+
 
 # RSQLite 3.54.1 (2026-11-28)
 

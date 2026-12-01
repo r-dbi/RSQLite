@@ -50,10 +50,21 @@ It equals \code{code} when SQLite has no extended code for the error.
 \item \code{code_name}: the name of the primary result code, such as \code{"SQLITE_CONSTRAINT"}.
 \item \code{extended_code_name}: the name of the extended result code, such as \code{"SQLITE_CONSTRAINT_UNIQUE"}.
 It equals \code{code_name} when SQLite has no extended code for the error.
+\item \code{rows}: only for an error of \code{\link[DBI:dbFetch]{DBI::dbFetch()}}, also through \code{\link[DBI:dbGetQuery]{DBI::dbGetQuery()}}:
+a data frame with the rows that the fetch read before the error,
+with the columns and the row names that the fetch would have returned.
+It has zero rows for an error raised before the fetch read a row,
+such as the error of the step past the last row of the previous fetch.
+These rows count in \code{\link[DBI:dbGetRowCount]{DBI::dbGetRowCount()}}.
 }
 
 A name is \code{NA} for a code that this version of RSQLite doesn't know;
 an unknown primary result code also gets no \verb{RSQLite_error_<name>} subclass.
+
+An SQLite error in \code{\link[DBI:dbFetch]{DBI::dbFetch()}} ends the result:
+\code{\link[DBI:dbHasCompleted]{DBI::dbHasCompleted()}} returns \code{TRUE},
+and later fetches return zero rows.
+The rows after the error can't be read.
 
 See \url{https://www.sqlite.org/rescode.html} for the codes.
 }
@@ -64,6 +75,8 @@ by using a result from a handler while one of its fetches or binds runs,
 by converting the values of a row,
 and by checks of the arguments in R or C++
 are ordinary errors without these classes and fields.
+Such an error in \code{\link[DBI:dbFetch]{DBI::dbFetch()}}, or an interrupt, also ends the result,
+and the rows that the fetch read before it are lost.
 }
 
 \examples{
@@ -86,6 +99,15 @@ cnd$code
 cnd$extended_code
 cnd$code_name
 cnd$extended_code_name
+
+# Recover the rows that a fetch read before an error
+dbWriteTable(con, "j", data.frame(v = c("[1]", "[2]", "oops", "[4]")))
+res <- dbSendQuery(con, "SELECT json(v) AS v FROM j")
+cnd <- tryCatch(dbFetch(res), RSQLite_error = identity)
+conditionMessage(cnd)
+cnd$rows
+dbHasCompleted(res)
+dbClearResult(res)
 
 dbDisconnect(con)
 }

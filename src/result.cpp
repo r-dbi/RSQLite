@@ -15,9 +15,14 @@ static SEXP row_count_as_sexp(int64_t n) {
 
 // Looked up on every call rather than cached in a static,
 // so that a reloaded namespace is honored; this only runs on errors.
-void signal_sqlite_error(const std::string& message, int extended_code) {
+// `rows` is NULL for an error that is not one of a fetch.
+void signal_sqlite_error(
+  const std::string& message,
+  int extended_code,
+  SEXP rows
+) {
   cpp11::function signal = cpp11::package("RSQLite")["signal_sqlite_error"];
-  signal(message, extended_code);
+  signal(message, extended_code, rows);
 
   // signal_sqlite_error() always raises an error; an unreachable fallback.
   throw std::runtime_error(message);  // # nocov

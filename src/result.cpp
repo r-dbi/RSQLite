@@ -2,6 +2,7 @@
 #include "RSQLite_types.h"
 #include "SqliteError.h"
 #include "SqliteRowSink.h"
+#include <memory>
 #include <stdexcept>
 
 // #include "DbResult.h"
@@ -24,6 +25,17 @@ void signal_sqlite_error(const std::string& message, int extended_code) {
   throw std::runtime_error(message);  // # nocov
 }
 
+// Does what cpp11's finalizer of an external_pointer<DbResultPtr> does,
+// so that result_release() and the finalizer can both clear the pointer.
+static void result_finalize(SEXP p) {
+  DbResultPtr* ptr = static_cast<DbResultPtr*>(R_ExternalPtrAddr(p));
+  if (ptr == NULL) {
+    return;
+  }
+  R_ClearExternalPtr(p);
+  delete ptr;
+}
+
 // `is_statement` is TRUE for dbSendStatement(), see SqliteResultImpl::step().
 // The external pointer owns a shared pointer to the result,
 // as that of a connection owns one to the connection.
@@ -34,14 +46,21 @@ cpp11::external_pointer<DbResultPtr> result_create(
   std::string sql,
   bool is_statement
 ) {
-  return with_sqlite_errors([&] {
+  return with_sqlite_errors([&]() -> SEXP {
     (*con)->check_connection();
-    DbResultPtr* res = new DbResultPtr(
+    // Owned here until the finalizer is registered:
+    // if R fails to allocate the external pointer or the finalizer,
+    // the result, its statement and its share of the connection are freed.
+    std::unique_ptr<DbResultPtr> res(new DbResultPtr(
       SqliteResult::create_and_send_query(*con, sql, is_statement)
-    );
-    cpp11::external_pointer<DbResultPtr> res_(res, true);
+    ));
+    cpp11::external_pointer<DbResultPtr> res_(res.get(), false);
+    cpp11::safe[R_RegisterCFinalizerEx](res_, result_finalize, TRUE);
+    res.release();
     R_SetExternalPtrTag(res_, result_tag());
-    return res_;
+    // The SEXP itself, as cpp11's move constructor of an external_pointer
+    // would make a new one without the tag and the finalizer.
+    return static_cast<SEXP>(res_);
   });
 }
 

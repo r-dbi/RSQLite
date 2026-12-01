@@ -535,7 +535,6 @@ test_that("dbBind() runs no parameter set of a vector of a type it can't bind", 
   dbExecute(con, "CREATE TABLE t (x, y)")
 
   res <- dbSendStatement(con, "INSERT INTO t VALUES (?, ?)")
-  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
   dbBind(res, list(1:2, 3:4))
 
   bad <- list(
@@ -547,6 +546,7 @@ test_that("dbBind() runs no parameter set of a vector of a type it can't bind", 
     expect_true(dbHasCompleted(res))
     expect_equal(dbGetRowsAffected(res), 2L)
   }
+  dbClearResult(res)
   expect_equal(dbGetQuery(con, "SELECT x FROM t")$x, 1:2)
 })
 

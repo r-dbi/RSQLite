@@ -196,6 +196,14 @@ extern "C" SEXP _RSQLite_result_create_arrow_stream(SEXP res, SEXP n, SEXP schem
   END_CPP11
 }
 // result.cpp
+void result_check_arrow_request(DbResult* res, SEXP requested);
+extern "C" SEXP _RSQLite_result_check_arrow_request(SEXP res, SEXP requested) {
+  BEGIN_CPP11
+    result_check_arrow_request(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res), cpp11::as_cpp<cpp11::decay_t<SEXP>>(requested));
+    return R_NilValue;
+  END_CPP11
+}
+// result.cpp
 void result_bind(DbResult* res, cpp11::list params);
 extern "C" SEXP _RSQLite_result_bind(SEXP res, SEXP params) {
   BEGIN_CPP11
@@ -258,6 +266,13 @@ cpp11::list result_column_info(DbResult* res);
 extern "C" SEXP _RSQLite_result_column_info(SEXP res) {
   BEGIN_CPP11
     return cpp11::as_sexp(result_column_info(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res)));
+  END_CPP11
+}
+// result.cpp
+cpp11::strings result_column_names(SqliteResult* res);
+extern "C" SEXP _RSQLite_result_column_names(SEXP res) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(result_column_names(cpp11::as_cpp<cpp11::decay_t<SqliteResult*>>(res)));
   END_CPP11
 }
 // result.cpp
@@ -395,8 +410,10 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_result_bind",                       (DL_FUNC) &_RSQLite_result_bind,                       2},
     {"_RSQLite_result_bind_arrow_stream",          (DL_FUNC) &_RSQLite_result_bind_arrow_stream,          3},
     {"_RSQLite_result_check_arrow_params",         (DL_FUNC) &_RSQLite_result_check_arrow_params,         3},
+    {"_RSQLite_result_check_arrow_request",        (DL_FUNC) &_RSQLite_result_check_arrow_request,        2},
     {"_RSQLite_result_claim_arrow",                (DL_FUNC) &_RSQLite_result_claim_arrow,                2},
     {"_RSQLite_result_column_info",                (DL_FUNC) &_RSQLite_result_column_info,                1},
+    {"_RSQLite_result_column_names",               (DL_FUNC) &_RSQLite_result_column_names,               1},
     {"_RSQLite_result_create",                     (DL_FUNC) &_RSQLite_result_create,                     3},
     {"_RSQLite_result_create_arrow_stream",        (DL_FUNC) &_RSQLite_result_create_arrow_stream,        3},
     {"_RSQLite_result_deferred_shares",            (DL_FUNC) &_RSQLite_result_deferred_shares,            0},

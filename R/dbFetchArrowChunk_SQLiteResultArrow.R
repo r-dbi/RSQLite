@@ -3,8 +3,9 @@ NULL
 
 #' @rdname SQLiteResultArrow-class
 #' @usage NULL
-dbFetchArrowChunk_SQLiteResultArrow <- function(res, ...) {
-  rethrow(fetch_arrow_chunk_warn(res@result@ptr, arrow_chunk_rows))
+dbFetchArrowChunk_SQLiteResultArrow <- function(res, schema = NULL, ...) {
+  request_arrow_schema(res, schema, dbi_call(environment()))
+  rethrow(fetch_arrow_chunk_warn(res@result@ptr, arrow_chunk_rows, res@request$schema))
 }
 #' @rdname SQLiteResultArrow-class
 #' @export

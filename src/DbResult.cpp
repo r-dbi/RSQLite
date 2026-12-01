@@ -393,6 +393,12 @@ void DbResult::claim_arrow_kind(const ARROW_INTEGERS integers) {
   run_guarded(busy_, [&] { impl->claim_arrow_kind(integers); });
 }
 
+void DbResult::check_arrow_request(
+  const std::vector<ArrowColumnType>* requested
+) {
+  run_guarded(busy_, [&] { impl->check_arrow_request(requested); });
+}
+
 void DbResult::prepare_arrow_stream(
   const std::vector<ArrowColumnType>* requested
 ) {

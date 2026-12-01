@@ -27,6 +27,10 @@ cpp11::strings SqliteResult::get_placeholder_names() const {
   return impl->get_placeholder_names();
 }
 
+cpp11::strings SqliteResult::get_column_names() const {
+  return impl->get_column_names();
+}
+
 void SqliteResult::set_rows_fetched(int64_t n) {
   impl->set_rows_fetched(n);
 }

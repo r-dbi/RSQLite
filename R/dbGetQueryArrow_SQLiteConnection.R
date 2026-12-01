@@ -3,8 +3,8 @@ NULL
 
 #' @rdname SQLiteResultArrow-class
 #' @usage NULL
-dbGetQueryArrow_SQLiteConnection <- function(conn, statement, params = NULL, ...) {
-  res <- dbSendQueryArrow(conn, statement, params = params, ...)
+dbGetQueryArrow_SQLiteConnection <- function(conn, statement, params = NULL, schema = NULL, ...) {
+  res <- dbSendQueryArrow(conn, statement, params = params, schema = schema, ...)
   on.exit(dbClearResult(res), add = TRUE)
   stream <- dbFetchArrow(res)
   # Not cleared, which would end the stream before it is read:

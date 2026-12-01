@@ -192,6 +192,8 @@ public:
   void claim_arrow_fetch(const std::vector<ArrowColumnType>* requested = NULL);
   // See SqliteResultImpl::claim_arrow_kind()
   void claim_arrow_kind(ARROW_INTEGERS integers);
+  // See SqliteResultImpl::check_arrow_request()
+  void check_arrow_request(const std::vector<ArrowColumnType>* requested);
   // For an Arrow stream of the result: claims it, see claim_arrow_fetch(),
   // with the types that `requested` requests unless NULL,
   // and reads the rest of an Arrow stream of parameters,

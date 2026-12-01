@@ -82,6 +82,7 @@ Collate:
     'SQLite.R'
     'SQLiteResult.R'
     'SQLiteResultArrow.R'
+    'arrow-schema.R'
     'arrow-stream.R'
     'coerce.R'
     'compatRowNames.R'

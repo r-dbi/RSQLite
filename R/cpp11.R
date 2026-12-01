@@ -28,6 +28,10 @@ connection_in_transaction <- function(con) {
   .Call(`_RSQLite_connection_in_transaction`, con)
 }
 
+connection_statement_reading <- function(con) {
+  .Call(`_RSQLite_connection_statement_reading`, con)
+}
+
 connection_limit_length <- function(con, n) {
   .Call(`_RSQLite_connection_limit_length`, con, n)
 }
@@ -110,6 +114,14 @@ result_bind_arrow_stream <- function(res, stream, indexes) {
 
 result_check_arrow_params <- function(res, schema_xptr, indexes) {
   .Call(`_RSQLite_result_check_arrow_params`, res, schema_xptr, indexes)
+}
+
+arrow_schema_can_bind <- function(schema_xptr) {
+  .Call(`_RSQLite_arrow_schema_can_bind`, schema_xptr)
+}
+
+arrow_uint64_beyond_int64 <- function(array_xptr, schema_xptr, column) {
+  .Call(`_RSQLite_arrow_uint64_beyond_int64`, array_xptr, schema_xptr, column)
 }
 
 result_has_completed <- function(res) {

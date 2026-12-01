@@ -150,6 +150,9 @@ public:
     const std::vector<int>& indexes
   );
 
+  // Whether a column of the type `child` can be bound, as check_types() checks
+  static bool can_bind_column(const struct ArrowSchema* child);
+
 public:
   virtual bool bind_next_row(sqlite3_stmt* stmt);
   // When the next set needs the next array of the stream,

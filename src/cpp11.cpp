@@ -56,6 +56,13 @@ extern "C" SEXP _RSQLite_connection_in_transaction(SEXP con) {
   END_CPP11
 }
 // connection.cpp
+bool connection_statement_reading(DbConnectionPtr* con);
+extern "C" SEXP _RSQLite_connection_statement_reading(SEXP con) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(connection_statement_reading(cpp11::as_cpp<cpp11::decay_t<DbConnectionPtr*>>(con)));
+  END_CPP11
+}
+// connection.cpp
 int connection_limit_length(DbConnectionPtr* con, const int n);
 extern "C" SEXP _RSQLite_connection_limit_length(SEXP con, SEXP n) {
   BEGIN_CPP11
@@ -212,6 +219,20 @@ extern "C" SEXP _RSQLite_result_check_arrow_params(SEXP res, SEXP schema_xptr, S
   END_CPP11
 }
 // result.cpp
+cpp11::logicals arrow_schema_can_bind(SEXP schema_xptr);
+extern "C" SEXP _RSQLite_arrow_schema_can_bind(SEXP schema_xptr) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(arrow_schema_can_bind(cpp11::as_cpp<cpp11::decay_t<SEXP>>(schema_xptr)));
+  END_CPP11
+}
+// result.cpp
+SEXP arrow_uint64_beyond_int64(SEXP array_xptr, SEXP schema_xptr, int column);
+extern "C" SEXP _RSQLite_arrow_uint64_beyond_int64(SEXP array_xptr, SEXP schema_xptr, SEXP column) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(arrow_uint64_beyond_int64(cpp11::as_cpp<cpp11::decay_t<SEXP>>(array_xptr), cpp11::as_cpp<cpp11::decay_t<SEXP>>(schema_xptr), cpp11::as_cpp<cpp11::decay_t<int>>(column)));
+  END_CPP11
+}
+// result.cpp
 bool result_has_completed(DbResult* res);
 extern "C" SEXP _RSQLite_result_has_completed(SEXP res) {
   BEGIN_CPP11
@@ -354,13 +375,16 @@ extern "C" SEXP _RSQLite_utf8_valid(SEXP x) {
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
+    {"_RSQLite_arrow_schema_can_bind",             (DL_FUNC) &_RSQLite_arrow_schema_can_bind,             1},
     {"_RSQLite_arrow_stream_error_codes",          (DL_FUNC) &_RSQLite_arrow_stream_error_codes,          0},
+    {"_RSQLite_arrow_uint64_beyond_int64",         (DL_FUNC) &_RSQLite_arrow_uint64_beyond_int64,         3},
     {"_RSQLite_connection_connect",                (DL_FUNC) &_RSQLite_connection_connect,                6},
     {"_RSQLite_connection_copy_database",          (DL_FUNC) &_RSQLite_connection_copy_database,          2},
     {"_RSQLite_connection_import_file",            (DL_FUNC) &_RSQLite_connection_import_file,            6},
     {"_RSQLite_connection_in_transaction",         (DL_FUNC) &_RSQLite_connection_in_transaction,         1},
     {"_RSQLite_connection_limit_length",           (DL_FUNC) &_RSQLite_connection_limit_length,           2},
     {"_RSQLite_connection_release",                (DL_FUNC) &_RSQLite_connection_release,                1},
+    {"_RSQLite_connection_statement_reading",      (DL_FUNC) &_RSQLite_connection_statement_reading,      1},
     {"_RSQLite_connection_take_thread_coercions",  (DL_FUNC) &_RSQLite_connection_take_thread_coercions,  1},
     {"_RSQLite_connection_valid",                  (DL_FUNC) &_RSQLite_connection_valid,                  1},
     {"_RSQLite_extension_load",                    (DL_FUNC) &_RSQLite_extension_load,                    3},

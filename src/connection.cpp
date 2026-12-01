@@ -96,6 +96,24 @@ bool connection_in_transaction(DbConnectionPtr* con) {
   return con->get()->in_transaction();
 }
 
+// Whether a statement of `con` is in the middle of reading its rows,
+// such as the statement of a stream of dbGetQueryArrow(),
+// as SqliteResultImpl::other_statement_reading() checks for a bind:
+// dbWriteTableArrow() reads its stream to the end
+// before it drops a table that such a statement may read
+[[cpp11::register]]
+bool connection_statement_reading(DbConnectionPtr* con) {
+  sqlite3* conn = con->get()->conn();
+  ConnectionMutex lock(conn);
+  for (sqlite3_stmt* s = sqlite3_next_stmt(conn, NULL); s != NULL;
+       s = sqlite3_next_stmt(conn, s)) {
+    if (sqlite3_stmt_busy(s)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Sets SQLite's length limit for strings and blobs of `con` to `n` bytes,
 // unless negative, and returns the previous limit; for tests
 [[cpp11::register]]

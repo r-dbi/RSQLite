@@ -204,11 +204,6 @@ void DbResult::keep_arrow_chunk(
   }
 }
 
-// A cleared result has no execution left to fail
-bool DbResult::arrow_interrupted() const {
-  return impl && impl->arrow_interrupted();
-}
-
 int64_t DbResult::executions() const {
   return impl->executions();
 }

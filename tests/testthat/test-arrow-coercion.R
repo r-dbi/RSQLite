@@ -167,5 +167,5 @@ test_that("a chunk that fails raises no warnings about its values", {
     expect_error(fetch_arrow_chunk(res), "malformed JSON"),
     character()
   )
-  expect_true(dbHasCompleted(res))
+  expect_false(dbHasCompleted(res))
 })

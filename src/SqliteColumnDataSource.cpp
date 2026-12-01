@@ -373,9 +373,8 @@ bool SqliteColumnDataSource::parse_datetime_local(
     const std::string value =
       split_utc_offset(text, dttm.has_offset, dttm.offset_secs);
     bp::ptime parsed(bd::parse_delimited_time<bp::ptime>(value, ' '));
-    dttm.micros =
-      (parsed - bp::ptime(bg::date(1970, 1, 1), bp::seconds(0)))
-        .total_microseconds();
+    dttm.micros = (parsed - bp::ptime(bg::date(1970, 1, 1), bp::seconds(0)))
+                    .total_microseconds();
   } catch (...) {
     return false;
   }

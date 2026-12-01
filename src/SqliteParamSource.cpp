@@ -260,6 +260,42 @@ double half_float_to_double(uint16_t bits) {
   return (bits & 0x8000) != 0 ? -value : value;
 }
 
+// Whether the offsets of the value of `row` of `values`,
+// a utf8 or binary array or a dictionary of one,
+// are negative, decreasing or beyond the data,
+// which the full validation in next_array() checks for every value.
+// A null value has none; next_array() has checked the dictionary indices.
+bool offsets_outside_data(const struct ArrowArrayView* values, int64_t row) {
+  if (ArrowArrayViewIsNull(values, row)) {
+    return false;
+  }
+  if (values->dictionary != NULL) {
+    row = ArrowArrayViewGetIntUnsafe(values, row);
+    values = values->dictionary;
+    if (ArrowArrayViewIsNull(values, row)) {
+      return false;
+    }
+  }
+
+  const int64_t k = values->offset + row;
+  int64_t start, end;
+  switch (values->storage_type) {
+  case NANOARROW_TYPE_STRING:
+  case NANOARROW_TYPE_BINARY:
+    start = values->buffer_views[1].data.as_int32[k];
+    end = values->buffer_views[1].data.as_int32[k + 1];
+    break;
+  case NANOARROW_TYPE_LARGE_STRING:
+  case NANOARROW_TYPE_LARGE_BINARY:
+    start = values->buffer_views[1].data.as_int64[k];
+    end = values->buffer_views[1].data.as_int64[k + 1];
+    break;
+  default:
+    return false;
+  }
+  return start < 0 || end < start || end > values->buffer_views[2].size_bytes;
+}
+
 }  // namespace
 
 // The checks need only the schema, so that bind_arrow_stream() in R
@@ -386,7 +422,8 @@ bool SqliteArrowParamSource::next_array(sqlite3_stmt* stmt) {
   if (ArrowArrayViewSetArray(view.get(), array.get(), &error) == NANOARROW_OK) {
     check_dictionary_indexes(stmt);
     // The full validation also checks every offset of utf8 and binary arrays,
-    // which the default one checks only at the ends
+    // which the default one checks only at the ends.
+    // Its message names neither the parameter nor the row.
     if (ArrowArrayViewValidate(
           view.get(),
           NANOARROW_VALIDATION_LEVEL_FULL,
@@ -394,6 +431,7 @@ bool SqliteArrowParamSource::next_array(sqlite3_stmt* stmt) {
         ) == NANOARROW_OK) {
       return true;
     }
+    check_offsets(stmt);
   }
   throw SqliteError(
     std::string("Invalid Arrow parameters: ") + error.message,
@@ -441,6 +479,29 @@ void SqliteArrowParamSource::check_dictionary_indexes(
           std::to_string(n) + " values.",
         SQLITE_ERROR
       );
+    }
+  }
+}
+
+// After the full validation of the current array has failed,
+// fails for the first row with a utf8 or binary value whose offsets
+// point outside the data, naming its parameter and its row,
+// counted across the arrays of the stream.
+// Returns if no row binds such a value,
+// as for one under a null row of the struct array.
+void SqliteArrowParamSource::check_offsets(sqlite3_stmt* stmt) const {
+  for (int64_t r = 0; r < view->length; ++r) {
+    if (ArrowArrayViewIsNull(view.get(), r)) {
+      continue;
+    }
+    for (size_t k = 0; k < indexes.size(); ++k) {
+      if (offsets_outside_data(view->children[indexes[k]], view->offset + r)) {
+        throw SqliteError(
+          bind_error_prefix(stmt, static_cast<int>(k) + 1, sets + r) +
+            ": the offsets of its value point outside the data.",
+          SQLITE_ERROR
+        );
+      }
     }
   }
 }
@@ -525,6 +586,17 @@ void SqliteArrowParamSource::bind_parameter(
   case NANOARROW_TYPE_LARGE_STRING:
     {
       struct ArrowStringView text = ArrowArrayViewGetStringUnsafe(values, row);
+      // An empty value may have no data, which would bind NULL.
+      // Text beyond SQLite's length limit fails here, unread.
+      rc = sqlite3_bind_text64(
+        stmt,
+        pos,
+        text.size_bytes > 0 ? text.data : "",
+        static_cast<sqlite3_uint64>(text.size_bytes),
+        SQLITE_TRANSIENT,
+        SQLITE_UTF8
+      );
+      check_bind(stmt, pos, set, rc);
       // SQLite would store such text as it is,
       // and a NUL byte would end it when it is read
       const size_t size = static_cast<size_t>(text.size_bytes);
@@ -540,15 +612,6 @@ void SqliteArrowParamSource::bind_parameter(
           SQLITE_ERROR
         );
       }
-      // An empty value may have no data, which would bind NULL
-      rc = sqlite3_bind_text64(
-        stmt,
-        pos,
-        text.size_bytes > 0 ? text.data : "",
-        static_cast<sqlite3_uint64>(text.size_bytes),
-        SQLITE_TRANSIENT,
-        SQLITE_UTF8
-      );
       break;
     }
   case NANOARROW_TYPE_BINARY:

@@ -387,3 +387,56 @@ expect_bound_as_dbBind <- function(con, column, type = "") {
   )
   arrow_bound
 }
+
+# A struct array of the arrays in `...`, a column per argument, by name,
+# not validated, for columns that nanoarrow would refuse
+arrow_unvalidated_struct <- function(...) {
+  columns <- list(...)
+  schema <- nanoarrow::na_struct(
+    lapply(columns, nanoarrow::infer_nanoarrow_schema)
+  )
+  nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(schema),
+    list(length = columns[[1]]$length, children = columns),
+    validate = FALSE
+  )
+}
+
+# A stream of the struct arrays in `...`, not validated
+arrow_unvalidated_stream <- function(...) {
+  nanoarrow::basic_array_stream(list(...), validate = FALSE)
+}
+
+# An array of the utf8 or binary type `schema` with the offsets `offsets`
+# over the bytes `data`, without nulls and not validated:
+# 64-bit offsets for large utf8 and large binary, 32-bit ones otherwise
+arrow_offsets_array <- function(schema, offsets, data) {
+  size <- if (schema$format %in% c("U", "Z")) 8 else 4
+  nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(schema),
+    list(
+      length = length(offsets) - 1,
+      null_count = 0,
+      buffers = list(
+        NULL,
+        unlist(lapply(offsets, arrow_int_bytes, size)),
+        data
+      )
+    ),
+    validate = FALSE
+  )
+}
+
+# A dictionary array of the indices `indexes` of the integer type `index`,
+# of `size` bytes per value, over the array `values`, not validated
+arrow_dictionary_array <- function(indexes, values, index, size) {
+  schema <- nanoarrow::na_dictionary(
+    nanoarrow::infer_nanoarrow_schema(values),
+    index
+  )
+  nanoarrow::nanoarrow_array_modify(
+    arrow_int_array(indexes, schema, size),
+    list(dictionary = values),
+    validate = FALSE
+  )
+}

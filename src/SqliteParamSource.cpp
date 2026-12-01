@@ -44,61 +44,65 @@ bool SqliteListParamSource::bind_next_row(sqlite3_stmt* stmt) {
     return false;
   }
 
+  // Advances before binding, as the result did,
+  // so that a set that fails to bind isn't bound again by the next call
+  const R_xlen_t row = i++;
+
   sqlite3_reset(stmt);
   sqlite3_clear_bindings(stmt);
 
   for (R_xlen_t j = 0; j < params.size(); ++j) {
     // sqlite parameters are 1-indexed
-    bind_parameter(stmt, (int)j + 1, params[j]);
+    bind_parameter(stmt, (int)j + 1, row, params[j]);
   }
 
-  ++i;
   return true;
 }
 
 void SqliteListParamSource::bind_parameter(
   sqlite3_stmt* stmt,
   int pos,
+  R_xlen_t row,
   SEXP value_
 ) const {
   int rc = SQLITE_OK;
   if (TYPEOF(value_) == LGLSXP) {
-    int value = LOGICAL(value_)[i];
+    int value = LOGICAL(value_)[row];
     if (value == NA_LOGICAL) {
       rc = sqlite3_bind_null(stmt, pos);
     } else {
       rc = sqlite3_bind_int(stmt, pos, value);
     }
   } else if (TYPEOF(value_) == INT64SXP && Rf_inherits(value_, "integer64")) {
-    int64_t value = INTEGER64(value_)[i];
+    int64_t value = INTEGER64(value_)[row];
     if (value == NA_INTEGER64) {
       rc = sqlite3_bind_null(stmt, pos);
     } else {
       rc = sqlite3_bind_int64(stmt, pos, value);
     }
   } else if (TYPEOF(value_) == INTSXP) {
-    int value = INTEGER(value_)[i];
+    int value = INTEGER(value_)[row];
     if (value == NA_INTEGER) {
       rc = sqlite3_bind_null(stmt, pos);
     } else {
       rc = sqlite3_bind_int(stmt, pos, value);
     }
   } else if (TYPEOF(value_) == REALSXP) {
-    double value = REAL(value_)[i];
+    double value = REAL(value_)[row];
     if (value == NA_REAL) {
       rc = sqlite3_bind_null(stmt, pos);
     } else {
       rc = sqlite3_bind_double(stmt, pos, value);
     }
   } else if (TYPEOF(value_) == STRSXP) {
-    SEXP value = STRING_ELT(value_, i);
+    SEXP value = STRING_ELT(value_, row);
     if (value == NA_STRING) {
       rc = sqlite3_bind_null(stmt, pos);
     } else {
       rc = sqlite3_bind_text(stmt, pos, CHAR(value), -1, SQLITE_TRANSIENT);
     }
   } else if (TYPEOF(value_) == VECSXP) {
-    SEXP value = VECTOR_ELT(value_, i);
+    SEXP value = VECTOR_ELT(value_, row);
     if (TYPEOF(value) == NILSXP) {
       rc = sqlite3_bind_null(stmt, pos);
     } else if (TYPEOF(value) == RAWSXP) {
@@ -123,5 +127,5 @@ void SqliteListParamSource::bind_parameter(
     );
   }
 
-  check_bind(stmt, pos, i, rc);
+  check_bind(stmt, pos, row, rc);
 }

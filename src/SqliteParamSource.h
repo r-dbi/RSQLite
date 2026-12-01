@@ -26,6 +26,8 @@ public:
 public:
   // Resets the statement and binds the next set to it, and returns true,
   // or returns false once all sets are bound.
+  // Each call moves on to the next set, also if binding fails:
+  // a set that was refused isn't bound again.
   // A value that can't be bound throws a SqliteError:
   // with SQLite's result code for a value SQLite refuses,
   // such as one over its length limit,
@@ -54,7 +56,8 @@ public:
   virtual bool bind_next_row(sqlite3_stmt* stmt);
 
 private:
-  void bind_parameter(sqlite3_stmt* stmt, int pos, SEXP value_) const;
+  void bind_parameter(sqlite3_stmt* stmt, int pos, R_xlen_t row, SEXP value_)
+    const;
 };
 
 #endif  // RSQLITE_SQLITEPARAMSOURCE_H

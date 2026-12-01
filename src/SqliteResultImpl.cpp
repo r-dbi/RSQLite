@@ -394,6 +394,8 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
 // dropping the rows:
 // every parameter set runs, an error of any of them is raised,
 // and SQLite counts the changes, which it does when the statement finishes.
+// The loop takes the next set as any step does,
+// from the parameter source in step_done(), see bind_row().
 // A statement that only reads changes nothing,
 // and its rows are left to dbFetch() as before.
 void SqliteResultImpl::step() {

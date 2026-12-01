@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "RSQLite_types.h"
 #include "SqliteError.h"
+#include <memory>
 #include <stdexcept>
 
 // #include "DbResult.h"
@@ -23,33 +24,55 @@ void signal_sqlite_error(const std::string& message, int extended_code) {
   throw std::runtime_error(message);  // # nocov
 }
 
-// `is_statement` is TRUE for dbSendStatement(), see SqliteResultImpl::step()
+// Does what cpp11's finalizer of an external_pointer<DbResultPtr> does,
+// so that result_release() and the finalizer can both clear the pointer.
+static void result_finalize(SEXP p) {
+  DbResultPtr* ptr = static_cast<DbResultPtr*>(R_ExternalPtrAddr(p));
+  if (ptr == NULL) {
+    return;
+  }
+  R_ClearExternalPtr(p);
+  delete ptr;
+}
+
+// `is_statement` is TRUE for dbSendStatement(), see SqliteResultImpl::step().
+// The external pointer owns a shared pointer to the result,
+// as that of a connection owns one to the connection.
+// It is R's share of the result, dropped by dbClearResult() or the finalizer.
 [[cpp11::register]]
-cpp11::external_pointer<DbResult> result_create(
+cpp11::external_pointer<DbResultPtr> result_create(
   DbConnectionPtr* con,
   std::string sql,
   bool is_statement
 ) {
-  return with_sqlite_errors([&] {
+  return with_sqlite_errors([&]() -> SEXP {
     (*con)->check_connection();
-    DbResult* res =
-      SqliteResult::create_and_send_query(*con, sql, is_statement);
-    cpp11::external_pointer<DbResult> res_(res, true);
+    // Owned here until the finalizer is registered:
+    // if R fails to allocate the external pointer or the finalizer,
+    // the result, its statement and its share of the connection are freed.
+    std::unique_ptr<DbResultPtr> res(new DbResultPtr(
+      SqliteResult::create_and_send_query(*con, sql, is_statement)
+    ));
+    cpp11::external_pointer<DbResultPtr> res_(res.get(), false);
+    cpp11::safe[R_RegisterCFinalizerEx](res_, result_finalize, TRUE);
+    res.release();
     R_SetExternalPtrTag(res_, result_tag());
-    return res_;
+    // The SEXP itself, as cpp11's move constructor of an external_pointer
+    // would make a new one without the tag and the finalizer.
+    return static_cast<SEXP>(res_);
   });
 }
 
 [[cpp11::register]]
-void result_release(cpp11::external_pointer<DbResult> res) {
-  DbResult* ptr = res.get();
+void result_release(cpp11::external_pointer<DbResultPtr> res) {
+  DbResultPtr* ptr = res.get();
   // Already cleared, also without the tag, as with new("SQLiteResult")
   // or a result saved by an RSQLite that didn't tag its results
   if (ptr == NULL) {
     return;
   }
   check_result_tag(res);
-  if (ptr->busy()) {
+  if (*ptr && (*ptr)->busy()) {
     // Freeing it would pull the statement from under the running fetch.
     // A C++ exception, not cpp11::stop(), so that the cpp11 entry point
     // unwinds the C++ frames also with cpp11 < 0.4.6.
@@ -63,14 +86,14 @@ void result_release(cpp11::external_pointer<DbResult> res) {
 }
 
 [[cpp11::register]]
-bool result_valid(cpp11::external_pointer<DbResult> res_) {
-  DbResult* res = res_.get();
+bool result_valid(cpp11::external_pointer<DbResultPtr> res_) {
+  DbResultPtr* res = res_.get();
   // Expired, also without the tag, as in result_release()
   if (res == NULL) {
     return false;
   }
   check_result_tag(res_);
-  return res->is_active();
+  return *res && (*res)->is_active();
 }
 
 // The SQLite error of a fetch, with the rows that the fetch read before it,

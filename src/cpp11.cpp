@@ -5,6 +5,13 @@
 #include "cpp11/declarations.hpp"
 #include <R_ext/Visibility.h>
 
+// SqliteArrowStream.cpp
+cpp11::integers arrow_stream_error_codes();
+extern "C" SEXP _RSQLite_arrow_stream_error_codes() {
+  BEGIN_CPP11
+    return cpp11::as_sexp(arrow_stream_error_codes());
+  END_CPP11
+}
 // connection.cpp
 cpp11::external_pointer<DbConnectionPtr> connection_connect(const std::string& path, const bool allow_ext, const int flags, const std::string& vfs, bool with_alt_types, bool check_utf8);
 extern "C" SEXP _RSQLite_connection_connect(SEXP path, SEXP allow_ext, SEXP flags, SEXP vfs, SEXP with_alt_types, SEXP check_utf8) {
@@ -249,6 +256,7 @@ extern "C" SEXP _RSQLite_utf8_valid(SEXP x) {
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
+    {"_RSQLite_arrow_stream_error_codes",     (DL_FUNC) &_RSQLite_arrow_stream_error_codes,     0},
     {"_RSQLite_connection_connect",           (DL_FUNC) &_RSQLite_connection_connect,           6},
     {"_RSQLite_connection_copy_database",     (DL_FUNC) &_RSQLite_connection_copy_database,     2},
     {"_RSQLite_connection_import_file",       (DL_FUNC) &_RSQLite_connection_import_file,       6},

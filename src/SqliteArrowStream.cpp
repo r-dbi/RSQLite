@@ -530,17 +530,16 @@ cpp11::integers arrow_stream_error_codes() {
 // as arrow's scanner or Acero do, and returns its error code
 // with the message of get_last_error() on that thread, NA without an error
 [[cpp11::register]]
-cpp11::list result_arrow_stream_on_thread(
-  SEXP stream,
-  std::string callback
-) {
+cpp11::list result_arrow_stream_on_thread(SEXP stream, std::string callback) {
   if (TYPEOF(stream) != EXTPTRSXP ||
       !Rf_inherits(stream, "nanoarrow_array_stream")) {
     cpp11::stop("`stream` must be a nanoarrow_array_stream.");
   }
   if (callback != "get_schema" && callback != "get_next" &&
       callback != "release") {
-    cpp11::stop("`callback` must be \"get_schema\", \"get_next\" or \"release\".");
+    cpp11::stop(
+      "`callback` must be \"get_schema\", \"get_next\" or \"release\"."
+    );
   }
   struct ArrowArrayStream* p =
     static_cast<struct ArrowArrayStream*>(R_ExternalPtrAddr(stream));

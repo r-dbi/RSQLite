@@ -45,8 +45,9 @@ template <typename F>
 void run_guarded(bool& busy, F&& body) {
   if (busy) {
     throw std::runtime_error(
-      "Can't use a result while one of its fetches or binds is running, "
-      "as from a handler of a warning that it raised."
+      "Can't fetch from or bind to a result, or read its column info, "
+      "while one of its fetches or binds is running, "
+      "as from a warning or busy handler."
     );
   }
   busy = true;

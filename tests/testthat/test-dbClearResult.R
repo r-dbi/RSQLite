@@ -53,7 +53,7 @@ test_that("a handler can't clear a result while its fetch runs", {
 
   expect_match(
     out$error,
-    "Can't clear a result while one of its fetches or binds is running"
+    "Can't clear a result, or send a query on its connection, while one of its fetches or binds is running"
   )
   expect_true(out$valid)
 })
@@ -88,7 +88,7 @@ test_that("a handler can't clear a result and muffle the warning of its fetch", 
 
   expect_match(
     out$error,
-    "Can't clear a result while one of its fetches or binds is running"
+    "Can't clear a result, or send a query on its connection, while one of its fetches or binds is running"
   )
   expect_true(out$valid)
 })
@@ -123,7 +123,7 @@ test_that("a handler of `rlang::try_fetch()` can't clear a result while its fetc
 
   expect_match(
     out$error,
-    "Can't clear a result while one of its fetches or binds is running"
+    "Can't clear a result, or send a query on its connection, while one of its fetches or binds is running"
   )
   expect_true(out$valid)
 })
@@ -156,7 +156,7 @@ test_that("a handler can't clear a result while its column info is read", {
 
   expect_match(
     out$error,
-    "Can't clear a result while one of its fetches or binds is running"
+    "Can't clear a result, or send a query on its connection, while one of its fetches or binds is running"
   )
   expect_true(out$valid)
   # Reading the column info fetches no row
@@ -187,7 +187,7 @@ test_that("a handler can't clear a result that warns it is no query", {
 
   expect_match(
     out$error,
-    "Can't clear a result while one of its fetches or binds is running"
+    "Can't clear a result, or send a query on its connection, while one of its fetches or binds is running"
   )
   expect_true(out$valid)
 })
@@ -225,7 +225,7 @@ test_that("a busy handler can't clear the result whose bind waits for it", {
   expect_match(out$error, "locked")
   expect_match(
     out$cleared,
-    "Can't clear a result while one of its fetches or binds is running"
+    "Can't clear a result, or send a query on its connection, while one of its fetches or binds is running"
   )
   expect_true(out$valid)
   expect_equal(out$rows$x, 1)
@@ -268,13 +268,13 @@ test_that("a handler can't use a result while its fetch runs", {
   for (call in c("fetch", "bind", "info")) {
     expect_match(
       out$inner[[call]],
-      "Can't use a result while one of its fetches or binds is running",
+      "Can't fetch from or bind to a result, or read its column info, while one of its fetches or binds is running",
       info = call
     )
   }
   expect_match(
     out$inner$query,
-    "Can't clear a result while one of its fetches or binds is running"
+    "Can't clear a result, or send a query on its connection, while one of its fetches or binds is running"
   )
   # The fetch goes on unaffected
   expect_equal(

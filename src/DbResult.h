@@ -14,7 +14,8 @@ typedef boost::shared_ptr<DbConnection> DbConnectionPtr;
 
 class DbResult : boost::noncopyable {
   DbConnectionPtr pConn_;
-  // Set while a fetch or a bind runs, see run_guarded() in DbResult.cpp
+  // Set while a fetch, a bind or reading the column info runs,
+  // see run_guarded() in DbResult.cpp
   bool busy_;
 
 protected:

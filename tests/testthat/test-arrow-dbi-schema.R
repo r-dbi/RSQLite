@@ -279,6 +279,116 @@ test_that("a schema of a later fetch replaces the request, and must match the fi
   )
 })
 
+test_that("while a stream exists before the first chunk, a schema must request its types", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbWriteTable(con, "t", data.frame(a = 1:3, b = c("x", "y", "z")))
+
+  # A stream without a request: another one is refused, the stream reads on
+  res <- local_arrow_query(con, "SELECT * FROM t")
+  stream <- dbFetchArrow(res)
+  expect_snapshot(error = TRUE, {
+    dbFetchArrow(res, schema = nanoarrow::na_struct(list(b = nanoarrow::na_large_string())))
+  })
+  expect_identical(arrow_formats(stream$get_next()), c(a = "i", b = "u"))
+  expect_identical(arrow_formats(dbFetchArrowChunk(res)), c(a = "i", b = "u"))
+  expect_identical(dbColumnInfo(res)$type, c("integer", "character"))
+  stream$release()
+  dbClearResult(res)
+
+  # A stream with a request: another one is refused, the same passes
+  int8 <- nanoarrow::na_struct(list(a = nanoarrow::na_int8()))
+  res <- dbSendQueryArrow(con, "SELECT * FROM t WHERE a > ?", params = list(0))
+  withr::defer(if (dbIsValid(res)) dbClearResult(res))
+  stream <- dbFetchArrow(res, schema = int8)
+  expect_error(
+    dbFetchArrowChunk(res, schema = nanoarrow::na_struct(list(a = nanoarrow::na_int16()))),
+    "as for column 1 (`a`)",
+    fixed = TRUE,
+    class = "RSQLite_error_schema"
+  )
+  expect_error(
+    dbFetchArrowChunk(res, schema = nanoarrow::na_struct(list(b = nanoarrow::na_string()))),
+    "as for column 1 (`a`)",
+    fixed = TRUE,
+    class = "RSQLite_error_schema"
+  )
+  expect_identical(arrow_formats(stream$get_next()), c(a = "c", b = "u"))
+  expect_identical(arrow_formats(dbFetchArrowChunk(res, schema = int8)), c(a = "c", b = "u"))
+  stream$release()
+
+  # Once the stream is released, nothing fixed types of a new execution yet
+  dbBind(res, list(0))
+  expect_identical(
+    arrow_formats(dbFetchArrowChunk(res, schema = nanoarrow::na_struct(list(a = nanoarrow::na_int16())))),
+    c(a = "s", b = "u")
+  )
+})
+
+test_that("the result keeps the requested types, not the schema", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  schema <- nanoarrow::na_struct(list(a = nanoarrow::na_int8()))
+  res <- dbSendQueryArrow(con, "SELECT 1 AS a UNION ALL SELECT 2", schema = schema)
+  withr::defer(if (dbIsValid(res)) dbClearResult(res))
+  nanoarrow::nanoarrow_pointer_release(schema)
+  expect_identical(arrow_formats(dbFetchArrowChunk(res)), c(a = "c"))
+  dbClearResult(res)
+
+  schema <- nanoarrow::na_struct(list(a = nanoarrow::na_int8()))
+  res <- dbSendQueryArrow(con, "SELECT 1 AS a UNION ALL SELECT 2", schema = schema)
+  withr::defer(if (dbIsValid(res)) dbClearResult(res))
+  moved <- nanoarrow::nanoarrow_allocate_schema()
+  nanoarrow::nanoarrow_pointer_move(schema, moved)
+  nanoarrow::nanoarrow_pointer_release(moved)
+  stream <- dbFetchArrow(res)
+  expect_identical(schema_formats(stream$get_schema()), c(a = "c"))
+  stream$release()
+})
+
+test_that("dbReadTableArrow() requests types", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbWriteTable(con, "t", data.frame(a = 1:3, b = c("x", "y", "z")))
+  stream <- dbReadTableArrow(con, "t", schema = nanoarrow::na_struct(list(a = nanoarrow::na_int8())))
+  expect_identical(schema_formats(stream$get_schema()), c(a = "c", b = "u"))
+  expect_identical(as.data.frame(stream), data.frame(a = 1:3, b = c("x", "y", "z")))
+  stream <- dbReadTableArrow(con, Id(table = "t"))
+  expect_identical(schema_formats(stream$get_schema()), c(a = "i", b = "u"))
+  stream$release()
+})
+
+test_that("the read methods refuse arguments they don't use", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  dbWriteTable(con, "t", data.frame(a = 1))
+  res <- local_arrow_query(con, "SELECT 1 AS a")
+  expect_snapshot(error = TRUE, {
+    dbSendQueryArrow(con, "SELECT 1", schmea = NULL)
+    dbGetQueryArrow(con, "SELECT 1", schmea = NULL)
+    dbReadTableArrow(con, "t", schmea = NULL)
+    dbFetchArrow(res, schmea = NULL)
+    dbFetchArrowChunk(res, schmea = NULL)
+  })
+  dbClearResult(res)
+
+  # DBI documents `immediate`, which SQLite doesn't need
+  stream <- dbGetQueryArrow(con, "SELECT 1 AS a", immediate = TRUE)
+  expect_identical(as.data.frame(stream), data.frame(a = 1L))
+})
+
+test_that("a cleared result fails the same way with a schema", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- dbSendQueryArrow(con, "SELECT 1 AS a")
+  dbClearResult(res)
+  schema <- nanoarrow::na_struct(list(a = nanoarrow::na_int8()))
+  without <- tryCatch(dbFetchArrowChunk(res), error = identity)
+  with <- tryCatch(dbFetchArrowChunk(res, schema = schema), error = identity)
+  expect_identical(class(with), class(without))
+  expect_identical(conditionMessage(with), conditionMessage(without))
+})
+
 test_that("a schema that the result can't take fails before any row is read", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
@@ -299,6 +409,15 @@ test_that("a schema that the result can't take fails before any row is read", {
     dbSendQueryArrow(con, sql, params = list("{"), schema = nanoarrow::na_struct(list(b = nanoarrow::na_decimal128(10, 2))))
     dbGetQueryArrow(con, sql, params = list("{"), schema = nanoarrow::na_struct(list(z = int8)))
   })
+
+  expect_error(
+    dbSendQueryArrow(con, sql, params = list("{"), schema = nanoarrow::na_struct(list(z = int8))),
+    class = "RSQLite_error_schema"
+  )
+  expect_error(
+    dbSendQueryArrow(con, sql, params = list("{"), schema = nanoarrow::na_struct(list(a = nanoarrow::na_half_float()))),
+    class = "RSQLite_error_schema"
+  )
 
   # No result stays open
   expect_null(con@ref$result)

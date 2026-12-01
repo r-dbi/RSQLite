@@ -451,30 +451,51 @@ void SqliteResultImpl::claim_arrow_kind(const ARROW_INTEGERS integers) {
 // see SqliteArrowChunkSink.h: until a chunk is built,
 // also after a fetch that failed, a request can ask for other types.
 // The types of a later execution are decided anew, unless requested again.
+// With `streams`, a stream of the execution exists that reads with the
+// request `in_force` (NULL for none), which a first chunk of the stream
+// will take: until a chunk has fixed the types, `requested` must be the same,
+// so that the stream and the other fetches can't fix different types.
 // Fails before the fetch claims the result:
 // a refused request leaves the result as it was.
 void SqliteResultImpl::check_arrow_request(
-  const std::vector<ArrowColumnType>* requested
+  const std::vector<ArrowColumnType>* requested,
+  const std::vector<ArrowColumnType>* in_force,
+  const bool streams
 ) const {
   if (requested == NULL) {
     return;
   }
   if (requested->size() != cache.ncols_) {
     const std::string columns = requested->size() == 1 ? " column" : " columns";
-    throw std::runtime_error(
+    throw ArrowRequestError(
       "The requested Arrow schema has " + std::to_string(requested->size()) +
       columns + ", the result has " + std::to_string(cache.ncols_) + "."
     );
   }
-  if (arrow_kinds_.empty()) {
+  if (!arrow_kinds_.empty()) {
+    for (size_t j = 0; j < cache.ncols_; ++j) {
+      const ArrowColumnType& type = (*requested)[j];
+      if (type.kind != AK_UNDECIDED && type != arrow_kinds_[j]) {
+        throw ArrowRequestError(
+          "Can't request other Arrow types than those that the first chunk "
+          "of this execution has fixed, as for column " +
+          std::to_string(j + 1) + " (`" + cache.names_[j] + "`)."
+        );
+      }
+    }
+    return;
+  }
+  if (!streams) {
     return;
   }
   for (size_t j = 0; j < cache.ncols_; ++j) {
-    const ArrowColumnType& type = (*requested)[j];
-    if (type.kind != AK_UNDECIDED && type != arrow_kinds_[j]) {
-      throw std::runtime_error(
-        "Can't request other Arrow types than those that the first chunk "
-        "of this execution has fixed, as for column " +
+    const ArrowColumnType before = in_force != NULL && j < in_force->size()
+                                     ? (*in_force)[j]
+                                     : ArrowColumnType();
+    if ((*requested)[j] != before) {
+      throw ArrowRequestError(
+        "Can't request other Arrow types than those of a stream of this "
+        "execution, as for column " +
         std::to_string(j + 1) + " (`" + cache.names_[j] + "`)."
       );
     }

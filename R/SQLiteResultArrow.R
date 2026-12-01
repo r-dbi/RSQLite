@@ -46,7 +46,7 @@ NULL
 #' as [DBI::dbFetch()] warns about the values it converts.
 #'
 #' @section Requested types:
-#' The `schema` argument of `dbSendQueryArrow()` and `dbGetQueryArrow()`
+#' The `schema` argument of `dbSendQueryArrow()`, `dbGetQueryArrow()` and `dbReadTableArrow()`
 #' requests the Arrow types of the columns instead of the types that the first chunk infers.
 #' It takes a `nanoarrow_schema` of a struct type,
 #' or any object that [nanoarrow::as_nanoarrow_schema()] converts to one,
@@ -54,7 +54,8 @@ NULL
 #' Fields with names request the types of the columns of these names, in any order,
 #' and the other columns keep the types that the first chunk infers.
 #' Fields that all have empty names, such as those of `nanoarrow::na_struct(list(nanoarrow::na_int8()))`,
-#' request the types of all columns by position, one field for each column.
+#' request the types of all columns by position, one field for each column;
+#' a column without a name, as of `SELECT 1 AS ""`, can only be requested by position.
 #' A schema fails with an error if some fields have names and others don't,
 #' if two fields have the same name,
 #' if a field names a column that the result doesn't have or has more than once,
@@ -84,16 +85,23 @@ NULL
 #' large_utf8 and large_binary have no byte limit per chunk.
 #' Other types, such as half float, decimals, dictionaries, nested and extension types, fail with an error.
 #'
-#' These checks run before any row is read:
+#' These checks run before any row is read,
+#' and their errors have the class `RSQLite_error_schema` and the call of the method:
 #' `dbSendQueryArrow()` and `dbGetQueryArrow()` leave no open result when they fail.
-#' The requested types hold for every fetch of the result,
+#' The result keeps the requested types, not the schema, which can be released.
+#' They hold for every fetch of the result,
 #' also for a new execution after [DBI::dbBind()],
 #' and [DBI::dbColumnInfo()] returns the R types that nanoarrow converts them to.
+#' Fields with names are matched to the positions of the columns when the types are requested,
+#' so a later execution of a statement that SQLite prepares again after a change of the database schema
+#' takes the types by these positions.
 #' `dbFetchArrow()` and `dbFetchArrowChunk()` take a `schema` too,
 #' which replaces the requested types for this and the later fetches of the result.
 #' Once the first chunk of an execution has fixed the types,
-#' it must request these types for the columns it names;
-#' a refused schema leaves the result and its requested types as they were.
+#' it must request these types for the columns it names.
+#' While a stream of the execution exists before that,
+#' it must request the types that the stream reads with, for every column.
+#' A refused schema leaves the result and its requested types as they were.
 #'
 #' @section Chunks and streams:
 #' `dbFetchArrowChunk()` returns the next chunk of at most 65536 rows
@@ -232,6 +240,7 @@ NULL
 #'
 #' @param conn An [SQLiteConnection-class] object.
 #' @param name The name of the table, passed on to [DBI::dbQuoteIdentifier()].
+#'   `dbReadTableArrow()` reads all rows and columns of the table as `dbGetQueryArrow()` does.
 #' @param value For `dbAppendTableArrow()` and `dbWriteTableArrow()`,
 #'   a `nanoarrow_array_stream` of struct arrays or an object that nanoarrow converts to one,
 #'   such as a data frame;
@@ -244,22 +253,24 @@ NULL
 #'   parameters for the placeholders of `statement`, or `NULL`, see the "Parameters" section;
 #'   for `dbBindArrow()`, a `nanoarrow_array_stream` or an object that nanoarrow converts to one.
 #' @param res,dbObj,object An SQLiteResultArrow object, or an [SQLiteResult-class] object for `dbBindArrow()`.
-#' @param schema For `dbSendQueryArrow()`, `dbGetQueryArrow()`, `dbFetchArrow()` and `dbFetchArrowChunk()`,
+#' @param schema For `dbSendQueryArrow()`, `dbGetQueryArrow()`, `dbReadTableArrow()`, `dbFetchArrow()` and `dbFetchArrowChunk()`,
 #'   the Arrow types to request for the columns of the result,
 #'   as a `nanoarrow_schema` of a struct type or an object that nanoarrow converts to one,
 #'   or `NULL` to request none, see the "Requested types" section.
-#' @param ... Not used; the methods that write tables refuse arguments here.
+#' @param immediate For `dbSendQueryArrow()` and `dbGetQueryArrow()`, ignored:
+#'   SQLite runs every query through a prepared statement, as for [DBI::dbSendQuery()].
+#' @param ... Not used; the methods that read or write tables, send queries or fetch refuse arguments here.
 #'
 #' @seealso
 #' The corresponding generic functions
 #' [DBI::dbSendQueryArrow()], [DBI::dbFetchArrow()], [DBI::dbFetchArrowChunk()],
-#' [DBI::dbGetQueryArrow()], [DBI::dbBindArrow()],
+#' [DBI::dbGetQueryArrow()], [DBI::dbReadTableArrow()], [DBI::dbBindArrow()],
 #' [DBI::dbCreateTableArrow()], [DBI::dbAppendTableArrow()], and [DBI::dbWriteTableArrow()].
 #'
 #' @return
 #' `dbSendQueryArrow()` returns an object of class SQLiteResultArrow.
 #' `dbFetchArrowChunk()` returns a `nanoarrow_array`.
-#' `dbFetchArrow()` and `dbGetQueryArrow()` return a `nanoarrow_array_stream`.
+#' `dbFetchArrow()`, `dbGetQueryArrow()` and `dbReadTableArrow()` return a `nanoarrow_array_stream`.
 #' `dbBindArrow()` returns the result object, invisibly.
 #' `dbCreateTableArrow()` and `dbWriteTableArrow()` return `TRUE`, invisibly.
 #' `dbAppendTableArrow()` returns the number of rows inserted.

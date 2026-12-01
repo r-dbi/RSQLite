@@ -3,8 +3,17 @@ NULL
 
 #' @rdname SQLiteResultArrow-class
 #' @usage NULL
-dbGetQueryArrow_SQLiteConnection <- function(conn, statement, params = NULL, schema = NULL, ...) {
-  res <- dbSendQueryArrow(conn, statement, params = params, schema = schema, ...)
+dbGetQueryArrow_SQLiteConnection <- function(conn, statement, params = NULL, schema = NULL, ..., immediate = NULL) {
+  call <- dbi_call(environment())
+  rlang::check_dots_empty(call = call)
+  # The errors about `schema` name the call of the user
+  res <- withCallingHandlers(
+    dbSendQueryArrow(conn, statement, params = params, schema = schema),
+    RSQLite_error_schema = function(cnd) {
+      cnd$call <- call
+      stop(cnd)
+    }
+  )
   on.exit(dbClearResult(res), add = TRUE)
   stream <- dbFetchArrow(res)
   # Not cleared, which would end the stream before it is read:

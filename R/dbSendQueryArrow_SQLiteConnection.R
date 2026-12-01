@@ -3,8 +3,9 @@ NULL
 
 #' @rdname SQLiteResultArrow-class
 #' @usage NULL
-dbSendQueryArrow_SQLiteConnection <- function(conn, statement, params = NULL, schema = NULL, ...) {
+dbSendQueryArrow_SQLiteConnection <- function(conn, statement, params = NULL, schema = NULL, ..., immediate = NULL) {
   call <- dbi_call(environment())
+  rlang::check_dots_empty(call = call)
   res <- send_query(conn, statement, NULL, is_statement = FALSE, call = call)
   on.exit(dbClearResult(res), add = TRUE)
   out <- new("SQLiteResultArrow", result = res, request = new.env(parent = emptyenv()))

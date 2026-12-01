@@ -11,6 +11,52 @@
       Error in `dbFetchArrow()`:
       ! Can't request other Arrow types than those that the first chunk of this execution has fixed, as for column 2 (`y`).
 
+# while a stream exists before the first chunk, a schema must request its types
+
+    Code
+      dbFetchArrow(res, schema = nanoarrow::na_struct(list(b = nanoarrow::na_large_string())))
+    Condition
+      Error in `dbFetchArrow()`:
+      ! Can't request other Arrow types than those of a stream of this execution, as for column 2 (`b`).
+
+# the read methods refuse arguments they don't use
+
+    Code
+      dbSendQueryArrow(con, "SELECT 1", schmea = NULL)
+    Condition
+      Error in `dbSendQueryArrow()`:
+      ! `...` must be empty.
+      x Problematic argument:
+      * schmea = NULL
+    Code
+      dbGetQueryArrow(con, "SELECT 1", schmea = NULL)
+    Condition
+      Error in `dbGetQueryArrow()`:
+      ! `...` must be empty.
+      x Problematic argument:
+      * schmea = NULL
+    Code
+      dbReadTableArrow(con, "t", schmea = NULL)
+    Condition
+      Error in `dbReadTableArrow()`:
+      ! `...` must be empty.
+      x Problematic argument:
+      * schmea = NULL
+    Code
+      dbFetchArrow(res, schmea = NULL)
+    Condition
+      Error in `dbFetchArrow()`:
+      ! `...` must be empty.
+      x Problematic argument:
+      * schmea = NULL
+    Code
+      dbFetchArrowChunk(res, schmea = NULL)
+    Condition
+      Error in `dbFetchArrowChunk()`:
+      ! `...` must be empty.
+      x Problematic argument:
+      * schmea = NULL
+
 # a schema that the result can't take fails before any row is read
 
     Code
@@ -75,7 +121,7 @@
       dbGetQueryArrow(con, sql, params = list("{"), schema = nanoarrow::na_struct(
         list(z = int8)))
     Condition
-      Error in `dbSendQueryArrow()`:
+      Error in `dbGetQueryArrow()`:
       ! `schema` names a column that the result doesn't have: `z`.
       i The result has the columns `a`, `b`, `b2`.
 

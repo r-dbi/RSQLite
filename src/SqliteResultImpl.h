@@ -212,7 +212,11 @@ public:
   void claim_arrow_kind(ARROW_INTEGERS integers);
   // Fails for a request of types that don't fit the result,
   // without claiming it, see the definition
-  void check_arrow_request(const std::vector<ArrowColumnType>* requested) const;
+  void check_arrow_request(
+    const std::vector<ArrowColumnType>* requested,
+    const std::vector<ArrowColumnType>* in_force = NULL,
+    bool streams = false
+  ) const;
   // Reads rows into `sink` until it has enough or the result is complete,
   // see SqliteRowSink.h.
   // For the tests only, see result_fetch_declining()

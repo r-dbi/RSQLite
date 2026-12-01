@@ -104,8 +104,8 @@ result_create_arrow_stream <- function(res, n, schema_xptr) {
   .Call(`_RSQLite_result_create_arrow_stream`, res, n, schema_xptr)
 }
 
-result_check_arrow_request <- function(res, requested) {
-  invisible(.Call(`_RSQLite_result_check_arrow_request`, res, requested))
+result_check_arrow_request <- function(res, requested, in_force) {
+  .Call(`_RSQLite_result_check_arrow_request`, res, requested, in_force)
 }
 
 result_bind <- function(res, params) {

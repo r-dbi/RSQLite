@@ -5,7 +5,8 @@
 %   R/dbCreateTableArrow_SQLiteConnection.R,
 %   R/dbFetchArrowChunk_SQLiteResultArrow.R,
 %   R/dbFetchArrow_SQLiteResultArrow.R, R/dbGetQueryArrow_SQLiteConnection.R,
-%   R/dbIsValid_SQLiteResultArrow.R, R/dbSendQueryArrow_SQLiteConnection.R,
+%   R/dbIsValid_SQLiteResultArrow.R, R/dbReadTableArrow_SQLiteConnection.R,
+%   R/dbSendQueryArrow_SQLiteConnection.R,
 %   R/dbWriteTableArrow_SQLiteConnection.R, R/show_SQLiteResultArrow.R
 \docType{class}
 \name{SQLiteResultArrow-class}
@@ -28,6 +29,8 @@
 \alias{dbGetQueryArrow,SQLiteConnection-method}
 \alias{dbIsValid_SQLiteResultArrow}
 \alias{dbIsValid,SQLiteResultArrow-method}
+\alias{dbReadTableArrow_SQLiteConnection}
+\alias{dbReadTableArrow,SQLiteConnection-method}
 \alias{dbSendQueryArrow_SQLiteConnection}
 \alias{dbSendQueryArrow,SQLiteConnection-method}
 \alias{dbWriteTableArrow_SQLiteConnection}
@@ -50,11 +53,27 @@
 
 \S4method{dbFetchArrow}{SQLiteResultArrow}(res, schema = NULL, ...)
 
-\S4method{dbGetQueryArrow}{SQLiteConnection}(conn, statement, params = NULL, schema = NULL, ...)
+\S4method{dbGetQueryArrow}{SQLiteConnection}(
+  conn,
+  statement,
+  params = NULL,
+  schema = NULL,
+  ...,
+  immediate = NULL
+)
 
 \S4method{dbIsValid}{SQLiteResultArrow}(dbObj, ...)
 
-\S4method{dbSendQueryArrow}{SQLiteConnection}(conn, statement, params = NULL, schema = NULL, ...)
+\S4method{dbReadTableArrow}{SQLiteConnection}(conn, name, ..., schema = NULL)
+
+\S4method{dbSendQueryArrow}{SQLiteConnection}(
+  conn,
+  statement,
+  params = NULL,
+  schema = NULL,
+  ...,
+  immediate = NULL
+)
 
 \S4method{dbWriteTableArrow}{SQLiteConnection}(
   conn,
@@ -71,14 +90,15 @@
 \arguments{
 \item{conn}{An \link[=SQLiteConnection-class]{SQLiteConnection} object.}
 
-\item{name}{The name of the table, passed on to \code{\link[DBI:dbQuoteIdentifier]{DBI::dbQuoteIdentifier()}}.}
+\item{name}{The name of the table, passed on to \code{\link[DBI:dbQuoteIdentifier]{DBI::dbQuoteIdentifier()}}.
+\code{dbReadTableArrow()} reads all rows and columns of the table as \code{dbGetQueryArrow()} does.}
 
 \item{value}{For \code{dbAppendTableArrow()} and \code{dbWriteTableArrow()},
 a \code{nanoarrow_array_stream} of struct arrays or an object that nanoarrow converts to one,
 such as a data frame;
 for \code{dbCreateTableArrow()}, also a \code{nanoarrow_schema}.}
 
-\item{...}{Not used; the methods that write tables refuse arguments here.}
+\item{...}{Not used; the methods that read or write tables, send queries or fetch refuse arguments here.}
 
 \item{res, dbObj, object}{An SQLiteResultArrow object, or an \link[=SQLiteResult-class]{SQLiteResult} object for \code{dbBindArrow()}.}
 
@@ -86,12 +106,15 @@ for \code{dbCreateTableArrow()}, also a \code{nanoarrow_schema}.}
 parameters for the placeholders of \code{statement}, or \code{NULL}, see the "Parameters" section;
 for \code{dbBindArrow()}, a \code{nanoarrow_array_stream} or an object that nanoarrow converts to one.}
 
-\item{schema}{For \code{dbSendQueryArrow()}, \code{dbGetQueryArrow()}, \code{dbFetchArrow()} and \code{dbFetchArrowChunk()},
+\item{schema}{For \code{dbSendQueryArrow()}, \code{dbGetQueryArrow()}, \code{dbReadTableArrow()}, \code{dbFetchArrow()} and \code{dbFetchArrowChunk()},
 the Arrow types to request for the columns of the result,
 as a \code{nanoarrow_schema} of a struct type or an object that nanoarrow converts to one,
 or \code{NULL} to request none, see the "Requested types" section.}
 
 \item{statement}{A character string containing SQL.}
+
+\item{immediate}{For \code{dbSendQueryArrow()} and \code{dbGetQueryArrow()}, ignored:
+SQLite runs every query through a prepared statement, as for \code{\link[DBI:dbSendQuery]{DBI::dbSendQuery()}}.}
 
 \item{append, overwrite, temporary}{For \code{dbWriteTableArrow()},
 whether to append to an existing table, to overwrite it, and whether a new table is temporary,
@@ -100,7 +123,7 @@ as for \code{\link[DBI:dbWriteTable]{DBI::dbWriteTable()}}; \code{temporary} als
 \value{
 \code{dbSendQueryArrow()} returns an object of class SQLiteResultArrow.
 \code{dbFetchArrowChunk()} returns a \code{nanoarrow_array}.
-\code{dbFetchArrow()} and \code{dbGetQueryArrow()} return a \code{nanoarrow_array_stream}.
+\code{dbFetchArrow()}, \code{dbGetQueryArrow()} and \code{dbReadTableArrow()} return a \code{nanoarrow_array_stream}.
 \code{dbBindArrow()} returns the result object, invisibly.
 \code{dbCreateTableArrow()} and \code{dbWriteTableArrow()} return \code{TRUE}, invisibly.
 \code{dbAppendTableArrow()} returns the number of rows inserted.
@@ -154,7 +177,7 @@ as \code{\link[DBI:dbFetch]{DBI::dbFetch()}} warns about the values it converts.
 
 \section{Requested types}{
 
-The \code{schema} argument of \code{dbSendQueryArrow()} and \code{dbGetQueryArrow()}
+The \code{schema} argument of \code{dbSendQueryArrow()}, \code{dbGetQueryArrow()} and \code{dbReadTableArrow()}
 requests the Arrow types of the columns instead of the types that the first chunk infers.
 It takes a \code{nanoarrow_schema} of a struct type,
 or any object that \code{\link[nanoarrow:as_nanoarrow_schema]{nanoarrow::as_nanoarrow_schema()}} converts to one,
@@ -162,7 +185,8 @@ such as a schema of the \pkg{arrow} package.
 Fields with names request the types of the columns of these names, in any order,
 and the other columns keep the types that the first chunk infers.
 Fields that all have empty names, such as those of \code{nanoarrow::na_struct(list(nanoarrow::na_int8()))},
-request the types of all columns by position, one field for each column.
+request the types of all columns by position, one field for each column;
+a column without a name, as of \verb{SELECT 1 AS ""}, can only be requested by position.
 A schema fails with an error if some fields have names and others don't,
 if two fields have the same name,
 if a field names a column that the result doesn't have or has more than once,
@@ -192,16 +216,23 @@ text without an offset is read as UTC, and text with one is shifted to UTC.
 large_utf8 and large_binary have no byte limit per chunk.
 Other types, such as half float, decimals, dictionaries, nested and extension types, fail with an error.
 
-These checks run before any row is read:
+These checks run before any row is read,
+and their errors have the class \code{RSQLite_error_schema} and the call of the method:
 \code{dbSendQueryArrow()} and \code{dbGetQueryArrow()} leave no open result when they fail.
-The requested types hold for every fetch of the result,
+The result keeps the requested types, not the schema, which can be released.
+They hold for every fetch of the result,
 also for a new execution after \code{\link[DBI:dbBind]{DBI::dbBind()}},
 and \code{\link[DBI:dbColumnInfo]{DBI::dbColumnInfo()}} returns the R types that nanoarrow converts them to.
+Fields with names are matched to the positions of the columns when the types are requested,
+so a later execution of a statement that SQLite prepares again after a change of the database schema
+takes the types by these positions.
 \code{dbFetchArrow()} and \code{dbFetchArrowChunk()} take a \code{schema} too,
 which replaces the requested types for this and the later fetches of the result.
 Once the first chunk of an execution has fixed the types,
-it must request these types for the columns it names;
-a refused schema leaves the result and its requested types as they were.
+it must request these types for the columns it names.
+While a stream of the execution exists before that,
+it must request the types that the stream reads with, for every column.
+A refused schema leaves the result and its requested types as they were.
 }
 
 \section{Chunks and streams}{
@@ -380,6 +411,6 @@ dbDisconnect(con)
 \seealso{
 The corresponding generic functions
 \code{\link[DBI:dbSendQueryArrow]{DBI::dbSendQueryArrow()}}, \code{\link[DBI:dbFetchArrow]{DBI::dbFetchArrow()}}, \code{\link[DBI:dbFetchArrowChunk]{DBI::dbFetchArrowChunk()}},
-\code{\link[DBI:dbGetQueryArrow]{DBI::dbGetQueryArrow()}}, \code{\link[DBI:dbBindArrow]{DBI::dbBindArrow()}},
+\code{\link[DBI:dbGetQueryArrow]{DBI::dbGetQueryArrow()}}, \code{\link[DBI:dbReadTableArrow]{DBI::dbReadTableArrow()}}, \code{\link[DBI:dbBindArrow]{DBI::dbBindArrow()}},
 \code{\link[DBI:dbCreateTableArrow]{DBI::dbCreateTableArrow()}}, \code{\link[DBI:dbAppendTableArrow]{DBI::dbAppendTableArrow()}}, and \code{\link[DBI:dbWriteTableArrow]{DBI::dbWriteTableArrow()}}.
 }

@@ -196,11 +196,10 @@ extern "C" SEXP _RSQLite_result_create_arrow_stream(SEXP res, SEXP n, SEXP schem
   END_CPP11
 }
 // result.cpp
-void result_check_arrow_request(DbResult* res, SEXP requested);
-extern "C" SEXP _RSQLite_result_check_arrow_request(SEXP res, SEXP requested) {
+SEXP result_check_arrow_request(DbResult* res, SEXP requested, SEXP in_force);
+extern "C" SEXP _RSQLite_result_check_arrow_request(SEXP res, SEXP requested, SEXP in_force) {
   BEGIN_CPP11
-    result_check_arrow_request(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res), cpp11::as_cpp<cpp11::decay_t<SEXP>>(requested));
-    return R_NilValue;
+    return cpp11::as_sexp(result_check_arrow_request(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res), cpp11::as_cpp<cpp11::decay_t<SEXP>>(requested), cpp11::as_cpp<cpp11::decay_t<SEXP>>(in_force)));
   END_CPP11
 }
 // result.cpp
@@ -410,7 +409,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_result_bind",                       (DL_FUNC) &_RSQLite_result_bind,                       2},
     {"_RSQLite_result_bind_arrow_stream",          (DL_FUNC) &_RSQLite_result_bind_arrow_stream,          3},
     {"_RSQLite_result_check_arrow_params",         (DL_FUNC) &_RSQLite_result_check_arrow_params,         3},
-    {"_RSQLite_result_check_arrow_request",        (DL_FUNC) &_RSQLite_result_check_arrow_request,        2},
+    {"_RSQLite_result_check_arrow_request",        (DL_FUNC) &_RSQLite_result_check_arrow_request,        3},
     {"_RSQLite_result_claim_arrow",                (DL_FUNC) &_RSQLite_result_claim_arrow,                2},
     {"_RSQLite_result_column_info",                (DL_FUNC) &_RSQLite_result_column_info,                1},
     {"_RSQLite_result_column_names",               (DL_FUNC) &_RSQLite_result_column_names,               1},

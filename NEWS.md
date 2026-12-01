@@ -11,7 +11,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 
 - `dbClearResult()` called from a calling handler of a warning that `dbFetch()` or `dbColumnInfo()` raises, or from a busy handler,
   fails for the result whose fetch or bind is running, instead of freeing its statement under the running code and crashing R.
-  A fetch, a bind or `dbColumnInfo()` of that result from such a handler fails too, and so does a new query on its connection.
+  A fetch, a bind or `dbColumnInfo()` of that result from such a handler fails too, and so does a new query on its connection (#934).
 
 
 # RSQLite 3.54.1 (2026-11-28)

@@ -20,17 +20,29 @@ test_that("dbFetch() raises out of memory for a text value it cannot convert", {
   }
 })
 
-test_that("dbFetch() raises out of memory for a date it cannot convert", {
+test_that("dbFetch() raises out of memory for a date or time it cannot convert", {
   skip_on_cran()
 
   con <- local_utf16_large_text_con(extended_types = TRUE)
-  local_sqlite_heap_limit(16e6)
+  dbExecute(con, "CREATE TABLE u (id INTEGER, tm TIME, dttm DATETIME)")
+  dbExecute(con, "INSERT INTO u SELECT id, d, d FROM t")
 
-  expect_error(
-    dbGetQuery(con, "SELECT id, d FROM t"),
-    "Cannot read column 2: out of memory",
-    fixed = TRUE
-  )
+  for (sql in c(
+    "SELECT id, d FROM t",
+    "SELECT id, tm FROM u",
+    "SELECT id, dttm FROM u"
+  )) {
+    local({
+      local_sqlite_heap_limit(16e6)
+
+      expect_error(
+        dbGetQuery(con, sql),
+        "Cannot read column 2: out of memory",
+        fixed = TRUE,
+        info = sql
+      )
+    })
+  }
 })
 
 test_that("a fetch that runs out of memory completes the result", {

@@ -346,9 +346,6 @@ double SqliteColumnDataSource::fetch_time() const {
 bool SqliteColumnDataSource::parse_date(const char* text, int64_t& days) {
   namespace bg = boost::gregorian;
 
-  if (text == NULL) {
-    return false;
-  }
   try {
     bg::date parsed(bg::from_simple_string(text));
     days = (parsed - bg::date(1970, 1, 1)).days();
@@ -366,9 +363,6 @@ bool SqliteColumnDataSource::parse_datetime_local(
   namespace bg = boost::gregorian;
   namespace bd = boost::date_time;
 
-  if (text == NULL) {
-    return false;
-  }
   try {
     const std::string value =
       split_utc_offset(text, dttm.has_offset, dttm.offset_secs);
@@ -384,9 +378,6 @@ bool SqliteColumnDataSource::parse_datetime_local(
 bool SqliteColumnDataSource::parse_time(const char* text, ParsedTime& tm) {
   namespace bp = boost::posix_time;
 
-  if (text == NULL) {
-    return false;
-  }
   try {
     const std::string value =
       split_utc_offset(text, tm.has_offset, tm.offset_secs);

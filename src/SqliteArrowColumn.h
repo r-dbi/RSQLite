@@ -41,6 +41,8 @@
 // that isn't valid UTF-8 or holds a NUL byte is NULL,
 // as dbFetch() reads it with dbConnect(check_utf8 = TRUE);
 // a binary column keeps such bytes.
+// A utf8 column checks this also on a connection with check_utf8 = FALSE,
+// where dbFetch() keeps such bytes.
 // In a UTF-16 database, SQLite converts text to UTF-8, and a lone surrogate
 // at the end of the text gives bytes that aren't valid UTF-8.
 //
@@ -71,9 +73,6 @@
 // also on the last row of a chunk, whose error the next step would only keep,
 // and so do utf8 or binary values of one chunk that exceed the 2^31 - 1 bytes
 // that the 32-bit offsets of these arrays can address.
-// SQLite tells only by the error code of the connection that reading a blob
-// as a real ran out of memory; when an earlier call on the connection left
-// that code, the next step fails instead.
 class SqliteArrowColumn {
   sqlite3_stmt* stmt;
   int j;

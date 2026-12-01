@@ -333,28 +333,18 @@ const char* SqliteArrowColumn::value_text() const {
 
 // The current value as SQLite reads it into a real, as for CAST(x AS REAL).
 // sqlite3_column_double() reads text and blobs from a copy
-// unless they are UTF-8 text with a terminating NUL,
-// and gives 0 if that copy runs out of memory.
+// unless they are UTF-8 text with a terminating NUL:
+// UTF-16 text takes about half its bytes there, and isn't converted to UTF-8,
+// and a zeroblob() isn't expanded.
+// It gives 0 if that copy runs out of memory,
+// and only the error code of the connection tells,
+// as for check_out_of_memory() in the data-frame path.
+// Every step resets that code, and every earlier failure on this row
+// stops the chunk, so the code can't be left from an earlier call.
 double SqliteArrowColumn::value_real(const int column_type) const {
-  if (column_type == SQLITE_TEXT) {
-    // Reading the text as UTF-8 first tells a failed conversion
-    // by its NULL pointer, and leaves sqlite3_column_double() no copy to make
-    value_text();
-    return sqlite3_column_double(stmt, j);
-  }
-  if (column_type != SQLITE_BLOB) {
-    return sqlite3_column_double(stmt, j);
-  }
-
-  // A blob isn't read as text, which would expand a zeroblob()
-  // that SQLite reads as 0 without it.
-  // Only the error code of the connection tells that the copy ran out
-  // of memory, as for check_out_of_memory() in the data-frame path;
-  // a code left from an earlier call hides that, and the next step fails.
-  sqlite3* conn = sqlite3_db_handle(stmt);
-  const bool failed_before = (sqlite3_errcode(conn) == SQLITE_NOMEM);
   const double real = sqlite3_column_double(stmt, j);
-  if (!failed_before && sqlite3_errcode(conn) == SQLITE_NOMEM) {
+  if ((column_type == SQLITE_TEXT || column_type == SQLITE_BLOB) &&
+      sqlite3_errcode(sqlite3_db_handle(stmt)) == SQLITE_NOMEM) {
     stop_out_of_memory();
   }
   return real;

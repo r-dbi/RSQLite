@@ -316,6 +316,28 @@ test_that("a UTF-16 database gives text as UTF-8 and blobs as their bytes", {
     expect_identical(values$r, c(1.5, cast), info = encoding)
     expect_identical(values$rb, c(1.5, cast), info = encoding)
     dbClearResult(res)
+
+    # A NUL character, a character beyond ASCII or a lone surrogate
+    # ends the leading real, as for CAST()
+    surrogate <- c(
+      `UTF-16le` = "x'31002e00350000d83900'",
+      `UTF-16be` = "x'0031002e0035d8000039'"
+    )
+    dbExecute(con, "CREATE TABLE w (id INTEGER PRIMARY KEY, v TEXT)")
+    dbExecute(con, paste0(
+      "INSERT INTO w (v) VALUES ('2.5' || char(0) || '9'), ('7.5\u00e99'), ",
+      "('\u00e91'), ('3.25\u65e5'), (CAST(", surrogate[[encoding]], " AS TEXT))"
+    ))
+    cast <- dbGetQuery(con, "SELECT CAST(v AS REAL) AS r FROM w ORDER BY id")$r
+    expect_identical(cast, c(2.5, 7.5, 0, 3.25, 1.5), info = encoding)
+    res <- local_arrow_result(con, paste(
+      "SELECT 0 AS id, 1.5 AS r, 1.5 AS rb UNION ALL",
+      "SELECT id, v, CAST(v AS BLOB) FROM w ORDER BY id"
+    ))
+    values <- arrow_values(fetch_arrow_chunk(res))
+    expect_identical(values$r, c(1.5, cast), info = encoding)
+    expect_identical(values$rb, c(1.5, cast), info = encoding)
+    dbClearResult(res)
   }
 })
 
@@ -523,7 +545,7 @@ test_that("running out of memory while reading a real fails the chunk at once", 
   skip_if_not_installed("nanoarrow")
   # A UTF-16 database with a text of 4 million characters in the second row:
   # stepping to it takes 8 MB, reading it as a real takes a copy of 4 MB,
-  # and converting it to UTF-8 takes 16 MB
+  # and converting it to UTF-8 would take 16 MB
   con <- local_arrow_con()
   dbExecute(con, "PRAGMA encoding = 'UTF-16le'")
   dbExecute(con, "CREATE TABLE t (id INTEGER PRIMARY KEY, s TEXT)")
@@ -535,7 +557,8 @@ test_that("running out of memory while reading a real fails the chunk at once", 
 
   # In a double column, the second row is the last of a chunk of one row,
   # whose step past it only reads ahead and would keep the error;
-  # a heap limit of 2 MB above what SQLite uses fails the reading
+  # a heap limit of 2 MB above what SQLite uses fails the reading,
+  # and one of 6 MB leaves room for the copy, without converting to UTF-8
   for (value in c("s", "CAST(s AS BLOB)")) {
     res <- local_arrow_result(con, paste0(
       "SELECT iif(id = 1, 1.5, ", value, ") AS x FROM t ORDER BY id"
@@ -553,15 +576,28 @@ test_that("running out of memory while reading a real fails the chunk at once", 
     expect_true(dbHasCompleted(res))
     expect_equal(dbGetRowCount(res), 1L)
     dbClearResult(res)
+
+    res <- local_arrow_result(con, paste0(
+      "SELECT iif(id = 1, 1.5, ", value, ") AS x FROM t ORDER BY id"
+    ))
+    expect_equal(fetch_arrow_chunk(res, 1)$length, 1L)
+    local({
+      local_sqlite_heap_limit(6e6)
+      expect_identical(
+        arrow_values(fetch_arrow_chunk(res, 1))$x,
+        2.5,
+        info = value
+      )
+    })
+    dbClearResult(res)
   }
 
   # In the first chunk, an int64 column reads text also as a real,
   # for a real that may widen it later in the chunk;
-  # a heap limit of 10 MB lets the step to the second row succeed
-  res <- local_arrow_result(
-    con,
-    "SELECT iif(id = 1, 1, s) AS x FROM t ORDER BY id"
-  )
+  # a heap limit of 10 MB lets the step to the second row succeed,
+  # and one of 16 MB leaves room for the copy as well
+  sql <- "SELECT iif(id = 1, 1, s) AS x FROM t ORDER BY id"
+  res <- local_arrow_result(con, sql)
   local({
     local_sqlite_heap_limit(10e6)
     expect_error(
@@ -572,6 +608,13 @@ test_that("running out of memory while reading a real fails the chunk at once", 
   })
   expect_true(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 0L)
+  dbClearResult(res)
+
+  res <- local_arrow_result(con, sql)
+  local({
+    local_sqlite_heap_limit(16e6)
+    expect_identical(arrow_values(fetch_arrow_chunk(res, 2))$x, c(1, 2))
+  })
   dbClearResult(res)
 
   # A double column reads a zeroblob() as 0 without expanding it

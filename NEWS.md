@@ -38,7 +38,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   The warnings about the values, such as mixed types or a date that can't be parsed, come once the fetch has read its rows.
   A warning made an error with `options(warn = 2)`, or caught by `tryCatch(warning = )`, loses the rows of that fetch only:
   they count in `dbGetRowCount()`, and the next fetch goes on after them.
-  Before, the next fetch converted the row of a date, time or timestamp that couldn't be parsed again.
+  Before, the next fetch converted the row of a date, time or timestamp that couldn't be parsed again (#977).
 
 - After a `dbBind()` whose parameters fail to bind or to run, also in the first row,
   `dbHasCompleted()` returns `FALSE`

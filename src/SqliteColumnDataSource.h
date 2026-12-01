@@ -38,6 +38,29 @@ public:
 
   virtual int64_t get_n_invalid_strings() const;
 
+  // A time or a timestamp as written, before its UTC offset is applied,
+  // and whether an offset or `Z` follows, in seconds east of UTC.
+  // A timestamp is in microseconds since 1970-01-01 00:00:00.
+  // A time is a signed duration in microseconds as written,
+  // so '-01:30:00' gives -5400000000 and '25:00:00.000001' gives 90000000001;
+  // only with an offset is it a time of day, at most 24:00:00.
+  struct ParsedTime {
+    int64_t micros;
+    bool has_offset;
+    int offset_secs;
+  };
+
+  // The parsers of the text that fetch_date(), fetch_time() and
+  // fetch_datetime_local() read, without their warnings:
+  // false if `text` can't be parsed,
+  // and the outputs are then unspecified, possibly written in part.
+  // `text` must not be NULL:
+  // fetch_text() raises the out-of-memory error for a NULL from SQLite.
+  // A date is parsed into days since 1970-01-01.
+  static bool parse_date(const char* text, int64_t& days);
+  static bool parse_time(const char* text, ParsedTime& tm);
+  static bool parse_datetime_local(const char* text, ParsedTime& dttm);
+
 private:
   SEXP fetch_checked_string(const int field_type) const;
   const char* fetch_text() const;

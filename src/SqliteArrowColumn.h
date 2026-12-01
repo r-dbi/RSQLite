@@ -89,10 +89,12 @@
 //   a first chunk of only NULL values types the column as the null type,
 //   and every later value becomes NULL.
 //
+// The bytes of a utf8 or binary column of a chunk must not exceed a limit,
+// the 2^31 - 1 that the 32-bit offsets of these arrays can address:
+// the chunk asks fits() before each row, see SqliteArrowChunkSink::takes_row().
+//
 // A value that SQLite can't convert for lack of memory fails the chunk at once,
-// also on the last row of a chunk, whose error the next step would only keep,
-// and so do utf8 or binary values of one chunk that exceed the 2^31 - 1 bytes
-// that the 32-bit offsets of these arrays can address.
+// also on the last row of a chunk, whose error the next step would only keep.
 // SQLite tells only by the error code of the connection
 // that reading text or a blob as a real ran out of memory;
 // an out-of-memory code that a call on the connection left since the previous fetch
@@ -120,6 +122,12 @@ class SqliteArrowColumn {
   // as converted or out of range, counted once the type is final:
   // as they are in finish(), all of them converted in promote_to_double()
   CoercionLog open_texts;
+  // The bytes of the current value for a utf8 or binary column,
+  // set when fits() has read them for append(), see read_bytes(),
+  // and whether a utf8 column takes them rather than NULL
+  bool bytes_read;
+  struct ArrowBufferView bytes;
+  bool bytes_valid;
 
 public:
   // `fixed_kind` is the kind that an earlier chunk of the execution decided,
@@ -135,6 +143,11 @@ public:
 
   ARROW_KIND get_kind() const;
 
+  // Whether the data of a utf8 or binary column of the chunk can take
+  // the bytes of the current value within `max_bytes`; true for other types
+  bool fits(int64_t max_bytes);
+  // Fails for a value that fits() found beyond `max_bytes` on its own
+  [[noreturn]] void stop_too_long(int64_t max_bytes) const;
   // Appends the value of the current row of the statement
   void append();
   // Completes the chunk:
@@ -152,6 +165,7 @@ private:
   void start(ARROW_KIND kind_);
   void append_value(int column_type);
   void append_int64(int column_type);
+  void read_bytes(int column_type, ARROW_KIND bytes_kind);
   void append_bytes(int column_type);
   void append_date(int column_type);
   void append_time(int column_type);

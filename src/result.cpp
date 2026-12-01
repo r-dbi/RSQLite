@@ -2,6 +2,7 @@
 #include "RSQLite_types.h"
 #include "SqliteError.h"
 #include "SqliteRowSink.h"
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <new>
@@ -354,6 +355,20 @@ void result_set_rows_fetched(SqliteResult* res, double n) {
 [[cpp11::register]]
 void result_set_rows_affected(SqliteResult* res, double n) {
   res->set_rows_affected(row_count_from_double(n));
+}
+
+// For the tests: lowers the bytes of text or blobs that a utf8 or binary
+// column of an Arrow chunk of `res` holds, from the 2^31 - 1 that their
+// 32-bit offsets address, so that the tests of the limit need little memory.
+// The cast to int64_t is undefined for a value that it can't hold,
+// so the range is checked first; the check also fails for NA and NaN.
+[[cpp11::register]]
+void result_set_arrow_max_bytes(SqliteResult* res, double max_bytes) {
+  if (!(max_bytes >= 0 && max_bytes <= INT32_MAX) ||
+      static_cast<double>(static_cast<int64_t>(max_bytes)) != max_bytes) {
+    cpp11::stop("`max_bytes` must be a whole number from 0 to 2^31 - 1.");
+  }
+  res->set_arrow_max_bytes(static_cast<int64_t>(max_bytes));
 }
 
 namespace {

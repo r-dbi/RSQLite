@@ -21,6 +21,10 @@
 // The values that the types change are counted, see append_coercions().
 // A chunk that the sink builds fixes the types in `kinds`, kept by the result,
 // unless an earlier chunk of the execution did: `kinds` is empty until then.
+// The chunk ends before a row whose text or blobs would take the data of a
+// utf8 or binary column beyond `max_bytes`, see takes_row():
+// the 2^31 - 1 bytes that the 32-bit offsets of these arrays can address,
+// unless a test lowers them, see result_set_arrow_max_bytes().
 // A value that a column can't read, such as one that runs out of memory,
 // fails the chunk with an error that names the column,
 // which ends the execution like any error of a fetch.
@@ -32,6 +36,7 @@ class SqliteArrowChunkSink : public SqliteRowSink {
   sqlite3_stmt* stmt;
   const int64_t n_max;
   const bool with_alt_types;
+  const int64_t max_bytes;
   int64_t n;
   std::vector<ARROW_KIND>& kinds;
   std::vector<SqliteArrowColumn> columns;
@@ -43,6 +48,7 @@ public:
     sqlite3_stmt* stmt_,
     int64_t n_max_,
     bool with_alt_types_,
+    int64_t max_bytes_,
     std::vector<ARROW_KIND>& kinds_
   );
 
@@ -51,6 +57,11 @@ public:
     const std::vector<std::string>& names,
     const std::vector<DATA_TYPE>& types
   );
+  // False for a row that would take a utf8 or binary column beyond
+  // `max_bytes`: the next chunk starts with it.
+  // A value beyond them on its own fails the chunk that it starts,
+  // after the rows before it have come out in the chunks before.
+  bool takes_row();
   void append();
   int64_t remaining() const;
   // Builds the struct array and its schema, unless `failed`

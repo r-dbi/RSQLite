@@ -25,7 +25,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   `dbHasCompleted()` then returns `TRUE`, and further fetches return zero rows until the next `dbBind()`.
   Before, the next fetch returned a row of `NA` and ran the statement again from its first row.
   It ran a parameter set that had failed to bind with `NULL`, and a write that had failed, also in `dbBind()`, once more.
-  `dbGetRowCount()` counts the rows of a fetch only once they are returned.
+  `dbGetRowCount()` counts the rows of a fetch only once they are returned (#935).
 
 
 # RSQLite 3.54.1 (2026-11-28)

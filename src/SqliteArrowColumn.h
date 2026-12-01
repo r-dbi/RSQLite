@@ -184,6 +184,9 @@ class SqliteArrowColumn {
   // as converted or out of range, counted once the type is final:
   // as they are in finish(), all of them converted in promote_to_double()
   CoercionLog open_texts;
+  // Those of a column that settle_integers() turned into the digits
+  // of its integers, named with the int64 that they were read as
+  CoercionLog digit_texts;
   // The bytes of the current value for a utf8 or binary column,
   // set when fits() has read them for append(), see read_bytes(),
   // and whether a utf8 column takes them rather than NULL

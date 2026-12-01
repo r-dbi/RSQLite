@@ -238,6 +238,7 @@ void SqliteArrowColumn::append_coercions(
   std::vector<ArrowCoercion>& out
 ) const {
   coercions.append_to(out, name, type_name().c_str());
+  digit_texts.append_to(out, name, "int64");
 }
 
 // Privates ////////////////////////////////////////////////////////////////////
@@ -1209,6 +1210,12 @@ void SqliteArrowColumn::settle_integers() {
     }
   }
 
+  if (target == AK_STRING) {
+    // Text and blobs read as their leading integers,
+    // whose digits the column holds now
+    digit_texts.add(open_texts);
+    open_texts.clear();
+  }
   nanoarrow::UniqueArray ints;
   array.move(ints.get());
   values =

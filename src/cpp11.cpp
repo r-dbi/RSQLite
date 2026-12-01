@@ -42,6 +42,13 @@ extern "C" SEXP _RSQLite_connection_release(SEXP con_) {
   END_CPP11
 }
 // connection.cpp
+SEXP connection_take_thread_coercions(SEXP con);
+extern "C" SEXP _RSQLite_connection_take_thread_coercions(SEXP con) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(connection_take_thread_coercions(cpp11::as_cpp<cpp11::decay_t<SEXP>>(con)));
+  END_CPP11
+}
+// connection.cpp
 bool connection_in_transaction(DbConnectionPtr* con);
 extern "C" SEXP _RSQLite_connection_in_transaction(SEXP con) {
   BEGIN_CPP11
@@ -354,6 +361,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_connection_in_transaction",         (DL_FUNC) &_RSQLite_connection_in_transaction,         1},
     {"_RSQLite_connection_limit_length",           (DL_FUNC) &_RSQLite_connection_limit_length,           2},
     {"_RSQLite_connection_release",                (DL_FUNC) &_RSQLite_connection_release,                1},
+    {"_RSQLite_connection_take_thread_coercions",  (DL_FUNC) &_RSQLite_connection_take_thread_coercions,  1},
     {"_RSQLite_connection_valid",                  (DL_FUNC) &_RSQLite_connection_valid,                  1},
     {"_RSQLite_extension_load",                    (DL_FUNC) &_RSQLite_extension_load,                    3},
     {"_RSQLite_result_arrow_stream_thread_join",   (DL_FUNC) &_RSQLite_result_arrow_stream_thread_join,   0},

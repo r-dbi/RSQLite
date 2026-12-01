@@ -1,7 +1,8 @@
 # The error of a fetch of a result as `kind`, "a data frame" or "Arrow arrays",
 # after the result was claimed as `claimed`, the other kind,
 # by a fetch or by dbSendQueryArrow():
-# raised by SqliteResultImpl::claim_fetch_kind() in C++.
+# raised by SqliteResultImpl::claim_fetch_kind() in C++,
+# without a call: rethrow() gives it the call of the DBI method.
 abort_fetch_kind <- function(kind, claimed) {
   rlang::abort(
     c(

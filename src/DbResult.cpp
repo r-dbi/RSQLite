@@ -177,8 +177,17 @@ DbResult::BUSY_STATE DbResult::busy_state() const {
 }
 
 void DbResult::drop_r_share(const bool cleared) {
-  if (!r_dropped_) {
-    r_dropped_ = true;
+  bool dropped;
+  {
+    std::lock_guard<std::mutex> lock(coercions_mutex_);
+    dropped = r_dropped_;
+    if (!dropped) {
+      r_dropped_ = true;
+      // No R call on the result raises them anymore
+      pConn_->add_orphan_coercions(thread_coercions_);
+    }
+  }
+  if (!dropped) {
     pConn_->add_dropped_result(1);
   }
   if (cleared && !cleared_) {
@@ -337,16 +346,33 @@ void DbResult::keep_arrow_chunk(
   }
 }
 
+// Kept by the connection once R no longer holds the result,
+// as after dbGetQueryArrow(): no R call on the result would raise them.
 void DbResult::add_thread_coercions(std::vector<ArrowCoercion>& coercions) {
+  std::lock_guard<std::mutex> lock(coercions_mutex_);
+  if (r_dropped_) {
+    pConn_->add_orphan_coercions(coercions);
+    return;
+  }
   thread_coercions_
     .insert(thread_coercions_.end(), coercions.begin(), coercions.end());
   coercions.clear();
 }
 
+// Also those that the connection keeps, see add_orphan_coercions(),
+// as R's calls on any result of the connection raise them
 void DbResult::take_thread_coercions(std::vector<ArrowCoercion>& out) {
   Hold hold(*this);
-  out.insert(out.end(), thread_coercions_.begin(), thread_coercions_.end());
-  thread_coercions_.clear();
+  {
+    std::lock_guard<std::mutex> lock(coercions_mutex_);
+    out.insert(out.end(), thread_coercions_.begin(), thread_coercions_.end());
+    thread_coercions_.clear();
+  }
+  pConn_->take_orphan_coercions(out);
+}
+
+DbConnectionPtr DbResult::connection() const {
+  return pConn_;
 }
 
 int64_t DbResult::executions() const {

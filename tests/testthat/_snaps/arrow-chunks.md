@@ -3,7 +3,7 @@
     Code
       dbFetch(res)
     Condition
-      Error:
+      Error in `dbFetch()`:
       ! Can't fetch a result as a data frame that is fetched as Arrow arrays.
       i Fetch each result in one way only, or send the query again.
 

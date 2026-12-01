@@ -275,6 +275,21 @@ long DbConnection::n_dropped_results() const {
   return n_dropped_results_;
 }
 
+void DbConnection::add_orphan_coercions(
+  std::vector<ArrowCoercion>& coercions
+) {
+  std::lock_guard<std::mutex> lock(orphan_mutex_);
+  orphan_coercions_
+    .insert(orphan_coercions_.end(), coercions.begin(), coercions.end());
+  coercions.clear();
+}
+
+void DbConnection::take_orphan_coercions(std::vector<ArrowCoercion>& out) {
+  std::lock_guard<std::mutex> lock(orphan_mutex_);
+  out.insert(out.end(), orphan_coercions_.begin(), orphan_coercions_.end());
+  orphan_coercions_.clear();
+}
+
 bool DbConnection::with_alt_types() const {
   return with_alt_types_;
 }

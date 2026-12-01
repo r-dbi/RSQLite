@@ -20,6 +20,10 @@ connection_release <- function(con_) {
   invisible(.Call(`_RSQLite_connection_release`, con_))
 }
 
+connection_take_thread_coercions <- function(con) {
+  .Call(`_RSQLite_connection_take_thread_coercions`, con)
+}
+
 connection_in_transaction <- function(con) {
   .Call(`_RSQLite_connection_in_transaction`, con)
 }

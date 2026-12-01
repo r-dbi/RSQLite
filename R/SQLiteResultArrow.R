@@ -32,11 +32,13 @@ NULL
 #' A real in the first chunk makes the column double instead.
 #'
 #' Later chunks keep the types of the first.
-#' This is the cost of int32 by default:
+#' This is the cost of int32 by default, and a change from DBI's default methods,
+#' which converted the data frames of `dbFetch()` and kept such values:
 #' an integer beyond 32 bits that comes after the first chunk
 #' is `NULL` in an int32 column, with a warning,
-#' where `dbFetch()` would return the rows of that fetch as `integer64`.
-#' A cast in SQL, such as `CAST(x AS REAL)`, avoids this for a column that may hold such integers.
+#' and a real there is truncated toward zero, with a warning,
+#' where `dbFetch()` would return the rows of that fetch as `integer64` or double.
+#' A cast in SQL, such as `CAST(x AS REAL)`, avoids this for a column that may hold such values.
 #' A value that its column's type changes or can't hold,
 #' such as text in an integer column or text that is not valid UTF-8 in a utf8 column,
 #' is converted or `NULL`,
@@ -55,10 +57,24 @@ NULL
 #' Until the stream has been read to its end,
 #' [DBI::dbHasCompleted()] returns `FALSE`,
 #' and [DBI::dbGetRowCount()] counts the rows that the stream has handed out.
+#' `dbFetchArrowChunk()`, the stream of `dbFetchArrow()` and any further stream
+#' read the rows of the result through one cursor:
+#' each takes the rows after those that the others have taken,
+#' and no row comes twice.
+#'
 #' A thread other than R's main thread may read the stream,
 #' as the scanners of the arrow package do;
-#' R's calls on the result fail at once meanwhile,
-#' and the warnings about the values come later on R's main thread.
+#' R's calls on the result fail at once meanwhile.
+#' The warnings about the values of the chunks read there come on R's main thread,
+#' with the stream's next chunk read there,
+#' or before R's next call on the result or on another result of its connection,
+#' such as `dbFetchArrowChunk()`, `dbHasCompleted()` or `dbClearResult()`.
+#' For a result that R no longer holds, as with `dbGetQueryArrow()`,
+#' they come before R's next query on the connection,
+#' in [DBI::dbDisconnect()], or when R's main thread releases a stream of the connection,
+#' whichever comes first.
+#' Raised during the release, a warning that a handler or `options(warn = 2)`
+#' turns into an error is dropped, as the release can't fail.
 #'
 #' The stream reads the result as it is when the stream is created:
 #' [DBI::dbBind()] and [DBI::dbClearResult()] end the stream,

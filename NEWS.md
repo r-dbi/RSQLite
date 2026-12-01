@@ -15,7 +15,8 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   which read rows into Arrow arrays and bind Arrow streams directly instead of converting data frames, see `?"SQLiteResultArrow-class"` (#981).
   Integer columns are int32 when every integer of the first chunk of 65536 rows fits into 32 bits, as `dbFetch()` returns R integers then,
   and otherwise follow `bigint` as `dbFetch()` does: int64 by default.
-  A later integer beyond 32 bits in an int32 column is `NULL` with a warning.
+  Unlike DBI's default methods, which converted the data frames of `dbFetch()` and kept such values,
+  a later integer beyond 32 bits in an int32 column is `NULL`, and a later real there is truncated, each with a warning.
   Real columns are double, text utf8 and blobs binary,
   and with `extended_types = TRUE` dates, times and timestamps have Arrow's temporal types.
   A value that its column's type changes raises a warning, as in `dbFetch()`.

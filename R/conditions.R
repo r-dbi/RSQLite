@@ -351,6 +351,11 @@ sqlite_extended_codes <- c(
 rethrow <- function(expr, call = dbi_call(parent.frame()), rows = NULL) {
   withCallingHandlers(
     expr,
+    # Raised by abort_fetch_kind(), without a call
+    RSQLite_error_fetch_kind = function(cnd) {
+      cnd$call <- call
+      stop(cnd)
+    },
     RSQLite_error = function(cnd) {
       cnd$call <- call
       if (!is.null(rows) && !is.null(cnd$rows)) {

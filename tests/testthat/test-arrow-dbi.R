@@ -417,3 +417,93 @@ test_that("the internal Arrow fetches keep int64 for integers", {
   res <- local_arrow_result(con, "SELECT 1 AS x")
   expect_identical(arrow_formats(fetch_arrow_chunk(res)), c(x = "l"))
 })
+
+test_that("later chunks keep int32 where DBI's default methods kept the values", {
+  skip_if_not_installed("nanoarrow")
+  # A change from DBI's default methods, which converted the data frames
+  # of dbFetch(): a decision of this default, see ?"SQLiteResultArrow-class"
+  con <- local_arrow_con()
+  sql <- paste(
+    "WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM s WHERE x < 65538)",
+    "SELECT CASE x WHEN 65537 THEN 3000000000 WHEN 65538 THEN 2.5 ELSE x END AS x FROM s"
+  )
+  out <- expect_warnings(
+    as.data.frame(dbGetQueryArrow(con, sql)),
+    c(
+      "Column `x`: 1 value of type real truncated to int32",
+      "Column `x`: 1 value of type integer out of the range of int32, NULL is returned"
+    )
+  )
+  expect_identical(tail(out$x, 2), c(NA, 2L))
+})
+
+test_that("warnings of a dbGetQueryArrow() stream read on another thread reach R", {
+  skip_if_not_installed("nanoarrow")
+  sql <- paste(
+    "WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM s WHERE x < 70000)",
+    "SELECT CASE WHEN x = 70000 THEN 3000000000 ELSE x END AS id FROM s"
+  )
+  warning <- "Column `id`: 1 value of type integer out of the range of int32, NULL is returned"
+
+  # When R's main thread releases the stream
+  con <- local_arrow_con()
+  stream <- dbGetQueryArrow(con, sql)
+  out <- expect_warnings(stream_on_thread(stream, "read"))
+  expect_identical(out$code, 0L)
+  expect_identical(tail(as.data.frame(out$chunks[[2]])$id, 1), NA_integer_)
+  expect_warnings(stream$release(), warning)
+  expect_warnings(dbExecute(con, "SELECT 1"))
+
+  # Before the next query on the connection
+  stream <- dbGetQueryArrow(con, sql)
+  expect_warnings(stream_on_thread(stream, "read"))
+  expect_warnings(dbExecute(con, "SELECT 1"), warning)
+  expect_warnings(stream$release())
+
+  # Before R's next call on another result of the connection
+  stream <- dbGetQueryArrow(con, sql)
+  res <- local_arrow_query(con, "SELECT 1 AS x")
+  expect_warnings(stream_on_thread(stream, "read"))
+  expect_warnings(dbHasCompleted(res), warning)
+  expect_warnings(stream$release())
+  dbClearResult(res)
+
+  # In dbDisconnect()
+  con <- dbConnect(SQLite())
+  stream <- dbGetQueryArrow(con, sql)
+  expect_warnings(stream_on_thread(stream, "read"))
+  expect_warnings(dbDisconnect(con), warning)
+  expect_warnings(stream$release())
+})
+
+test_that("the DBI methods for results work on an SQLiteResultArrow", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  sql <- "SELECT 1 AS x, 'a' AS y"
+  res <- dbSendQueryArrow(con, sql)
+  expect_identical(dbColumnInfo(res), dbColumnInfo(res@result))
+  expect_identical(dbColumnInfo(res)$name, c("x", "y"))
+  expect_identical(dbGetStatement(res), sql)
+  expect_equal(dbGetRowCount(res), 0)
+  expect_equal(dbGetRowsAffected(res), 0)
+  expect_false(dbHasCompleted(res))
+  expect_snapshot(res)
+  dbFetchArrowChunk(res)
+  expect_equal(dbGetRowCount(res), 1)
+  expect_true(dbHasCompleted(res))
+  expect_true(dbIsValid(res))
+  expect_true(dbClearResult(res))
+  expect_false(dbIsValid(res))
+  expect_snapshot(res)
+})
+
+test_that("bigint = 'character' names the reading of text as int64", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con(bigint = "character")
+  sql <- "SELECT 4294967296 AS x UNION ALL SELECT 'abc'"
+  chunk <- expect_warnings(
+    fetch_first_arrow_chunk(con, sql),
+    "Column `x`: 1 value of type text converted to int64"
+  )
+  expect_identical(as.data.frame(chunk)$x, c("4294967296", "0"))
+})

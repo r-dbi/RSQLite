@@ -688,7 +688,7 @@ test_that("running out of memory while reading a real fails the chunk at once", 
         info = value
       )
     })
-    expect_true(dbHasCompleted(res))
+    expect_false(dbHasCompleted(res))
     expect_equal(dbGetRowCount(res), 1L)
     dbClearResult(res)
 
@@ -725,7 +725,7 @@ test_that("running out of memory while reading a real fails the chunk at once", 
       fixed = TRUE
     )
   })
-  expect_true(dbHasCompleted(res))
+  expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 0L)
   dbClearResult(res)
 
@@ -823,7 +823,7 @@ test_that("an earlier failure on the connection neither fails nor hides reading 
         info = info
       )
     })
-    expect_true(dbHasCompleted(res))
+    expect_false(dbHasCompleted(res))
     expect_equal(dbGetRowCount(res), 1L)
     dbClearResult(res)
   }

@@ -30,7 +30,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 - After a failed `dbBind()`, also when the first row fails to bind, `dbHasCompleted()` returns `FALSE`
   and `dbGetRowsAffected()` counts the rows changed since that bind.
   `dbFetch()` then asks for a new bind with "Query needs to be bound before fetching".
-  RSQLite 3.54.1 returned `TRUE` and `NA` when the first row failed to bind.
+  RSQLite 3.54.1 returned `TRUE` and `NA` when the first row failed to bind (#936).
 
 
 # RSQLite 3.54.1 (2026-11-28)

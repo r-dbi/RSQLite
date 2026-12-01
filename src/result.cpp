@@ -276,15 +276,17 @@ SEXP result_fetch_arrow_chunk(SEXP res, const int n) {
       arrow_owning_xptr<struct ArrowSchema>("nanoarrow_schema")
     );
     using namespace cpp11::literals;
-    cpp11::writable::list out({ "chunk"_nm = R_NilValue,
-                                "coercions"_nm = coercions_as_list(coercions),
-                                // Exact up to 2^53
-                                "execution"_nm =
-                                  static_cast<double>(execution) });
+    cpp11::writable::list out(
+      { "chunk"_nm = R_NilValue,
+        "coercions"_nm = coercions_as_list(coercions),
+        // Exact up to 2^53
+        "execution"_nm = static_cast<double>(execution) }
+    );
     out_sexp = out;
 
     array.move(static_cast<struct ArrowArray*>(R_ExternalPtrAddr(array_xptr)));
-    schema.move(static_cast<struct ArrowSchema*>(R_ExternalPtrAddr(schema_xptr))
+    schema.move(
+      static_cast<struct ArrowSchema*>(R_ExternalPtrAddr(schema_xptr))
     );
     // The schema of a nanoarrow_array lives in the tag of its external
     // pointer, which keeps it alive as long as the array

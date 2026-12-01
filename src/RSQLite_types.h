@@ -39,6 +39,9 @@ inline void check_connection_tag(SEXP x) {
   }
 }
 
+// Defined in result.cpp
+void raise_thread_coercions(DbResult* res);
+
 namespace cpp11 {
 
 template <typename T>
@@ -59,6 +62,9 @@ template <typename T>
 using enable_if_dbres_ptr =
   typename std::enable_if<std::is_same<DbResult*, T>::value, T>::type;
 
+// Raises the warnings that a read of an Arrow stream of the result
+// on another thread left, and fails while such a read runs,
+// see raise_thread_coercions() in result.cpp
 template <typename T>
 enable_if_dbres_ptr<T> as_cpp(SEXP x) {
   check_result_tag(x);
@@ -66,6 +72,7 @@ enable_if_dbres_ptr<T> as_cpp(SEXP x) {
   if (!result || !result->get()) {
     cpp11::stop("Invalid result set");
   }
+  raise_thread_coercions(result->get());
   return result->get();
 }
 

@@ -4,10 +4,6 @@ arrow_stream_error_codes <- function() {
   .Call(`_RSQLite_arrow_stream_error_codes`)
 }
 
-result_arrow_stream_on_thread <- function(stream, callback) {
-  .Call(`_RSQLite_result_arrow_stream_on_thread`, stream, callback)
-}
-
 connection_connect <- function(path, allow_ext, flags, vfs, with_alt_types, check_utf8) {
   .Call(`_RSQLite_connection_connect`, path, allow_ext, flags, vfs, with_alt_types, check_utf8)
 }
@@ -128,12 +124,32 @@ result_set_arrow_max_bytes <- function(res, max_bytes) {
   invisible(.Call(`_RSQLite_result_set_arrow_max_bytes`, res, max_bytes))
 }
 
+result_set_pause_after_rows <- function(res, n) {
+  invisible(.Call(`_RSQLite_result_set_pause_after_rows`, res, n))
+}
+
 result_set_interrupt_after_rows <- function(res, n) {
   invisible(.Call(`_RSQLite_result_set_interrupt_after_rows`, res, n))
 }
 
 result_fetch_declining <- function(res, n) {
   .Call(`_RSQLite_result_fetch_declining`, res, n)
+}
+
+result_arrow_stream_thread_start <- function(stream, callback) {
+  invisible(.Call(`_RSQLite_result_arrow_stream_thread_start`, stream, callback))
+}
+
+result_arrow_stream_thread_wait <- function() {
+  .Call(`_RSQLite_result_arrow_stream_thread_wait`)
+}
+
+result_arrow_stream_thread_resume <- function() {
+  invisible(.Call(`_RSQLite_result_arrow_stream_thread_resume`))
+}
+
+result_arrow_stream_thread_join <- function() {
+  .Call(`_RSQLite_result_arrow_stream_thread_join`)
 }
 
 rsqliteVersion <- function() {

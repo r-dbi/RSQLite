@@ -490,3 +490,11 @@ arrow_hex64 <- function(array) {
 as_float <- function(x) {
   readBin(writeBin(x, raw(), size = 4), "double", n = length(x), size = 4)
 }
+
+# Calls `callback` of the Arrow stream `stream` on another thread,
+# as arrow's scanner or Acero do, see result_arrow_stream_thread_start(),
+# and returns the error code, the message, the schema and the chunks it got
+stream_on_thread <- function(stream, callback) {
+  result_arrow_stream_thread_start(stream, callback)
+  result_arrow_stream_thread_join()
+}

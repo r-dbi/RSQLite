@@ -4,12 +4,17 @@
 #include "SqliteArrowStream.h"
 #include "SqliteError.h"
 #include "SqliteRowSink.h"
+#include "MainThread.h"
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <stdexcept>
+#include <thread>
 #include "nanoarrow/nanoarrow.h"
 #include "nanoarrow/nanoarrow.hpp"
 
@@ -80,8 +85,8 @@ cpp11::external_pointer<DbResultPtr> result_create(
 
 [[cpp11::register]]
 void result_release(cpp11::external_pointer<DbResultPtr> res) {
-  // Streams released on another thread drop their shares of results first,
-  // as of this one, as their release() would have on R's main thread
+  // Streams that dropped their shares of results on another thread
+  // drop them here first, as of this one, as on R's main thread
   release_deferred_arrow_streams();
   DbResultPtr* ptr = res.get();
   // Already cleared, also without the tag, as with new("SQLiteResult")
@@ -90,7 +95,10 @@ void result_release(cpp11::external_pointer<DbResultPtr> res) {
     return;
   }
   check_result_tag(res);
-  if (*ptr && (*ptr)->busy()) {
+  if (*ptr) {
+    raise_thread_coercions(ptr->get());
+  }
+  if (*ptr && (*ptr)->busy_state() == DbResult::BS_GUARDED) {
     // Freeing it would pull the statement from under the running fetch.
     // A C++ exception, not cpp11::stop(), so that the cpp11 entry point
     // unwinds the C++ frames also with cpp11 < 0.4.6.
@@ -101,8 +109,10 @@ void result_release(cpp11::external_pointer<DbResultPtr> res) {
     );
   }
   // Finalizes the statement also while an Arrow stream holds the result:
-  // the stream fails from now on
+  // the stream fails from now on.
+  // Not while another thread reads one, see DbResult::Hold.
   if (*ptr) {
+    DbResult::Hold hold(**ptr);
     (*ptr)->drop_r_share(true);
   }
   res.reset();
@@ -386,6 +396,24 @@ cpp11::sexp coercions_as_list(const std::vector<ArrowCoercion>& coercions) {
   );
 }
 
+// Raises the warnings about the values of the Arrow chunks that a stream read
+// on another thread, see SqliteArrowStream.cpp, as plain warnings,
+// once the values are taken from the result:
+// a warning made an error doesn't raise them again.
+// Fails at once while another thread reads a stream of the result,
+// see DbResult::Hold.
+// Called first by the calls of R on a result, see as_cpp() in RSQLite_types.h.
+void raise_thread_coercions(DbResult* res) {
+  std::vector<ArrowCoercion> coercions;
+  res->take_thread_coercions(coercions);
+  if (coercions.empty()) {
+    return;
+  }
+  cpp11::sexp list(coercions_as_list(coercions));
+  cpp11::function warn = cpp11::package("RSQLite")["warn_coercions"];
+  warn(list);
+}
+
 // At most `n` rows, all of them for -1, as a nanoarrow_array of a struct type,
 // see SqliteArrowChunkSink.h, in the element `chunk` of a list,
 // with the column types that `schema_xptr` requests unless it is NULL,
@@ -417,6 +445,7 @@ SEXP result_fetch_arrow_chunk(SEXP res, const int n, SEXP schema_xptr) {
   // while the share of the result is dropped, which may free the result
   cpp11::sexp out_sexp;
   const DbResultPtr result = *ptr;
+  raise_thread_coercions(result.get());
   with_sqlite_errors([&] {
     result->fetch_arrow_chunk(n, requested ? &kinds : NULL);
   });
@@ -517,6 +546,7 @@ SEXP result_create_arrow_stream(SEXP res, const int n, SEXP schema_xptr) {
   }
   std::vector<ARROW_KIND> kinds;
   const bool requested = requested_arrow_kinds(schema_xptr, kinds);
+  raise_thread_coercions(ptr->get());
   cpp11::sexp stream_xptr(
     arrow_owning_xptr<struct ArrowArrayStream>("nanoarrow_array_stream")
   );
@@ -574,19 +604,33 @@ bool result_check_arrow_params(
   });
 }
 
+// Held, so that they fail at once while another thread reads an Arrow stream
+// of the result, see DbResult::Hold, as the other calls do
+
 [[cpp11::register]]
 bool result_has_completed(DbResult* res) {
+  DbResult::Hold hold(*res);
   return res->complete();
 }
 
 [[cpp11::register]]
 SEXP result_rows_fetched(DbResult* res) {
-  return row_count_as_sexp(res->n_rows_fetched());
+  int64_t n;
+  {
+    DbResult::Hold hold(*res);
+    n = res->n_rows_fetched();
+  }
+  return row_count_as_sexp(n);
 }
 
 [[cpp11::register]]
 SEXP result_rows_affected(DbResult* res) {
-  return row_count_as_sexp(res->n_rows_affected());
+  int64_t n;
+  {
+    DbResult::Hold hold(*res);
+    n = res->n_rows_affected();
+  }
+  return row_count_as_sexp(n);
 }
 
 [[cpp11::register]]
@@ -634,6 +678,17 @@ void result_set_arrow_max_bytes(SqliteResult* res, double max_bytes) {
     cpp11::stop("`max_bytes` must be a whole number from 0 to 2^31 - 1.");
   }
   res->set_arrow_max_bytes(static_cast<int64_t>(max_bytes));
+}
+
+// For the tests: pauses a read on another thread after the `n`-th row
+// of its next Arrow fetch of `res`, see pause_for_tests(),
+// until result_arrow_stream_thread_resume()
+[[cpp11::register]]
+void result_set_pause_after_rows(SqliteResult* res, int n) {
+  if (n < 1) {
+    cpp11::stop("`n` must be positive.");
+  }
+  res->set_pause_after_rows(n);
 }
 
 // For the tests: simulates an interrupt after the `n`-th row of the next
@@ -688,4 +743,195 @@ SEXP result_fetch_declining(DbResult* res, double n) {
     res->fetch_into(sink);
     return row_count_as_sexp(sink.count());
   });
+}
+
+// For the tests: a thread that calls an Arrow stream, as arrow's scanner
+// or Acero do, see result_arrow_stream_thread_start().
+// Only C and C++ run on it, whose exceptions would end the process.
+namespace {
+
+struct StreamThread {
+  std::thread thread;
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool paused;
+  bool resume;
+  bool done;
+  // The error code and get_last_error() of the call that failed, if any
+  int code;
+  std::string message;
+  nanoarrow::UniqueSchema schema;
+  std::vector<nanoarrow::UniqueArray> chunks;
+
+  StreamThread()
+      : paused(false), resume(false), done(false), code(NANOARROW_OK) {}
+};
+
+std::unique_ptr<StreamThread> stream_thread;
+
+// Calls `callback` of `stream` as result_arrow_stream_thread_start() says
+void run_stream_thread(
+  StreamThread* t,
+  struct ArrowArrayStream* stream,
+  const std::string& callback
+) {
+  int code = NANOARROW_OK;
+  try {
+    if (callback == "release") {
+      stream->release(stream);
+    } else if (callback == "get_schema" || callback == "read") {
+      code = stream->get_schema(stream, t->schema.get());
+    }
+    while (code == NANOARROW_OK &&
+           (callback == "get_next" || callback == "read")) {
+      nanoarrow::UniqueArray array;
+      code = stream->get_next(stream, array.get());
+      if (code != NANOARROW_OK || array->release == NULL) {
+        break;
+      }
+      t->chunks.push_back(std::move(array));
+      if (callback == "get_next") {
+        // For the conversion of the chunk in R
+        code = stream->get_schema(stream, t->schema.get());
+        break;
+      }
+    }
+    if (code != NANOARROW_OK) {
+      const char* message = stream->get_last_error(stream);
+      t->message = message != NULL ? message : "";
+    }
+  } catch (...) {
+    code = -1;
+  }
+  std::lock_guard<std::mutex> lock(t->mutex);
+  t->code = code;
+  t->done = true;
+  t->changed.notify_all();
+}
+
+}  // namespace
+
+// The read on another thread waits here,
+// after the row that SqliteResultImpl::set_pause_after_rows() names,
+// until result_arrow_stream_thread_resume()
+void pause_for_tests() {
+  StreamThread* t = stream_thread.get();
+  if (t == NULL) {
+    return;
+  }
+  std::unique_lock<std::mutex> lock(t->mutex);
+  t->paused = true;
+  t->changed.notify_all();
+  t->changed.wait(lock, [t] { return t->resume; });
+  t->paused = false;
+  t->resume = false;
+}
+
+// For the tests: starts a thread that calls the Arrow stream `stream`,
+// "get_schema", "get_next" or "release" once,
+// or "read" it: get_schema() and get_next() until its end or an error.
+// See result_arrow_stream_thread_join() for the outcome.
+[[cpp11::register]]
+void result_arrow_stream_thread_start(SEXP stream, std::string callback) {
+  struct ArrowArrayStream* p = arrow_stream_from_xptr(stream);
+  if (p == NULL) {
+    cpp11::stop("`stream` must be a nanoarrow_array_stream.");
+  }
+  if (callback != "get_schema" && callback != "get_next" &&
+      callback != "release" && callback != "read") {
+    cpp11::stop("`callback` must be get_schema, get_next, release or read.");
+  }
+  if (stream_thread) {
+    cpp11::stop("A stream thread is running.");
+  }
+  stream_thread.reset(new StreamThread());
+  StreamThread* t = stream_thread.get();
+  try {
+    t->thread = std::thread(run_stream_thread, t, p, callback);
+  } catch (...) {
+    stream_thread.reset();
+    throw;
+  }
+}
+
+// For the tests: waits until the thread has paused, see pause_for_tests(),
+// and returns TRUE, or until it has returned, and returns FALSE
+[[cpp11::register]]
+bool result_arrow_stream_thread_wait() {
+  StreamThread* t = stream_thread.get();
+  if (t == NULL) {
+    cpp11::stop("No stream thread is running.");
+  }
+  std::unique_lock<std::mutex> lock(t->mutex);
+  if (!t->changed.wait_for(lock, std::chrono::seconds(60), [t] {
+        return t->paused || t->done;
+      })) {
+    cpp11::stop("The stream thread neither paused nor returned.");
+  }
+  return t->paused;
+}
+
+// For the tests: lets a paused thread go on
+[[cpp11::register]]
+void result_arrow_stream_thread_resume() {
+  StreamThread* t = stream_thread.get();
+  if (t == NULL) {
+    cpp11::stop("No stream thread is running.");
+  }
+  std::lock_guard<std::mutex> lock(t->mutex);
+  t->resume = true;
+  t->changed.notify_all();
+}
+
+// For the tests: waits for the thread, letting it go on if it has paused,
+// and returns a list of the error code of its last call, `code`,
+// the message of get_last_error() on the thread if that failed, or NA,
+// `message`, the schema it read, `schema`, or NULL,
+// and the chunks it read, `chunks`, as nanoarrow_array objects;
+// NULL if no thread runs
+[[cpp11::register]]
+SEXP result_arrow_stream_thread_join() {
+  if (!stream_thread) {
+    return R_NilValue;
+  }
+  {
+    std::lock_guard<std::mutex> lock(stream_thread->mutex);
+    stream_thread->resume = true;
+    stream_thread->changed.notify_all();
+  }
+  stream_thread->thread.join();
+  std::unique_ptr<StreamThread> t(stream_thread.release());
+  if (t->code == -1) {
+    cpp11::stop("The stream thread failed.");
+  }
+
+  cpp11::sexp schema(R_NilValue);
+  if (t->schema->release != NULL) {
+    schema = arrow_owning_xptr<struct ArrowSchema>("nanoarrow_schema");
+    t->schema.move(static_cast<struct ArrowSchema*>(R_ExternalPtrAddr(schema)));
+  }
+  cpp11::writable::list chunks(static_cast<R_xlen_t>(t->chunks.size()));
+  for (size_t i = 0; i < t->chunks.size(); ++i) {
+    cpp11::sexp array_xptr(
+      arrow_owning_xptr<struct ArrowArray>("nanoarrow_array")
+    );
+    t->chunks[i].move(
+      static_cast<struct ArrowArray*>(R_ExternalPtrAddr(array_xptr))
+    );
+    if (schema != R_NilValue) {
+      R_SetExternalPtrTag(array_xptr, schema);
+    }
+    chunks[static_cast<R_xlen_t>(i)] = array_xptr;
+  }
+  cpp11::sexp message(
+    t->code == NANOARROW_OK ? cpp11::sexp(Rf_ScalarString(NA_STRING))
+                            : cpp11::sexp(cpp11::as_sexp(t->message))
+  );
+  using namespace cpp11::literals;
+  return cpp11::writable::list(
+    { "code"_nm = t->code,
+      "message"_nm = message,
+      "schema"_nm = schema,
+      "chunks"_nm = chunks }
+  );
 }

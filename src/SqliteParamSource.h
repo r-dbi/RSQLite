@@ -38,6 +38,11 @@ public:
   // and with SQLITE_ERROR for a value of a type that can't be bound.
   virtual bool bind_next_row(sqlite3_stmt* stmt) = 0;
 
+  // Whether bind_next_row() would read R objects, which only R's main thread
+  // may do: a read of an Arrow stream on another thread fails then,
+  // see SqliteResultImpl::bind_row()
+  virtual bool next_row_calls_r() const = 0;
+
 protected:
   // Checks SQLite's result code for binding a value,
   // the one at the 1-based position pos of the 0-based parameter set row:
@@ -68,6 +73,8 @@ public:
 
 public:
   virtual bool bind_next_row(sqlite3_stmt* stmt);
+  // While a set is left, whose values are R vectors
+  virtual bool next_row_calls_r() const;
 
 private:
   static void check_type(SEXP value_);
@@ -131,6 +138,9 @@ public:
 
 public:
   virtual bool bind_next_row(sqlite3_stmt* stmt);
+  // Never: the stream of the parameters is read without R there,
+  // see call_stream() in SqliteParamSource.cpp
+  virtual bool next_row_calls_r() const;
 
 private:
   bool next_array(sqlite3_stmt* stmt);

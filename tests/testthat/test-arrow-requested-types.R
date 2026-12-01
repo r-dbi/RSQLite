@@ -532,3 +532,32 @@ test_that("only the requested types count, not nullability or metadata", {
   expect_length(out$metadata, 0)
   expect_identical(nanoarrow::convert_array(chunk)$x, c(1L, NA))
 })
+
+test_that("a stream read on another thread builds the requested types", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  write_values_table(con, c("1", "300", "2.5", "NULL"))
+  res <- local_arrow_result(con, "SELECT x, x AS y FROM t ORDER BY id")
+  schema <- nanoarrow::na_struct(list(
+    x = nanoarrow::na_uint8(),
+    y = nanoarrow::na_float()
+  ))
+  stream <- read_arrow_stream(res, 2, schema = schema)
+
+  # The warnings come on R's main thread, at its next call on the result
+  out <- expect_warnings(stream_on_thread(stream, "read"))
+  expect_identical(out$code, 0L)
+  expect_identical(schema_formats(out$schema), c(x = "C", y = "f"))
+  expect_identical(
+    vapply(out$chunks, function(chunk) arrow_formats(chunk)[["x"]], ""),
+    c("C", "C")
+  )
+  values <- do.call(rbind, lapply(out$chunks, nanoarrow::convert_array))
+  expect_equal(values$x, c(1, NA, 2, NA))
+  expect_identical(values$y, c(1, 300, 2.5, NA))
+  expect_warnings(dbHasCompleted(res), c(
+    "Column `x`: 1 value of type integer out of the range of uint8, NULL is returned",
+    "Column `x`: 1 value of type real truncated to uint8"
+  ))
+  stream$release()
+})

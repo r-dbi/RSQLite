@@ -23,8 +23,9 @@ void init_arrow_stream(
   const std::vector<ARROW_KIND>* requested
 );
 
-// Deletes the streams released on a thread other than R's main thread,
-// see stream_release() in SqliteArrowStream.cpp; on R's main thread only
+// Drops the shares of results that Arrow streams dropped on a thread
+// other than R's main thread, see drop_share() in SqliteArrowStream.cpp;
+// on R's main thread only
 void release_deferred_arrow_streams();
 
 // The values that the column types changed in a chunk, as a list for

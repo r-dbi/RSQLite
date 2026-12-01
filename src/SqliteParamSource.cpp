@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "SqliteParamSource.h"
+#include "MainThread.h"
 #include "SqliteError.h"
 #include "integer64.h"
 #include "utf8.h"
@@ -111,6 +112,10 @@ bool SqliteListParamSource::bind_next_row(sqlite3_stmt* stmt) {
   return true;
 }
 
+bool SqliteListParamSource::next_row_calls_r() const {
+  return i < n;
+}
+
 void SqliteListParamSource::bind_parameter(
   sqlite3_stmt* stmt,
   int pos,
@@ -187,6 +192,9 @@ namespace {
 // as from a stream implemented in R,
 // becomes a cpp11::unwind_exception, which unwinds the C++ frames
 // and continues at the entry point.
+// On a thread other than R's main thread, where an Arrow stream of the result
+// is read, the callback is called as it is, as cpp11::unwind_protect() calls R:
+// a stream of parameters implemented in R can't be read there.
 template <typename Callback>
 void call_stream(
   struct ArrowArrayStream* stream,
@@ -195,13 +203,18 @@ void call_stream(
 ) {
   int code = 0;
   std::string message;
-  cpp11::unwind_protect([&] {
+  auto call = [&] {
     code = callback();
     if (code != 0) {
       const char* last_error = stream->get_last_error(stream);
       message = last_error != NULL ? last_error : strerror(code);
     }
-  });
+  };
+  if (on_main_thread()) {
+    cpp11::unwind_protect(call);
+  } else {
+    call();
+  }
   if (code != 0) {
     throw SqliteError(std::string(what) + ": " + message, SQLITE_ERROR);
   }
@@ -436,6 +449,10 @@ bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
   }
 
   return true;
+}
+
+bool SqliteArrowParamSource::next_row_calls_r() const {
+  return false;
 }
 
 // Reads the next array of the stream, or returns false at its end.

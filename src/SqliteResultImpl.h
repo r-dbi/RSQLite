@@ -107,6 +107,9 @@ private:
   // For the tests: the row of the next Arrow fetch after which an interrupt
   // is simulated, none if 0, see check_interrupt()
   int64_t interrupt_after_rows_;
+  // For the tests: the row of the next Arrow fetch on a thread other than
+  // R's main thread after which it pauses, none if 0, see pause_for_tests()
+  int64_t pause_after_rows_;
 
 public:
   SqliteResultImpl(
@@ -132,6 +135,8 @@ public:
   void set_arrow_max_bytes(int64_t max_bytes);
   // For the tests, see interrupt_after_rows_
   void set_interrupt_after_rows(int64_t n);
+  // For the tests, see pause_after_rows_
+  void set_pause_after_rows(int64_t n);
   void bind(const cpp11::list& params);
   // Binds the rows of an Arrow array stream of struct arrays,
   // taking child `indexes[k]` for placeholder k + 1,

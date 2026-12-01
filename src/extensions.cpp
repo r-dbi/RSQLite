@@ -11,12 +11,8 @@ void extension_load(
   with_sqlite_errors([&] {
     sqlite3* conn = (*con)->conn();
     char* zErrMsg = NULL;
-    int rc = sqlite3_load_extension(
-      conn,
-      file.c_str(),
-      entry_point.c_str(),
-      &zErrMsg
-    );
+    int rc =
+      sqlite3_load_extension(conn, file.c_str(), entry_point.c_str(), &zErrMsg);
     if (rc != SQLITE_OK) {
       std::string err_msg = zErrMsg;
       sqlite3_free(zErrMsg);

@@ -33,6 +33,37 @@ test_that("dbFetch() raises out of memory for a date it cannot convert", {
   )
 })
 
+test_that("a fetch that runs out of memory completes the result", {
+  skip_on_cran()
+
+  for (check_utf8 in c(FALSE, TRUE)) {
+    local({
+      con <- local_utf16_large_text_con(check_utf8 = check_utf8)
+      res <- dbSendQuery(con, "SELECT id, s FROM t")
+      on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+      expect_identical(dbFetch(res, n = 1)$id, 1L)
+
+      local({
+        local_sqlite_heap_limit(16e6)
+        expect_error(
+          dbFetch(res, n = 1),
+          "Cannot read column 2: out of memory",
+          fixed = TRUE,
+          info = paste("check_utf8 =", check_utf8)
+        )
+      })
+
+      # The row is lost with the error, and the statement is not stepped again
+      expect_true(dbHasCompleted(res), info = paste("check_utf8 =", check_utf8))
+      expect_identical(dbGetRowCount(res), 1L)
+      out <- expect_no_error(dbFetch(res, n = 1))
+      expect_identical(nrow(out), 0L)
+      expect_named(out, c("id", "s"))
+      expect_identical(dbGetRowCount(res), 1L)
+    })
+  }
+})
+
 test_that("a fetch after out of memory does not blame an empty blob", {
   skip_on_cran()
 
@@ -51,15 +82,18 @@ test_that("a fetch after out of memory does not blame an empty blob", {
       on.exit(dbClearResult(res), add = TRUE, after = FALSE)
       expect_identical(dbFetch(res, n = 1)$b, "a")
 
+      # A fetch of zero rows looks at the next row without reading it,
+      # so running out of memory there leaves the result going on
       local({
         local_sqlite_heap_limit(16e6)
         expect_error(
-          suppressWarnings(dbFetch(res, n = 1)),
+          suppressWarnings(dbFetch(res, n = 0)),
           "Cannot read column 2: out of memory",
           fixed = TRUE,
           info = paste("check_utf8 =", check_utf8)
         )
       })
+      expect_false(dbHasCompleted(res))
 
       # The same row is read again, with SQLITE_NOMEM still on the connection.
       # The step past it fails, and the next fetch raises that error.
@@ -76,6 +110,9 @@ test_that("a fetch after out of memory does not blame an empty blob", {
         "out of memory",
         info = paste("check_utf8 =", check_utf8)
       )
+      expect_true(dbHasCompleted(res))
+      expect_identical(nrow(dbFetch(res, n = 1)), 0L)
+      expect_identical(dbGetRowCount(res), 2L)
     })
   }
 })

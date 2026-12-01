@@ -51,7 +51,6 @@ SqliteResultImpl::SqliteResultImpl(
       with_alt_types_(conn_->with_alt_types()),
       check_utf8_(conn_->check_utf8()),
       error_kept_(false),
-      kept_error_completes_(false),
       kept_error_code_(SQLITE_OK) {
   try {
     if (cache.nparams_ == 0) {
@@ -191,7 +190,6 @@ void SqliteResultImpl::bind(const cpp11::list& params) {
 
   // A new execution starts: the error kept from the previous one is dropped
   error_kept_ = false;
-  kept_error_completes_ = false;
   kept_error_.clear();
   kept_error_code_ = SQLITE_OK;
 
@@ -368,11 +366,6 @@ void SqliteResultImpl::after_bind(bool params_have_rows) {
 cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
   n = (n_max < 0) ? 100 : n_max;
 
-  // The step past the rows of the previous fetch failed
-  if (error_kept_) {
-    raise_kept_error();
-  }
-
   SqliteDataFrame
     data(stmt, cache.names_, n_max, types_, with_alt_types_, check_utf8_);
 
@@ -386,28 +379,67 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
     );
   }
 
-  int n_read = 0;
-  while (!complete_) {
-    data.set_col_values();
-    // The step past the last row of a full fetch only reads ahead
-    if (++n_read == n_max) {
-      read_ahead();
-    } else {
-      step();
+  // Rows count as fetched once they are returned:
+  // not if the fetch fails, also not if their conversion fails
+  int64_t n_fetched = 0;
+  cpp11::list out;
+  try {
+    // The step past the rows of the previous fetch failed
+    if (error_kept_) {
+      raise_kept_error();
     }
-    nrows_++;
-    if (!data.advance()) {
-      break;
+
+    while (!complete_) {
+      data.set_col_values();
+      // The step past the last row of a full fetch only reads ahead
+      if (++n_fetched == n_max) {
+        read_ahead();
+      } else {
+        step();
+      }
+      if (!data.advance()) {
+        break;
+      }
     }
+
+    out = data.get_data(types_);
+  } catch (...) {
+    // An error that unwinds through the C++ frames of a fetch ends the
+    // execution: a failed step or a kept error, an error that the conversion
+    // raises through cpp11, a warning raised through cpp11 that becomes an
+    // error or that a handler leaves the fetch on, or an interrupt.
+    // Stepping again would silently restart a statement that failed,
+    // and fetching again would convert the same value again
+    // or go on after the rows of this fetch.
+    // Resetting the statement ends it, so that it releases its read lock.
+    // The statement is still there: a handler can't clear the result while
+    // the fetch runs, see run_guarded() in DbResult.cpp.
+    // An R error that longjmps past these frames, such as a failed allocation
+    // in R's API while values are read, skips this: the result stays
+    // incomplete, and the next fetch goes on after the rows that were lost.
+    complete_ = true;
+    error_kept_ = false;
+    kept_error_.clear();
+    kept_error_code_ = SQLITE_OK;
+    sqlite3_reset(stmt);
+    throw;
   }
 
-  return data.get_data(types_);
+  nrows_ += n_fetched;
+  return out;
 }
 
-// A failed step throws a step_error, which reaches R at the entry point
+// A failed step ends the execution for every caller, and its error,
+// a step_error, reaches R at the entry point:
+// stepping again would silently restart a statement that failed
 void SqliteResultImpl::step() {
-  while (step_run())
-    ;
+  try {
+    while (step_run())
+      ;
+  } catch (...) {
+    complete_ = true;
+    throw;
+  }
 }
 
 // Steps past the last row of a full fetch.
@@ -431,10 +463,9 @@ void SqliteResultImpl::read_ahead() {
     error_kept_ = true;
     kept_error_ = e.what();
     kept_error_code_ = e.code();
-    // A value SQLite refused to bind completes the result,
-    // but only once the next fetch has raised the error:
-    // until then, dbHasCompleted() stays FALSE.
-    kept_error_completes_ = complete_;
+    // The next fetch raises the error, which completes the result:
+    // until then, dbHasCompleted() stays FALSE,
+    // also for a value SQLite refused to bind.
     complete_ = false;
   }
 }
@@ -468,7 +499,9 @@ cpp11::list SqliteResultImpl::peek_first_row() {
     data(stmt, cache.names_, 1, types_, with_alt_types_, check_utf8_);
 
   // After a failed step, the statement is on no row:
-  // the kept error is left for the next fetch that reads rows
+  // the kept error is left for the next fetch that reads rows.
+  // An error while converting the row leaves the result as it is,
+  // because peeking reads no row.
   if (!complete_ && !error_kept_) {
     data.set_col_values();
   }
@@ -479,11 +512,7 @@ cpp11::list SqliteResultImpl::peek_first_row() {
 
 void SqliteResultImpl::raise_kept_error() {
   step_error error(kept_error_, kept_error_code_);
-  if (kept_error_completes_) {
-    complete_ = true;
-  }
   error_kept_ = false;
-  kept_error_completes_ = false;
   kept_error_.clear();
   kept_error_code_ = SQLITE_OK;
   throw error;

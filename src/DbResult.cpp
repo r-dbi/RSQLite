@@ -357,7 +357,8 @@ bool DbResult::serialized() const {
   return !impl || impl->serialized();
 }
 
-void DbResult::claim_arrow_fetch(const std::vector<ArrowColumnType>* requested
+void DbResult::claim_arrow_fetch(
+  const std::vector<ArrowColumnType>* requested
 ) {
   run_guarded(busy_, [&] { impl->claim_arrow_fetch(requested); });
 }

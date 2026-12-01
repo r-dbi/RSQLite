@@ -36,15 +36,8 @@ SqliteDataFrameSink::SqliteDataFrameSink(
     : n_max(n_max_),
       n(0),
       types(types_),
-      data(
-        stmt,
-        names,
-        n_max_,
-        types_,
-        with_alt_types,
-        check_utf8,
-        &warnings
-      ) {}
+      data(stmt, names, n_max_, types_, with_alt_types, check_utf8, &warnings) {
+}
 
 void SqliteDataFrameSink::append() {
   data.set_col_values();

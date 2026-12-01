@@ -483,3 +483,52 @@ test_that("a stream with requested types fails at once on a wrong schema", {
   # The result isn't claimed for Arrow fetches
   expect_identical(dbFetch(res), data.frame(a = 1L))
 })
+
+test_that("a failed first fetch leaves the requested types open", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  write_values_table(con, c("1", "2"))
+  # The second row fails with an SQLite error
+  res <- local_arrow_result(
+    con,
+    "SELECT CASE WHEN x = 2 THEN abs(-9223372036854775808) ELSE x END AS x
+     FROM t WHERE id >= ? ORDER BY id"
+  )
+  dbBind(res, list(1))
+  int8 <- nanoarrow::na_struct(list(x = nanoarrow::na_int8()))
+  int16 <- nanoarrow::na_struct(list(x = nanoarrow::na_int16()))
+  expect_error(fetch_arrow_chunk(res, schema = int8), "integer overflow")
+
+  # The failure comes again, also for other types or a wrong schema,
+  # rather than an error about the types
+  expect_error(fetch_arrow_chunk(res, schema = int16), "integer overflow")
+  expect_error(
+    fetch_arrow_chunk(res, schema = nanoarrow::na_struct(list())),
+    "integer overflow"
+  )
+
+  # A new execution takes other requested types
+  dbBind(res, list(1))
+  expect_equal(
+    arrow_formats(fetch_arrow_chunk(res, 1, schema = int16)),
+    c(x = "s")
+  )
+})
+
+test_that("only the requested types count, not nullability or metadata", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  write_values_table(con, c("1", "NULL"))
+  res <- local_arrow_result(con, "SELECT x FROM t ORDER BY id")
+  child <- nanoarrow::na_int8(nullable = FALSE)
+  child$metadata <- list(key = "value")
+  schema <- nanoarrow::na_struct(list(y = child))
+
+  chunk <- fetch_arrow_chunk(res, schema = schema)
+  out <- nanoarrow::infer_nanoarrow_schema(chunk)$children$x
+  expect_equal(out$format, "c")
+  # Always nullable, without the metadata
+  expect_equal(out$flags, 2L)
+  expect_length(out$metadata, 0)
+  expect_identical(nanoarrow::convert_array(chunk)$x, c(1L, NA))
+})

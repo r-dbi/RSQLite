@@ -67,7 +67,7 @@
 // any value in a column of the null type is NULL.
 //
 // A fetch can request the types of all columns instead,
-// see SqliteResultImpl::request_arrow_kinds():
+// see SqliteResultImpl::check_arrow_request():
 // they are fixed from the first chunk on,
 // as if an earlier chunk had decided them,
 // whatever the values and the declared types.

@@ -20,8 +20,11 @@
 // and the later chunks keep these types, see SqliteArrowColumn.h.
 // The values that the types change are counted, see append_coercions().
 // A chunk that the sink builds fixes the types in `kinds`, kept by the result,
-// unless an earlier chunk of the execution did, or a fetch requested them,
-// see SqliteResultImpl::request_arrow_kinds(): `kinds` is empty until then.
+// unless an earlier chunk of the execution did: `kinds` is empty until then.
+// The first chunk takes the types in `requested` instead of deciding them,
+// unless it is NULL, see SqliteResultImpl::check_arrow_request():
+// they are fixed only once the chunk is built,
+// so that a request after a failed fetch can ask for other types.
 // The chunk ends before a row whose text or blobs would take the data of a
 // utf8 or binary column beyond `max_bytes`, see takes_row():
 // the 2^31 - 1 bytes that the 32-bit offsets of these arrays can address,
@@ -40,6 +43,7 @@ class SqliteArrowChunkSink : public SqliteRowSink {
   const int64_t max_bytes;
   int64_t n;
   std::vector<ARROW_KIND>& kinds;
+  const std::vector<ARROW_KIND>* requested;
   std::vector<SqliteArrowColumn> columns;
   nanoarrow::UniqueArray out_array;
   nanoarrow::UniqueSchema out_schema;
@@ -50,7 +54,8 @@ public:
     int64_t n_max_,
     bool with_alt_types_,
     int64_t max_bytes_,
-    std::vector<ARROW_KIND>& kinds_
+    std::vector<ARROW_KIND>& kinds_,
+    const std::vector<ARROW_KIND>* requested_ = NULL
   );
 
   // SqliteRowSink

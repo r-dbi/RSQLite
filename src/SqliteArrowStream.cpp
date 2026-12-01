@@ -98,6 +98,9 @@ struct StreamState {
   // The execution whose rows the stream reads
   const int64_t execution;
   const int64_t n_max;
+  // The column types that each fetch requests, unless `has_requested` is false
+  std::vector<ARROW_KIND> requested;
+  bool has_requested;
   // Copied from the first chunk, see ensure_schema()
   nanoarrow::UniqueSchema schema;
   bool done;
@@ -109,14 +112,22 @@ struct StreamState {
   int failed;
   std::string last_error;
 
-  StreamState(const DbResultPtr& result_, int64_t n_max_)
+  StreamState(
+    const DbResultPtr& result_,
+    int64_t n_max_,
+    const std::vector<ARROW_KIND>* requested_
+  )
       : result(result_),
         execution(result_->executions()),
         n_max(n_max_),
+        has_requested(requested_ != NULL),
         done(false),
         running(false),
         released(false),
         failed(NANOARROW_OK) {
+    if (requested_ != NULL) {
+      requested = *requested_;
+    }
     result->add_stream(execution);
   }
 
@@ -156,7 +167,10 @@ DbResultPtr checked_result(StreamState* state) {
 // see SqliteResultImpl::read_into(): the jump ends here, see run_callback().
 void fetch_chunk(StreamState* state, DbResult* result) {
   try {
-    result->fetch_arrow_chunk(state->n_max);
+    result->fetch_arrow_chunk(
+      state->n_max,
+      state->has_requested ? &state->requested : NULL
+    );
   } catch (const ArrowFetchInterrupted& e) {
     throw StreamError(EINTR, e.what());
   } catch (const cpp11::unwind_exception&) {
@@ -595,7 +609,7 @@ void init_arrow_stream(
 ) {
   release_deferred_arrow_streams();
   result->claim_arrow_fetch(requested);
-  stream->private_data = new StreamState(result, n_max);
+  stream->private_data = new StreamState(result, n_max, requested);
   stream->get_schema = &stream_get_schema;
   stream->get_next = &stream_get_next;
   stream->get_last_error = &stream_get_last_error;

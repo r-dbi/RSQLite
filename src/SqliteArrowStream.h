@@ -15,7 +15,7 @@ struct ArrowArrayStream;
 // of `result`, in chunks of at most `n_max` rows, all of them if negative,
 // see SqliteArrowStream.cpp,
 // with the column types that `requested` requests unless NULL,
-// see SqliteResultImpl::request_arrow_kinds()
+// see SqliteResultImpl::check_arrow_request()
 void init_arrow_stream(
   struct ArrowArrayStream* stream,
   const DbResultPtr& result,

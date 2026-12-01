@@ -5,6 +5,8 @@
 # `schema`, a nanoarrow_schema of a struct type, requests the types
 # of the columns by position, see requested_arrow_kinds() in src/result.cpp;
 # with NULL, the first chunk of the execution decides them.
+# Only the types of its children count: the columns keep their names,
+# are always nullable, and carry no metadata or flags of `schema`.
 #
 # The warnings come once the fetch has returned and the chunk is complete,
 # as plain warnings without a call, like those of dbFetch().

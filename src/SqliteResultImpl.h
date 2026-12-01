@@ -158,7 +158,7 @@ public:
   // and keeps them as the next chunk until take_arrow_chunk() hands it out.
   // A chunk that is kept already is the next one: no rows are read.
   // `requested`, unless NULL, requests the types of the columns,
-  // see request_arrow_kinds().
+  // see check_arrow_request().
   void fetch_arrow_chunk(
     int64_t n_max,
     const std::vector<ARROW_KIND>* requested = NULL
@@ -186,8 +186,8 @@ public:
   int64_t executions() const;
   // Claims the result for Arrow fetches before any is made,
   // as an Arrow stream does when it is created, see SqliteArrowStream.cpp,
-  // with the types that `requested` requests unless NULL,
-  // see request_arrow_kinds()
+  // checking the types that `requested` requests unless NULL,
+  // see check_arrow_request(); the fetches pass them on
   void claim_arrow_fetch(const std::vector<ARROW_KIND>* requested = NULL);
   // Reads rows into `sink` until it has enough or the result is complete,
   // see SqliteRowSink.h.
@@ -217,7 +217,6 @@ private:
   unsigned int interrupt_interval() const;
   void raise_arrow_failure() const;
   void check_arrow_request(const std::vector<ARROW_KIND>* requested) const;
-  void request_arrow_kinds(const std::vector<ARROW_KIND>* requested);
   cpp11::list peek_first_row();
 
 private:

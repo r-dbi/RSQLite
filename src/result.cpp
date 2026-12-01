@@ -290,10 +290,12 @@ ARROW_KIND requested_arrow_kind(const struct ArrowSchema* schema) {
 
 // The Arrow types that `schema_xptr`, a nanoarrow_schema of a struct type,
 // requests for the columns of a result, see SqliteArrowColumn.h:
-// its children by position, whose names don't matter.
+// its children by position.
+// Only their types count: the columns keep their names, are always nullable,
+// and carry no metadata or flags of `schema` or its children.
 // False for NULL, which requests none.
 // Fails for a type that a column can't build, before any row is read;
-// SqliteResultImpl::request_arrow_kinds() checks the number of columns.
+// SqliteResultImpl::check_arrow_request() checks the number of columns.
 bool requested_arrow_kinds(SEXP schema_xptr, std::vector<ARROW_KIND>& kinds) {
   if (schema_xptr == R_NilValue) {
     return false;

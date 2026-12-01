@@ -297,19 +297,28 @@ void SqliteResultImpl::fetch_arrow_chunk(
   const std::vector<ARROW_KIND>* requested
 ) {
   check_ready();
+  // The failure of the execution comes first, before any check of the request:
+  // only a result claimed for Arrow fetches has one
+  if (arrow_chunks_.empty()) {
+    raise_arrow_failure();
+  }
   check_arrow_request(requested);
   claim_fetch_kind(FK_ARROW);
-  request_arrow_kinds(requested);
   if (!arrow_chunks_.empty()) {
     return;
   }
-  raise_arrow_failure();
 
   // Allocated before rows are read, so that a failed allocation loses none
   std::unique_ptr<KeptArrowChunk> chunk(new KeptArrowChunk());
   arrow_chunks_.reserve(1);
-  SqliteArrowChunkSink
-    sink(stmt, n_max, with_alt_types_, arrow_max_bytes_, arrow_kinds_);
+  SqliteArrowChunkSink sink(
+    stmt,
+    n_max,
+    with_alt_types_,
+    arrow_max_bytes_,
+    arrow_kinds_,
+    requested
+  );
   read_into(sink);
   sink.move_to(chunk->array.get(), chunk->schema.get());
   sink.append_coercions(chunk->coercions);
@@ -383,12 +392,18 @@ void SqliteResultImpl::claim_arrow_fetch(
   check_ready();
   check_arrow_request(requested);
   claim_fetch_kind(FK_ARROW);
-  request_arrow_kinds(requested);
 }
 
-// Fails for requested types that request_arrow_kinds() would refuse,
-// before the fetch claims the result:
-// a refused request leaves the result as it was
+// Fails for the Arrow types that `requested` requests for the columns,
+// unless it is NULL, if they aren't one for each column,
+// or if the first chunk of the execution has fixed other types,
+// see SqliteArrowColumn.h.
+// The first chunk takes the requested types instead of deciding them,
+// see SqliteArrowChunkSink.h: until a chunk is built,
+// also after a fetch that failed, a request can ask for other types.
+// The types of a later execution are decided anew, unless requested again.
+// Fails before the fetch claims the result:
+// a refused request leaves the result as it was.
 void SqliteResultImpl::check_arrow_request(
   const std::vector<ARROW_KIND>* requested
 ) const {
@@ -407,21 +422,6 @@ void SqliteResultImpl::check_arrow_request(
       "Can't request other Arrow types than those that the first chunk "
       "of this execution has fixed."
     );
-  }
-}
-
-// Fixes the Arrow types of the columns for the current execution
-// as `requested` requests them, one for each column, unless it is NULL,
-// see SqliteArrowColumn.h:
-// the first chunk of the execution takes them instead of deciding them.
-// The types of a later execution are decided anew, unless requested again.
-// A request after the first chunk must request the types that it has fixed,
-// see check_arrow_request().
-void SqliteResultImpl::request_arrow_kinds(
-  const std::vector<ARROW_KIND>* requested
-) {
-  if (requested != NULL && arrow_kinds_.empty()) {
-    arrow_kinds_ = *requested;
   }
 }
 

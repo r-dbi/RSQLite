@@ -407,8 +407,7 @@ void raise_orphan_warnings(std::vector<ArrowCoercion>& coercions) noexcept {
     cpp11::sexp conditions(cpp11::package("base")["new.env"]());
     cpp11::function warn = cpp11::package("RSQLite")["warn_coercions_stream"];
     warn(list, conditions);
-  } catch (...) {
-  }
+  } catch (...) {}
 }
 
 void get_next_impl(StreamState* state, struct ArrowArray* out) {

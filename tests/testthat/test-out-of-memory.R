@@ -66,6 +66,8 @@ test_that("a fetch that runs out of memory completes the result", {
 
 test_that("a fetch that R cannot allocate for completes the result", {
   skip_on_cran()
+  # mem.maxVSize() exists from R 3.6.0
+  skip_if(getRversion() < "3.6.0")
 
   # R may grow its vector heap by 20 MB, the blob needs 40 MB more than that.
   # With much free space, the blob would take too much memory.
@@ -92,7 +94,9 @@ test_that("a fetch that R cannot allocate for completes the result", {
     prior <- mem.maxVSize()
     withr::defer(mem.maxVSize(prior))
     mem.maxVSize(gc()[2, 4] + 20)
-    expect_error(dbFetch(res, n = 2), "vector memory limit")
+    # R 4.4.0 says "vector memory limit ... reached",
+    # older versions say "vector memory exhausted (limit reached?)"
+    expect_error(dbFetch(res, n = 2), "vector memory")
   })
 
   expect_true(dbHasCompleted(res))

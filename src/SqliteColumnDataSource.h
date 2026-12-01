@@ -52,8 +52,6 @@ private:
   sqlite3_stmt* get_stmt() const;
 
   int get_column_type() const;
-
-  static bool needs_64_bit(const int64_t ret);
 };
 
 #endif  // RSQLITE_SQLITECOLUMNDATASOURCE_H

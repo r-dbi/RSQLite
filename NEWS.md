@@ -2,6 +2,12 @@
 
 Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 
+## Bug fixes
+
+- `dbFetch()` no longer wraps text beyond the 32-bit range in an integer column (#957).
+  The column turns into integer64, or as `bigint` asks, as for a stored 64-bit integer, with the value `CAST(x AS INTEGER)` gives.
+  The value -2147483648, stored as an integer or as text, is now treated the same way instead of being read as `NA`, which it denotes in an R integer.
+
 # RSQLite 3.54.1 (2026-11-28)
 
 ## Breaking changes

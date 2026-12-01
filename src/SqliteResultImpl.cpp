@@ -4,8 +4,8 @@
 #include "SqliteDataFrame.h"
 #include "DbColumnStorage.h"
 #include "DbConnection.h"
-#include "integer64.h"
 #include "SqliteError.h"
+#include "SqliteParamSource.h"
 #include <exception>
 #include <stdexcept>
 
@@ -23,8 +23,6 @@ SqliteResultImpl::SqliteResultImpl(
       bind_started_(false),
       nrows_(0),
       total_changes_start_(sqlite3_total_changes64(conn)),
-      group_(0),
-      groups_(0),
       types_(get_initial_field_types(cache.ncols_)),
       with_alt_types_(conn_->with_alt_types()),
       check_utf8_(conn_->check_utf8()),
@@ -154,11 +152,7 @@ void SqliteResultImpl::bind(const cpp11::list& params) {
     );
   }
 
-  set_params(params);
-
-  SEXP first_col = cpp11::as_sexp(params[0]);
-  groups_ = Rf_length(first_col);
-  group_ = 0;
+  params_.reset(new SqliteListParamSource(params));
 
   total_changes_start_ = sqlite3_total_changes64(conn);
   bind_started_ = true;
@@ -183,8 +177,7 @@ void SqliteResultImpl::bind(const cpp11::list& params) {
     // fetching asks for a new bind instead of running them again,
     // dbHasCompleted() returns FALSE,
     // and dbGetRowsAffected() counts the changes since this bind
-    params_ = cpp11::list();
-    groups_ = 0;
+    params_.reset();
     ready_ = false;
     complete_ = false;
     nrows_ = 0;
@@ -263,92 +256,15 @@ cpp11::strings SqliteResultImpl::get_placeholder_names() const {
 
 // Privates ////////////////////////////////////////////////////////////////////
 
-void SqliteResultImpl::set_params(const cpp11::list& params) {
-  params_ = params;
-}
-
+// Binds the next parameter set of the latest bind, if any.
+// A value that can't be bound fails like a step, with a SqliteError:
+// the error of a later set is kept for the next fetch, see read_ahead().
 bool SqliteResultImpl::bind_row() {
-  if (group_ >= groups_) {
+  if (!params_) {
     return false;
   }
 
-  sqlite3_reset(stmt);
-  sqlite3_clear_bindings(stmt);
-
-  for (R_xlen_t j = 0; j < params_.size(); ++j) {
-    // sqlite parameters are 1-indexed
-    bind_parameter_pos((int)j + 1, params_[j]);
-  }
-
-  return true;
-}
-
-void SqliteResultImpl::bind_parameter_pos(int j, SEXP value_) {
-  int rc = SQLITE_OK;
-  if (TYPEOF(value_) == LGLSXP) {
-    int value = LOGICAL(value_)[group_];
-    if (value == NA_LOGICAL) {
-      rc = sqlite3_bind_null(stmt, j);
-    } else {
-      rc = sqlite3_bind_int(stmt, j, value);
-    }
-  } else if (TYPEOF(value_) == INT64SXP && Rf_inherits(value_, "integer64")) {
-    int64_t value = INTEGER64(value_)[group_];
-    if (value == NA_INTEGER64) {
-      rc = sqlite3_bind_null(stmt, j);
-    } else {
-      rc = sqlite3_bind_int64(stmt, j, value);
-    }
-  } else if (TYPEOF(value_) == INTSXP) {
-    int value = INTEGER(value_)[group_];
-    if (value == NA_INTEGER) {
-      rc = sqlite3_bind_null(stmt, j);
-    } else {
-      rc = sqlite3_bind_int(stmt, j, value);
-    }
-  } else if (TYPEOF(value_) == REALSXP) {
-    double value = REAL(value_)[group_];
-    if (value == NA_REAL) {
-      rc = sqlite3_bind_null(stmt, j);
-    } else {
-      rc = sqlite3_bind_double(stmt, j, value);
-    }
-  } else if (TYPEOF(value_) == STRSXP) {
-    SEXP value = STRING_ELT(value_, group_);
-    if (value == NA_STRING) {
-      rc = sqlite3_bind_null(stmt, j);
-    } else {
-      rc = sqlite3_bind_text(stmt, j, CHAR(value), -1, SQLITE_TRANSIENT);
-    }
-  } else if (TYPEOF(value_) == VECSXP) {
-    SEXP value = VECTOR_ELT(value_, group_);
-    if (TYPEOF(value) == NILSXP) {
-      rc = sqlite3_bind_null(stmt, j);
-    } else if (TYPEOF(value) == RAWSXP) {
-      rc = sqlite3_bind_blob(
-        stmt,
-        j,
-        RAW(value),
-        Rf_length(value),
-        SQLITE_TRANSIENT
-      );
-    } else {
-      throw SqliteError(
-        "Can only bind lists of raw vectors (or NULL)",
-        SQLITE_ERROR
-      );
-    }
-  } else {
-    throw SqliteError(
-      std::string("Don't know how to handle parameter of type ") +
-        Rf_type2char(TYPEOF(value_)) + ".",
-      SQLITE_ERROR
-    );
-  }
-
-  if (rc != SQLITE_OK) {
-    raise_bind_exception(j, rc);
-  }
+  return params_->bind_next_row(stmt);
 }
 
 void SqliteResultImpl::after_bind(bool params_have_rows) {
@@ -516,7 +432,6 @@ bool SqliteResultImpl::step_run() {
 }
 
 bool SqliteResultImpl::step_done() {
-  ++group_;
   bool more_params = bind_row();
 
   if (!more_params) {
@@ -547,23 +462,4 @@ cpp11::list SqliteResultImpl::peek_first_row() {
 // the entry point raises it as an RSQLite_error condition.
 void SqliteResultImpl::raise_sqlite_exception(sqlite3* conn, int rc) {
   throw SqliteError::from_connection(sqlite3_errmsg(conn), conn, rc);
-}
-
-// A value SQLite refuses to bind, such as one over its length limit,
-// would otherwise be bound as NULL.
-// The result is marked complete, so that no fetch reads the reset statement;
-// in dbBind(), the result is left unbound instead.
-// The next dbBind() resets the statement and binds afresh.
-// It throws a SqliteError with SQLite's result code,
-// so that read_ahead() can keep it like the error of a step.
-void SqliteResultImpl::raise_bind_exception(int j, int rc) {
-  complete_ = true;
-  std::string message = "Can't bind parameter " + std::to_string(j);
-  const char* name = sqlite3_bind_parameter_name(stmt, j);
-  if (name != NULL) {
-    message += std::string(" (") + name + ")";
-  }
-  message +=
-    " in row " + std::to_string(group_ + 1) + ": " + sqlite3_errmsg(conn) + ".";
-  throw SqliteError::from_connection(message, conn, rc);
 }

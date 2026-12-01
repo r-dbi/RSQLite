@@ -52,7 +52,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   A copy that fails releases its locks on the destination.
 
 - An SQLite error in `dbFetch()` or `dbGetQuery()` carries the rows that the fetch read before the error,
-  as a data frame in the field `rows` of the condition, instead of losing them (#872).
+  as a data frame in the field `rows` of the condition, instead of losing them (#872, #945).
   The rows have the types and row names that the fetch would have returned, and count in `dbGetRowCount()`.
   The error of the step past the rows of the previous fetch carries zero rows.
   Errors while converting values and interrupts carry no rows.

@@ -93,6 +93,11 @@ void DbConnection::copy_to(const DbConnectionPtr& pDest) {
 }
 
 void DbConnection::disconnect() {
+  // sqlite3_close_v2() keeps the handle alive while statements remain,
+  // so unregister the busy handler before its R callback is released.
+  if (pConn_) {
+    sqlite3_busy_handler(pConn_, NULL, NULL);
+  }
   sqlite3_close_v2(pConn_);
   pConn_ = NULL;
   release_callback_data();
@@ -108,14 +113,18 @@ bool DbConnection::check_utf8() const {
 
 void DbConnection::set_busy_handler(SEXP r_callback) {
   check_connection();
+  // Also clears a timeout, so that NULL fails immediately as documented.
+  sqlite3_busy_handler(pConn_, NULL, NULL);
   release_callback_data();
 
-  if (!Rf_isNull(r_callback)) {
-    R_PreserveObject(r_callback);
-    busy_callback_ = r_callback;
+  if (Rf_isNull(r_callback)) {
+    return;
   }
 
-  if (busy_callback_ && Rf_isInteger(busy_callback_)) {
+  R_PreserveObject(r_callback);
+  busy_callback_ = r_callback;
+
+  if (Rf_isInteger(busy_callback_)) {
     sqlite3_busy_timeout(pConn_, INTEGER(busy_callback_)[0]);
   } else {
     sqlite3_busy_handler(pConn_, busy_callback_helper, busy_callback_);

@@ -71,8 +71,10 @@ test_that("a schema is anything that nanoarrow converts to a schema", {
   stream$release()
   expect_identical(arrow_formats(chunk), c(a = "g", b = "u"))
 
-  skip_if_not_installed("arrow")
-  stream <- dbGetQueryArrow(con, "SELECT 1 AS a, 2 AS b", schema = arrow::schema(b = arrow::int8()))
+  # Also a nanoarrow_vctr, through its method of as_nanoarrow_schema()
+  skip_if_not("nanoarrow_vctr" %in% getNamespaceExports("nanoarrow"))
+  vctr <- nanoarrow::nanoarrow_vctr(nanoarrow::na_struct(list(b = nanoarrow::na_int8())))
+  stream <- dbGetQueryArrow(con, "SELECT 1 AS a, 2 AS b", schema = vctr)
   expect_identical(schema_formats(stream$get_schema()), c(a = "i", b = "c"))
   stream$release()
 })

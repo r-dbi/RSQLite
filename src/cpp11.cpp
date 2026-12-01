@@ -181,6 +181,13 @@ extern "C" SEXP _RSQLite_result_set_rows_affected(SEXP res, SEXP n) {
     return R_NilValue;
   END_CPP11
 }
+// result.cpp
+SEXP result_fetch_declining(DbResult* res, double n);
+extern "C" SEXP _RSQLite_result_fetch_declining(SEXP res, SEXP n) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(result_fetch_declining(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res), cpp11::as_cpp<cpp11::decay_t<double>>(n)));
+  END_CPP11
+}
 // rsqlite.cpp
 cpp11::strings rsqliteVersion();
 extern "C" SEXP _RSQLite_rsqliteVersion() {
@@ -224,6 +231,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_result_column_info",           (DL_FUNC) &_RSQLite_result_column_info,           1},
     {"_RSQLite_result_create",                (DL_FUNC) &_RSQLite_result_create,                3},
     {"_RSQLite_result_fetch",                 (DL_FUNC) &_RSQLite_result_fetch,                 2},
+    {"_RSQLite_result_fetch_declining",       (DL_FUNC) &_RSQLite_result_fetch_declining,       2},
     {"_RSQLite_result_get_placeholder_names", (DL_FUNC) &_RSQLite_result_get_placeholder_names, 1},
     {"_RSQLite_result_has_completed",         (DL_FUNC) &_RSQLite_result_has_completed,         1},
     {"_RSQLite_result_release",               (DL_FUNC) &_RSQLite_result_release,               1},

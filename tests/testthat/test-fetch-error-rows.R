@@ -104,6 +104,11 @@ test_that("a handled error of a fetch doesn't keep its rows alive", {
     gc()
     gc()[2, 1]
   }
+  # The first error costs memory of its own, e.g., for compiling code
+  tryCatch(
+    dbGetQuery(con, "SELECT json(column1) FROM (VALUES ('[1]'), ('oops'))"),
+    RSQLite_error = identity
+  )
   before <- vcells()
   err <- tryCatch(dbGetQuery(con, sql), RSQLite_error = identity)
   expect_equal(nrow(err$rows), 499999L)

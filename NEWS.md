@@ -8,9 +8,8 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   as unnamed parameters, instead of refusing them as named (#927).
 
 - For read-only queries, `dbGetQuery(n = k)` and `dbFetch(n = k)` return k rows without an error
-  where they failed before because the step past the k-th row failed;
-  `dbHasCompleted()` stays `FALSE`,
-  and the next fetch raises that error.
+  where they failed before because the step past the k-th row failed.
+  After `dbFetch()`, `dbHasCompleted()` stays `FALSE` until the next fetch raises that error.
   Statements that write still fail at once (#933).
 
 - `dbClearResult()` called from a calling handler of a warning that `dbFetch()` or `dbColumnInfo()` raises, or from a busy handler,

@@ -345,10 +345,11 @@ test_that("a date that can't be parsed fails a fetch if warnings are errors", {
   res <- dbSendQuery(con, "SELECT d FROM t")
   on.exit(dbClearResult(res), add = TRUE, after = FALSE)
 
+  # The warning comes once the fetch has read all rows: they are lost
   withr::with_options(
     list(warn = 2),
     expect_error(dbFetch(res), "Unknown string format")
   )
   expect_true(dbHasCompleted(res))
-  expect_equal(dbGetRowCount(res), 0L)
+  expect_equal(dbGetRowCount(res), 3L)
 })

@@ -105,19 +105,25 @@ void check_time_of_day(const std::string& text) {
   }
 }
 
+const char* const unknown_format_warning =
+  "Unknown string format, NA is returned.";
+const char* const blob_warning = "Cannot convert blob, NA is returned.";
+
 }  // namespace
 
 SqliteColumnDataSource::SqliteColumnDataSource(
   sqlite3_stmt* stmt_,
   const int j_,
   bool with_alt_types_,
-  bool check_utf8_
+  bool check_utf8_,
+  std::vector<const char*>* value_warnings_
 )
     : DbColumnDataSource(j_),
       stmt(stmt_),
       with_alt_types(with_alt_types_),
       check_utf8(check_utf8_),
-      n_invalid_strings(0) {}
+      n_invalid_strings(0),
+      value_warnings(value_warnings_) {}
 
 DATA_TYPE SqliteColumnDataSource::get_data_type() const {
   if (with_alt_types) {
@@ -281,12 +287,12 @@ double SqliteColumnDataSource::fetch_date() const {
   if (dt == SQLITE_TEXT) {
     int64_t days;
     if (!parse_date(fetch_text(), days)) {
-      cpp11::warning(std::string("Unknown string format, NA is returned."));
+      value_warnings->push_back(unknown_format_warning);
       return NA_REAL;
     }
     return static_cast<double>(days);
   } else if (dt == SQLITE_BLOB) {
-    cpp11::warning(std::string("Cannot convert blob, NA is returned."));
+    value_warnings->push_back(blob_warning);
     return NA_REAL;
   } else {
     return static_cast<double>(sqlite3_column_int(get_stmt(), get_j()));
@@ -299,13 +305,13 @@ double SqliteColumnDataSource::fetch_datetime_local() const {
   if (dt == SQLITE_TEXT) {
     ParsedTime dttm;
     if (!parse_datetime_local(fetch_text(), dttm)) {
-      cpp11::warning(std::string("Unknown string format, NA is returned."));
+      value_warnings->push_back(unknown_format_warning);
       return NA_REAL;
     }
     // A time east of UTC is ahead of it, as in SQLite's `datetime()`.
     return dttm.micros * 1e-6 - dttm.offset_secs;
   } else if (dt == SQLITE_BLOB) {
-    cpp11::warning(std::string("Cannot convert blob, NA is returned."));
+    value_warnings->push_back(blob_warning);
     return NA_REAL;
   } else {
     return sqlite3_column_double(get_stmt(), get_j());
@@ -323,7 +329,7 @@ double SqliteColumnDataSource::fetch_time() const {
   if (dt == SQLITE_TEXT) {
     ParsedTime tm;
     if (!parse_time(fetch_text(), tm)) {
-      cpp11::warning(std::string("Unknown string format, NA is returned."));
+      value_warnings->push_back(unknown_format_warning);
       return NA_REAL;
     }
     double secs = tm.micros * 1e-6;
@@ -336,7 +342,7 @@ double SqliteColumnDataSource::fetch_time() const {
     }
     return secs;
   } else if (dt == SQLITE_BLOB) {
-    cpp11::warning(std::string("Cannot convert blob, NA is returned."));
+    value_warnings->push_back(blob_warning);
     return NA_REAL;
   } else {
     return sqlite3_column_double(get_stmt(), get_j());

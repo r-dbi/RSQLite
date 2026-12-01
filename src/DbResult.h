@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "DbResultImplDecl.h"
@@ -94,7 +95,8 @@ public:
     const struct ArrowSchema* schema,
     const std::vector<int>& indexes
   );
-  cpp11::list fetch(int n_max = -1);
+  // See SqliteResultImpl::fetch()
+  cpp11::list fetch(int n_max, std::vector<std::string>& warnings);
   // The next Arrow chunk of at most `n_max` rows, all of them if negative,
   // kept until it is handed out, see SqliteResultImpl::fetch_arrow_chunk()
   void fetch_arrow_chunk(int64_t n_max);
@@ -114,7 +116,8 @@ public:
   // See SqliteResultImpl::claim_arrow_fetch()
   void claim_arrow_fetch();
   // Fetches into a sink other than a data frame's, see SqliteRowSink.h,
-  // without claiming the result for a kind of fetch
+  // without claiming the result for a kind of fetch.
+  // For the tests only, see result_fetch_declining()
   void fetch_into(SqliteRowSink& sink);
 
   cpp11::list get_column_info();

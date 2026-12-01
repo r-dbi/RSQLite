@@ -44,7 +44,10 @@ void DbColumn::finalize(const int n_) {
   n = n_;
 }
 
-void DbColumn::warn_type_conflicts(const cpp11::r_string& name) const {
+void DbColumn::add_type_conflict_warning(
+  const std::string& name,
+  std::vector<std::string>& warnings
+) const {
   std::set<DATA_TYPE> my_data_types_seen = data_types_seen;
   DATA_TYPE dt = get_last_storage()->get_data_type();
 
@@ -69,11 +72,9 @@ void DbColumn::warn_type_conflicts(const cpp11::r_string& name) const {
     return;
   }
 
-  cpp11::r_string name_utf8 = name;
-
+  // The name is taken as the UTF-8 bytes from sqlite3_column_name()
   std::stringstream ss;
-  ss << "Column `" << static_cast<std::string>(name_utf8)
-     << "`: " << "mixed type, first seen values of type "
+  ss << "Column `" << name << "`: " << "mixed type, first seen values of type "
      << format_data_type(dt) << ", " << "coercing other values of type ";
 
   bool first = true;
@@ -88,12 +89,13 @@ void DbColumn::warn_type_conflicts(const cpp11::r_string& name) const {
     ss << format_data_type(*it);
   }
 
-  cpp11::warning("%s", ss.str().c_str());
+  warnings.push_back(ss.str());
 }
 
-// The name is taken as the UTF-8 bytes from sqlite3_column_name(),
-// so that nothing is allocated unless there is something to warn about
-void DbColumn::warn_invalid_strings(const std::string& name) const {
+void DbColumn::add_invalid_string_warning(
+  const std::string& name,
+  std::vector<std::string>& warnings
+) const {
   const int64_t n_invalid = source->get_n_invalid_strings();
   if (n_invalid == 0) {
     return;
@@ -108,8 +110,7 @@ void DbColumn::warn_invalid_strings(const std::string& name) const {
   }
   ss << ", NA is returned";
 
-  // The message is an argument, not a format
-  cpp11::warning("%s", ss.str().c_str());
+  warnings.push_back(ss.str());
 }
 
 DbColumn::operator SEXP() const {

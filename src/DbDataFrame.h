@@ -28,14 +28,16 @@ public:
   void set_col_values();
   bool advance();
 
-  cpp11::list get_data();
-  // `warn = false` leaves out the warnings about the values,
-  // for the rows of a fetch that fails
-  cpp11::list get_data(std::vector<DATA_TYPE>& types, bool warn = true);
+  // Appends the warnings about the values to `warnings`, unless NULL,
+  // as for the rows of a fetch that fails
+  cpp11::list get_data(
+    std::vector<DATA_TYPE>& types,
+    std::vector<std::string>* warnings
+  );
   // A data frame of zero rows, with the column types that set_col_values()
   // would give the columns for the current row,
   // or that they have if the statement is on no row.
-  // Reads no value: reading converts it, which can raise warnings
+  // Reads no value: reading converts it, which can give warnings
   // and change the storage class SQLite reports to the fetch that returns it.
   cpp11::list peek_data(std::vector<DATA_TYPE>& types, bool has_row);
   size_t get_ncols() const;

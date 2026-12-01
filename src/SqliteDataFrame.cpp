@@ -8,10 +8,16 @@ SqliteDataFrame::SqliteDataFrame(
   const int n_max_,
   const std::vector<DATA_TYPE>& types,
   bool with_alt_types,
-  bool check_utf8
+  bool check_utf8,
+  std::vector<const char*>* value_warnings
 )
     : DbDataFrame(
-        new SqliteColumnDataSourceFactory(stmt, with_alt_types, check_utf8),
+        new SqliteColumnDataSourceFactory(
+          stmt,
+          with_alt_types,
+          check_utf8,
+          value_warnings
+        ),
         names,
         n_max_,
         types
@@ -30,7 +36,15 @@ SqliteDataFrameSink::SqliteDataFrameSink(
     : n_max(n_max_),
       n(0),
       types(types_),
-      data(stmt, names, n_max_, types_, with_alt_types, check_utf8) {}
+      data(
+        stmt,
+        names,
+        n_max_,
+        types_,
+        with_alt_types,
+        check_utf8,
+        &value_warnings
+      ) {}
 
 void SqliteDataFrameSink::append() {
   data.set_col_values();
@@ -46,10 +60,17 @@ int64_t SqliteDataFrameSink::remaining() const {
 }
 
 cpp11::sexp SqliteDataFrameSink::finish(bool failed) {
-  out = data.get_data(types, !failed);
+  if (!failed) {
+    warnings.assign(value_warnings.begin(), value_warnings.end());
+  }
+  out = data.get_data(types, failed ? NULL : &warnings);
   return out;
 }
 
 cpp11::list SqliteDataFrameSink::get_data() const {
   return out;
+}
+
+void SqliteDataFrameSink::take_warnings(std::vector<std::string>& out_) {
+  out_.swap(warnings);
 }

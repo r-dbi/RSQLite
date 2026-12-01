@@ -5,7 +5,6 @@
 #include "DbColumnDataSource.h"
 #include "DbColumnDataSourceFactory.h"
 #include <boost/bind.hpp>
-#include <boost/range/algorithm_ext/for_each.hpp>
 
 DbDataFrame::DbDataFrame(
   DbColumnDataSourceFactory* factory_,
@@ -38,13 +37,10 @@ bool DbDataFrame::advance() {
   return (n_max < 0 || i < n_max);
 }
 
-cpp11::list DbDataFrame::get_data() {
-  // Throws away new data types
-  std::vector<DATA_TYPE> types_;
-  return get_data(types_);
-}
-
-cpp11::list DbDataFrame::get_data(std::vector<DATA_TYPE>& types_, bool warn) {
+cpp11::list DbDataFrame::get_data(
+  std::vector<DATA_TYPE>& types_,
+  std::vector<std::string>* warnings
+) {
   // Trim back to what we actually used
   finalize_cols();
 
@@ -56,17 +52,13 @@ cpp11::list DbDataFrame::get_data(std::vector<DATA_TYPE>& types_, bool warn) {
     boost::mem_fn(&DbColumn::get_type)
   );
 
-  if (warn) {
-    boost::for_each(
-      data,
-      names,
-      boost::bind(&DbColumn::warn_type_conflicts, _1, _2)
-    );
-    boost::for_each(
-      data,
-      names,
-      boost::bind(&DbColumn::warn_invalid_strings, _1, _2)
-    );
+  if (warnings != NULL) {
+    for (size_t j = 0; j < data.size(); ++j) {
+      data[j].add_type_conflict_warning(names[j], *warnings);
+    }
+    for (size_t j = 0; j < data.size(); ++j) {
+      data[j].add_invalid_string_warning(names[j], *warnings);
+    }
   }
 
   cpp11::writable::list out(data.size());

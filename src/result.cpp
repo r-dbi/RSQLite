@@ -121,13 +121,25 @@ bool result_valid(cpp11::external_pointer<DbResultPtr> res_) {
 // An error raised from here through cpp11 stays referenced
 // by cpp11's unwind token until the next error that unwinds through it,
 // and with it the rows.
+//
+// The warnings about the values come once the fetch has returned,
+// as plain warnings without a call:
+// their handlers find the result as the fetch left it, not busy.
+// A warning made an error, as with options(warn = 2), or a handler that exits
+// drops the rows of this fetch, which count as fetched,
+// and the next fetch goes on after them.
 [[cpp11::register]]
 cpp11::list result_fetch(DbResult* res, const int n) {
   std::string message;
   int extended_code = SQLITE_ERROR;
   std::unique_ptr<cpp11::sexp> rows;
   try {
-    return res->fetch(n);
+    std::vector<std::string> warnings;
+    cpp11::list out = res->fetch(n, warnings);
+    for (size_t i = 0; i < warnings.size(); ++i) {
+      cpp11::warning("%s", warnings[i].c_str());
+    }
+    return out;
   } catch (SqliteError& e) {
     message = e.what();
     extended_code = e.extended_code();

@@ -54,6 +54,9 @@ protected:
 
 // Parameters given as a list of R vectors of equal length,
 // one vector per placeholder and one element per set.
+// The constructor checks the type of every vector and list element,
+// so that a list with a vector that can't be bound throws before binding,
+// and the result keeps its previous bind, as for an Arrow stream.
 // The list protects the vectors for as long as the source lives,
 // across the fetches that bind the later sets.
 class SqliteListParamSource : public SqliteParamSource {
@@ -67,6 +70,7 @@ public:
   virtual bool bind_next_row(sqlite3_stmt* stmt);
 
 private:
+  static void check_type(SEXP value_);
   void bind_parameter(
     sqlite3_stmt* stmt,
     int pos,

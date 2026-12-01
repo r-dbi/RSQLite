@@ -188,12 +188,13 @@ test_that("a later parameter set that fails to bind in dbBind() keeps the change
 
   dbExecute(con, "CREATE TABLE t (x BLOB)")
   res <- dbSendStatement(con, "INSERT INTO t VALUES (?)")
+  connection_limit_length(con@ptr, 30L)
 
   cnd <- expect_error(
-    dbBind(res, list(list(as.raw(1), as.raw(2), "c", as.raw(4)))),
-    "Can only bind lists of raw vectors (or NULL)",
+    dbBind(res, list(list(as.raw(1), as.raw(2), as.raw(seq_len(31)), as.raw(4)))),
+    "Can't bind parameter 1 in row 3: string or blob too big.",
     fixed = TRUE,
-    class = "RSQLite_error_error"
+    class = "RSQLite_error_toobig"
   )
   expect_identical(conditionCall(cnd)[[1]], quote(dbBind))
   expect_false(dbHasCompleted(res))
@@ -423,7 +424,7 @@ test_that("a failed dbBind() leaves a statement unbound", {
   expect_equal(dbGetRowsAffected(res), 1L)
 })
 
-test_that("an unsupported parameter type leaves an unbound result", {
+test_that("an unsupported parameter type keeps the previous binding", {
   con <- dbConnect(SQLite(), ":memory:")
   on.exit(dbDisconnect(con), add = TRUE)
 
@@ -436,7 +437,7 @@ test_that("an unsupported parameter type leaves an unbound result", {
 
   expect_error(dbBind(res, list(list(1))), "raw vectors")
   expect_false(dbHasCompleted(res))
-  expect_error(dbFetch(res), "needs to be bound")
+  expect_identical(dbFetch(res)$x, "b")
 
   dbBind(res, list("c"))
   expect_identical(dbFetch(res)$x, "c")
@@ -448,6 +449,7 @@ test_that("a failed dbBind() leaves the result unbound whichever row fails", {
   dbExecute(con, "CREATE TABLE u (x INTEGER UNIQUE)")
 
   res <- dbSendStatement(con, "INSERT INTO u VALUES (?)")
+  connection_limit_length(con@ptr, 30L)
 
   # The third row fails in the statement, after the first two were written
   expect_error(dbBind(res, list(c(1L, 2L, 1L, 3L))), "UNIQUE")
@@ -456,7 +458,7 @@ test_that("a failed dbBind() leaves the result unbound whichever row fails", {
   expect_error(dbFetch(res), "needs to be bound")
 
   # The first row fails to bind
-  expect_error(dbBind(res, list(list(1))), "raw vectors")
+  expect_error(dbBind(res, list(strrep("a", 31))), "too big")
   expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowsAffected(res), 0L)
   expect_error(dbFetch(res), "needs to be bound")
@@ -513,9 +515,39 @@ test_that("dbBind() with input refused before binding keeps the previous binding
   dbFetch(res, n = 1)
   # Wrong number of parameters
   expect_error(dbBind(res, list(1, 2)))
+  # A vector of a type that can't be bound
+  expect_error(dbBind(res, list(1i)), "type complex", class = "RSQLite_error_error")
+  # A list with an element that can't be bound, after one that can
+  expect_error(
+    dbBind(res, list(list(as.raw(1), 1))),
+    "Can only bind lists of raw vectors (or NULL)",
+    fixed = TRUE,
+    class = "RSQLite_error_error"
+  )
   expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 1)
   expect_equal(dbFetch(res)$x, 2:3)
+})
+
+test_that("dbBind() runs no parameter set of a vector of a type it can't bind", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+  dbExecute(con, "CREATE TABLE t (x, y)")
+
+  res <- dbSendStatement(con, "INSERT INTO t VALUES (?, ?)")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+  dbBind(res, list(1:2, 3:4))
+
+  bad <- list(
+    list(3:5, list(as.raw(1), NULL, "c")),
+    list(3:4, c(1i, 2i))
+  )
+  for (params in bad) {
+    expect_error(dbBind(res, params), class = "RSQLite_error_error")
+    expect_true(dbHasCompleted(res))
+    expect_equal(dbGetRowsAffected(res), 2L)
+  }
+  expect_equal(dbGetQuery(con, "SELECT x FROM t")$x, 1:2)
 })
 
 test_that("dbBind() binds a list whose names are all empty by position", {

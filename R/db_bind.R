@@ -27,9 +27,15 @@ db_bind <- function(res, params, ..., allow_named_superset,
 }
 
 # Binds the rows of `stream`, a nanoarrow_array_stream of struct arrays
-# or an object that nanoarrow converts to one, such as a data frame,
-# as dbBind() binds the rows of a data frame:
+# or an object that nanoarrow converts to one, such as a data frame:
 # the statement runs once per row.
+# The values bind as dbBind() binds the data frame
+# that nanoarrow::convert_array_stream() makes of `stream`,
+# with two deliberate differences.
+# A null row of a struct array binds NULL to every placeholder,
+# where the data frame keeps the values of the columns.
+# uint32, int64 and uint64 values bind as INTEGER,
+# where the data frame holds doubles that bind as REAL.
 # Named placeholders take the columns of the same name,
 # anonymous and numbered ones take the columns by position,
 # with the rules and errors of dbBind().

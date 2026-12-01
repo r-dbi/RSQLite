@@ -44,7 +44,9 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   `dbHasCompleted()` returns `FALSE`
   and `dbGetRowsAffected()` counts the rows changed since that bind.
   `dbFetch()` then asks for a new bind with "Query needs to be bound before fetching".
-  Input that `dbBind()` refuses before binding, such as the wrong number of parameters, keeps the previous binding.
+  Input that `dbBind()` refuses before binding keeps the previous binding:
+  the wrong number of parameters, or a vector it can't bind, such as a complex one or a list with an element that is neither raw nor `NULL`.
+  Before, the parameter sets before such a list element ran (#976).
   RSQLite 3.54.1 returned `TRUE` and `NA` when the first row failed to bind (#936).
 
 - `sqliteIsTransacting()`, and `sqliteCopyDatabase()` from a disconnected connection,
@@ -72,7 +74,8 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   `dbFetch()` then returns zero rows, the first time after each bind with a warning that the rows were discarded.
   `dbGetQuery()` and `dbSendQuery()` still return the rows, as `dbSendStatement()` does for a read-only statement or `EXPLAIN`.
   An interrupt stops a long run of parameter sets of any statement, like an error in one of them.
-  An SQLite error in `dbExecute()` names `dbSendStatement()` as its call instead of `dbSendQuery()`.
+  An SQLite error of such a statement in `dbExecute()` names `dbSendStatement()` as its call, or `dbBind()` when `params` are given.
+  RSQLite 3.54.1 gave no call.
 
 - `dbDisconnect()` unregisters a busy handler set by `sqliteSetBusyHandler()` with a function,
   so that a step of a result left open on the connection fails with an error without calling the released handler,

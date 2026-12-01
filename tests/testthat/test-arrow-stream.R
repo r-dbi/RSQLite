@@ -173,7 +173,6 @@ test_that("an error of SQLite in the middle of a stream comes through get_next()
   expect_identical(arrow_values(stream$get_next())$id, c(1, 2, 3))
   expect_error(stream$get_next(), "malformed JSON")
   expect_true(dbHasCompleted(res))
-  expect_null(stream$get_next())
 
   # The failure of the step after a full chunk comes with the next one
   dbClearResult(res)
@@ -182,7 +181,6 @@ test_that("an error of SQLite in the middle of a stream comes through get_next()
   expect_identical(arrow_values(stream$get_next())$id, c(1, 2))
   expect_identical(arrow_values(stream$get_next())$id, c(3, 4))
   expect_error(stream$get_next(), "malformed JSON")
-  expect_null(stream$get_next())
 
   # Also when nanoarrow pulls the chunks
   dbClearResult(res)
@@ -191,6 +189,195 @@ test_that("an error of SQLite in the middle of a stream comes through get_next()
     nanoarrow::convert_array_stream(read_arrow_stream(res, 2)),
     "malformed JSON"
   )
+})
+
+test_that("a failure of a stream is final", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_json_error_at_5()
+  sql <- "SELECT id, length(json(v)) AS j FROM t1"
+  # The error code EIO and the message of get_last_error(), as nanoarrow reports them
+  failed <- "[5] malformed JSON"
+
+  # Not the end of a complete stream: every later call fails the same way
+  res <- local_arrow_result(con, sql)
+  stream <- read_arrow_stream(res, 3)
+  expect_identical(arrow_values(stream$get_next())$id, c(1, 2, 3))
+  for (i in 1:3) {
+    expect_error(stream$get_next(), failed, fixed = TRUE)
+  }
+  expect_true(dbHasCompleted(res))
+  # The schema read before stays readable
+  expect_identical(stream$get_schema()$children$id$format, "l")
+
+  # A failure while the schema is read fails get_schema() too
+  dbClearResult(res)
+  res <- local_arrow_result(con, sql)
+  stream <- read_arrow_stream(res, 5)
+  for (i in 1:3) {
+    expect_error(stream$get_schema(), failed, fixed = TRUE)
+    expect_error(stream$get_next(), failed, fixed = TRUE)
+    expect_error(nanoarrow::convert_array_stream(stream), failed, fixed = TRUE)
+  }
+
+  # Also once the result is cleared
+  dbClearResult(res)
+  expect_error(stream$get_next(), failed, fixed = TRUE)
+
+  # A cleared result fails the stream with EINVAL
+  res <- local_arrow_result(con, "SELECT 1 AS x")
+  stream <- read_arrow_stream(res)
+  dbClearResult(res)
+  for (i in 1:3) {
+    expect_error(
+      stream$get_next(),
+      "[22] Can't read an Arrow stream after its result has been cleared.",
+      fixed = TRUE
+    )
+  }
+})
+
+test_that("a condition that leaves the warnings keeps the chunk for the next call", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  sql <- "SELECT column1 AS x FROM (VALUES (1), ('a'), (3), (4))"
+  converted <- "Column `x`: 1 value of type text converted to int64"
+
+  # A warning made an error: the call fails with EAGAIN,
+  # and the next one hands out the chunk without warning again
+  res <- local_arrow_result(con, sql)
+  stream <- read_arrow_stream(res, 2)
+  withr::with_options(
+    list(warn = 2),
+    expect_error(
+      stream$get_next(),
+      paste("[11] (converted from warning)", converted),
+      fixed = TRUE
+    )
+  )
+  chunk <- expect_warnings(stream$get_next())
+  expect_identical(arrow_values(chunk)$x, c(1, 0))
+  expect_identical(arrow_values(stream$get_next())$x, c(3, 4))
+  expect_null(stream$get_next())
+
+  # A handler that exits doesn't run: the stream fails instead,
+  # since its callback must return
+  dbClearResult(res)
+  res <- local_arrow_result(con, sql)
+  stream <- read_arrow_stream(res, 2)
+  expect_error(
+    tryCatch(stream$get_next(), warning = function(w) "exited"),
+    paste("[11]", converted),
+    fixed = TRUE
+  )
+  expect_identical(arrow_values(stream$get_next())$x, c(1, 0))
+  expect_identical(arrow_values(stream$get_next())$x, c(3, 4))
+  expect_null(stream$get_next())
+})
+
+test_that("a condition that leaves the warnings keeps the chunk while nanoarrow converts", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  sql <- "SELECT column1 AS x FROM (VALUES (1), ('a'), (3), (4), (5))"
+  converted <- "Column `x`: 1 value of type text converted to int64"
+  ptype <- data.frame(x = double())
+
+  # A warning made an error
+  res <- local_arrow_result(con, sql)
+  stream <- read_arrow_stream(res, 2)
+  withr::with_options(
+    list(warn = 2),
+    expect_error(
+      nanoarrow::convert_array_stream(stream, ptype),
+      paste("(11): (converted from warning)", converted),
+      fixed = TRUE
+    )
+  )
+  # The kept chunk isn't counted as fetched
+  expect_equal(dbGetRowCount(res), 0L)
+  values <- expect_warnings(nanoarrow::convert_array_stream(stream, ptype))
+  expect_identical(values$x, c(1, 0, 3, 4, 5))
+
+  # A handler that exits
+  dbClearResult(res)
+  res <- local_arrow_result(con, sql)
+  stream <- read_arrow_stream(res, 2)
+  expect_error(
+    tryCatch(
+      nanoarrow::convert_array_stream(stream, ptype),
+      warning = function(w) "exited"
+    ),
+    paste("(11):", converted),
+    fixed = TRUE
+  )
+  values <- expect_warnings(nanoarrow::convert_array_stream(stream, ptype))
+  expect_identical(values$x, c(1, 0, 3, 4, 5))
+})
+
+test_that("a stream can be released from a handler of its own warning", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  sql <- "SELECT column1 AS x FROM (VALUES (1), ('a'), (3))"
+  for (drop in c(FALSE, TRUE)) {
+    # Not registered with the connection, so that R can free it
+    res <- new(
+      "SQLiteResult",
+      sql = sql,
+      ptr = result_create(con@ptr, sql, FALSE),
+      conn = con,
+      bigint = con@bigint
+    )
+    stream <- read_arrow_stream(res, 2)
+    env <- environment()
+    # The running call goes on with its state and the result,
+    # which R may free meanwhile,
+    # and nanoarrow fails when it asks the released stream for the schema
+    expect_error(
+      withCallingHandlers(
+        stream$get_next(),
+        warning = function(w) {
+          stream$release()
+          if (drop) {
+            rm("res", envir = env)
+          }
+          gc()
+          invokeRestart("muffleWarning")
+        }
+      ),
+      "already been released",
+      info = drop
+    )
+    expect_error(stream$get_next(), "already been released", info = drop)
+    if (!drop) {
+      expect_equal(dbGetRowCount(res), 2L)
+      dbClearResult(res)
+    }
+    gc()
+  }
+})
+
+test_that("a stream released from a handler fails its later callbacks", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  # The warning comes with the second chunk,
+  # and nanoarrow asks the released stream for a third one
+  res <- local_arrow_result(
+    con,
+    "SELECT column1 AS x FROM (VALUES (1), (2), ('a'), (4), (5))"
+  )
+  stream <- read_arrow_stream(res, 2)
+  expect_error(
+    withCallingHandlers(
+      nanoarrow::convert_array_stream(stream),
+      warning = function(w) {
+        stream$release()
+        invokeRestart("muffleWarning")
+      }
+    ),
+    "(22): Can't read an Arrow stream after it has been released.",
+    fixed = TRUE
+  )
+  # The rest stays with the result
+  expect_identical(arrow_values(fetch_arrow_chunk(res))$x, 5)
 })
 
 test_that("a stream released before its end leaves the rest to the result", {

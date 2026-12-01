@@ -35,6 +35,8 @@ private:
   // A statement that writes, sent with dbSendStatement():
   // each execution runs to the end, see step()
   const bool run_to_end_;
+  // Set once such an execution has dropped a row, see fetch_rows()
+  bool rows_dropped_;
   // 64 bits: a result read in chunks can pass INT_MAX rows,
   // and a statement can change as many
   int64_t nrows_;

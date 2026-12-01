@@ -22,7 +22,11 @@ SqliteResultImpl::SqliteResultImpl(
       complete_(false),
       ready_(false),
       bind_started_(false),
-      run_to_end_(is_statement && !sqlite3_stmt_readonly(stmt)),
+      run_to_end_(
+        is_statement && !sqlite3_stmt_readonly(stmt) &&
+        sqlite3_stmt_isexplain(stmt) == 0
+      ),
+      rows_dropped_(false),
       nrows_(0),
       total_changes_start_(sqlite3_total_changes64(conn)),
       group_(0),
@@ -173,6 +177,7 @@ void SqliteResultImpl::bind(const cpp11::list& params) {
 
   // A new execution starts: the error kept from the previous one is dropped
   error_kept_ = false;
+  rows_dropped_ = false;
   kept_error_.clear();
   kept_error_code_ = SQLITE_OK;
 
@@ -375,6 +380,13 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
       "or `dbGetRowsAffected()`?"
     );
   }
+  if (rows_dropped_) {
+    cpp11::warning(
+      "%s",
+      "The rows of a statement sent with `dbSendStatement()` were discarded. "
+      "Use `dbSendQuery()` or `dbGetQuery()` to fetch them."
+    );
+  }
 
   // Rows count as fetched once they are returned,
   // also in the condition of an SQLite error that ends the fetch:
@@ -478,12 +490,27 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
 // dropping the rows:
 // every parameter set runs, an error of any of them is raised,
 // and SQLite counts the changes, which it does when the statement finishes.
-// A statement that only reads changes nothing,
+// A PRAGMA that writes and returns a row also drops it,
+// and dbFetch() warns about the rows dropped.
+// A statement that only reads changes nothing, nor does EXPLAIN,
 // and its rows are left to dbFetch() as before.
+// An interrupt, checked every 1000 steps, ends the execution like an error:
+// cpp11 turns it into a C++ exception that unwinds through the catch below.
 void SqliteResultImpl::step() {
   try {
-    while (step_run() || (run_to_end_ && !complete_))
-      ;
+    for (unsigned int n = 1;; ++n) {
+      // TRUE: the next parameter set is bound
+      if (!step_run()) {
+        // On a row, or past the last parameter set
+        if (complete_ || !run_to_end_) {
+          break;
+        }
+        rows_dropped_ = true;
+      }
+      if (n % 1000 == 0) {
+        cpp11::check_user_interrupt();
+      }
+    }
   } catch (...) {
     complete_ = true;
     sqlite3_reset(stmt);

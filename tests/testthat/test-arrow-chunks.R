@@ -332,3 +332,13 @@ test_that("a result fetched as a data frame can't be fetched as Arrow arrays", {
   expect_error(fetch_arrow_chunk(res), class = "RSQLite_error_fetch_kind")
   expect_equal(dbFetch(res)$x, 4L)
 })
+
+test_that("a data-frame fetch claims the result also if its warning fails", {
+  skip_if_not_installed("nanoarrow")
+  con <- local_arrow_con()
+  res <- local_arrow_result(con, "CREATE TABLE t (x)")
+  withr::local_options(warn = 2)
+  expect_error(dbFetch(res), "should only be used with `SELECT`")
+  # The user asked for a data frame
+  expect_error(fetch_arrow_chunk(res), class = "RSQLite_error_fetch_kind")
+})

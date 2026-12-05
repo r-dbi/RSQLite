@@ -104,6 +104,10 @@ result_set_rows_affected <- function(res, n) {
   invisible(.Call(`_RSQLite_result_set_rows_affected`, res, n))
 }
 
+result_set_arrow_max_bytes <- function(res, max_bytes) {
+  invisible(.Call(`_RSQLite_result_set_arrow_max_bytes`, res, max_bytes))
+}
+
 result_fetch_declining <- function(res, n) {
   .Call(`_RSQLite_result_fetch_declining`, res, n)
 }

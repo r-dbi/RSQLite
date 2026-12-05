@@ -5,11 +5,13 @@ SqliteArrowChunkSink::SqliteArrowChunkSink(
   sqlite3_stmt* stmt_,
   const int64_t n_max_,
   const bool with_alt_types_,
+  const int64_t max_bytes_,
   std::vector<ARROW_KIND>& kinds_
 )
     : stmt(stmt_),
       n_max(n_max_),
       with_alt_types(with_alt_types_),
+      max_bytes(max_bytes_),
       n(0),
       kinds(kinds_) {}
 
@@ -30,6 +32,19 @@ void SqliteArrowChunkSink::begin(
       with_alt_types
     );
   }
+}
+
+bool SqliteArrowChunkSink::takes_row() {
+  for (size_t j = 0; j < columns.size(); ++j) {
+    if (!columns[j].fits(max_bytes)) {
+      // With no rows before it, no chunk can take the value
+      if (n == 0) {
+        columns[j].stop_too_long(max_bytes);
+      }
+      return false;
+    }
+  }
+  return true;
 }
 
 void SqliteArrowChunkSink::append() {

@@ -7,6 +7,7 @@
 #include <boost/shared_ptr.hpp>
 #include "sqlite3-cpp.h"
 #include "DbColumnDataType.h"
+#include "SqliteArrowKind.h"
 
 class DbConnection;
 typedef boost::shared_ptr<DbConnection> DbConnectionPtr;
@@ -65,6 +66,9 @@ private:
   int kept_error_code_;
   // The kind of fetch that claimed the result, FK_NONE until one does
   FETCH_KIND fetch_kind_;
+  // The Arrow types of the columns, fixed by the first Arrow chunk
+  // of an execution and empty until then, see SqliteArrowChunkSink.h.
+  std::vector<ARROW_KIND> arrow_kinds_;
 
 public:
   SqliteResultImpl(

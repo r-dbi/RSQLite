@@ -109,13 +109,15 @@ as_table <- function(schema, table) {
 #' and the transaction is aborted with a "database is locked" error.
 #'
 #' Note that every database connection has its own busy timeout or handler function.
+#' Each call to `sqliteSetBusyHandler()` replaces the timeout or handler function set before,
+#' so setting a timeout removes a handler function and vice versa.
 #'
 #' Calling `sqliteSetBusyHandler()` on a connection that is not connected is an error.
 #'
 #' @param dbObj A [SQLiteConnection-class] object.
 #' @param handler Specifies what to do when the database is locked by another transaction.
 #' It can be:
-#' * `NULL`: fail immediately,
+#' * `NULL`: fail immediately, also removing a timeout or handler function set before,
 #' * an integer scalar: this is a timeout in milliseconds that corresponds to `PRAGMA busy_timeout`,
 #' * an R function: this function is called with one argument, see details below.
 #' @return Invisible `NULL`.

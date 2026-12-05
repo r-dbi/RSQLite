@@ -252,3 +252,107 @@ test_that("busy_handler timeout", {
   }
   expect_true(time <  as.difftime(timeout, units = "secs"))
 })
+
+test_that("busy_handler NULL fails immediately (#968)", {
+  skip_on_cran()
+
+  # A regression aborts R, so the busy events run in a subprocess.
+  # This test makes use of the installed package!
+  out <- callr::r(function() {
+    dbfile <- tempfile()
+    con1 <- DBI::dbConnect(RSQLite::SQLite(), dbfile)
+    con2 <- DBI::dbConnect(RSQLite::SQLite(), dbfile)
+    on.exit(DBI::dbDisconnect(con2), add = TRUE)
+    on.exit(DBI::dbDisconnect(con1), add = TRUE)
+
+    DBI::dbExecute(con1, "BEGIN IMMEDIATE")
+    try_begin <- function() {
+      tic <- Sys.time()
+      msg <- tryCatch(
+        DBI::dbExecute(con2, "BEGIN IMMEDIATE"),
+        error = conditionMessage
+      )
+      list(msg = msg, time = as.numeric(Sys.time() - tic, units = "secs"))
+    }
+
+    RSQLite::sqliteSetBusyHandler(con2, NULL)
+    fresh <- try_begin()
+
+    RSQLite::sqliteSetBusyHandler(con2, function(n) 1L)
+    RSQLite::sqliteSetBusyHandler(con2, NULL)
+    after_function <- try_begin()
+
+    RSQLite::sqliteSetBusyHandler(con2, 10000L)
+    RSQLite::sqliteSetBusyHandler(con2, NULL)
+    after_timeout <- try_begin()
+
+    list(fresh = fresh, after_function = after_function, after_timeout = after_timeout)
+  })
+
+  for (res in out) {
+    expect_match(res$msg, "database is locked")
+    expect_lt(res$time, 5)
+  }
+})
+
+test_that("busy_handler replaces the previous one and survives dbDisconnect() (#968)", {
+  skip_on_cran()
+
+  # A regression aborts R, so the busy events run in a subprocess.
+  # This test makes use of the installed package!
+  out <- callr::r(function() {
+    dbfile <- tempfile()
+    con1 <- DBI::dbConnect(RSQLite::SQLite(), dbfile)
+    on.exit(DBI::dbDisconnect(con1), add = TRUE)
+    DBI::dbExecute(con1, "CREATE TABLE t (x)")
+    con2 <- DBI::dbConnect(RSQLite::SQLite(), dbfile)
+
+    calls <- c(old = 0L, new = 0L, after_timeout = 0L, at_disconnect = 0L)
+    counter <- function(name) {
+      force(name)
+      function(n) {
+        calls[[name]] <<- calls[[name]] + 1L
+        if (n >= 2) 0L else 1L
+      }
+    }
+    try_begin <- function() {
+      tryCatch(
+        DBI::dbExecute(con2, "BEGIN IMMEDIATE"),
+        error = conditionMessage
+      )
+    }
+
+    DBI::dbExecute(con1, "BEGIN IMMEDIATE")
+
+    RSQLite::sqliteSetBusyHandler(con2, counter("old"))
+    RSQLite::sqliteSetBusyHandler(con2, counter("new"))
+    replaced <- try_begin()
+
+    RSQLite::sqliteSetBusyHandler(con2, 10000L)
+    RSQLite::sqliteSetBusyHandler(con2, counter("after_timeout"))
+    after_timeout <- try_begin()
+
+    DBI::dbExecute(con1, "COMMIT")
+
+    # The handler is still set when the connection is closed
+    # while a result keeps the SQLite handle alive.
+    RSQLite::sqliteSetBusyHandler(con2, counter("at_disconnect"))
+    res <- DBI::dbSendQuery(con2, "SELECT * FROM t WHERE x = ?")
+    suppressWarnings(DBI::dbDisconnect(con2))
+    gc()
+    DBI::dbExecute(con1, "BEGIN EXCLUSIVE")
+    DBI::dbExecute(con1, "INSERT INTO t VALUES (1)")
+    try(DBI::dbBind(res, list(1)), silent = TRUE)
+    DBI::dbClearResult(res)
+    DBI::dbExecute(con1, "COMMIT")
+
+    list(calls = calls, replaced = replaced, after_timeout = after_timeout)
+  })
+
+  expect_match(out$replaced, "database is locked")
+  expect_match(out$after_timeout, "database is locked")
+  expect_equal(
+    out$calls,
+    c(old = 0L, new = 3L, after_timeout = 3L, at_disconnect = 0L)
+  )
+})

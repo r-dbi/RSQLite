@@ -12,7 +12,7 @@ sqliteSetBusyHandler(dbObj, handler)
 \item{handler}{Specifies what to do when the database is locked by another transaction.
 It can be:
 \itemize{
-\item \code{NULL}: fail immediately,
+\item \code{NULL}: fail immediately, also removing a timeout or handler function set before,
 \item an integer scalar: this is a timeout in milliseconds that corresponds to \verb{PRAGMA busy_timeout},
 \item an R function: this function is called with one argument, see details below.
 }}
@@ -58,6 +58,8 @@ If the callback function fails, then RSQLite will print a warning,
 and the transaction is aborted with a "database is locked" error.
 
 Note that every database connection has its own busy timeout or handler function.
+Each call to \code{sqliteSetBusyHandler()} replaces the timeout or handler function set before,
+so setting a timeout removes a handler function and vice versa.
 
 Calling \code{sqliteSetBusyHandler()} on a connection that is not connected is an error.
 }

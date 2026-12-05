@@ -5,6 +5,7 @@
 #include <boost/shared_ptr.hpp>
 #include <boost/scoped_ptr.hpp>
 #include <cstdint>
+#include <memory>
 
 #include "DbResultImplDecl.h"
 #include "SqliteArrowCoercion.h"
@@ -15,9 +16,12 @@ class SqliteRowSink;
 struct ArrowArray;
 struct ArrowSchema;
 
-// Owned by the external pointer of a result, see result_create()
+// Owned by the external pointer of a result, see result_create().
+// A std::shared_ptr, so that an Arrow stream can refer to the result
+// with a std::weak_ptr, which the vendored Boost lacks,
+// see SqliteArrowStream.cpp.
 class DbResult;
-typedef boost::shared_ptr<DbResult> DbResultPtr;
+typedef std::shared_ptr<DbResult> DbResultPtr;
 
 // DbResult --------------------------------------------------------------------
 
@@ -51,6 +55,7 @@ public:
   // The next Arrow chunk of at most `n_max` rows, all of them if negative,
   // kept until it is handed out, see SqliteResultImpl::fetch_arrow_chunk()
   void fetch_arrow_chunk(int64_t n_max);
+  const struct ArrowSchema* arrow_chunk_schema() const;
   void take_arrow_chunk(
     struct ArrowArray* array,
     struct ArrowSchema* schema,
@@ -63,6 +68,8 @@ public:
     int64_t execution
   );
   int64_t executions() const;
+  // See SqliteResultImpl::claim_arrow_fetch()
+  void claim_arrow_fetch();
   // Fetches into a sink other than a data frame's, see SqliteRowSink.h,
   // without claiming the result for a kind of fetch
   void fetch_into(SqliteRowSink& sink);

@@ -112,6 +112,8 @@ public:
   // and keeps them as the next chunk until take_arrow_chunk() hands it out.
   // A chunk that is kept already is the next one: no rows are read.
   void fetch_arrow_chunk(int64_t n_max);
+  // The schema of the next chunk, after fetch_arrow_chunk()
+  const struct ArrowSchema* arrow_chunk_schema() const;
   // Moves the next chunk to `array` and `schema`, after fetch_arrow_chunk(),
   // and the values that its column types changed to `coercions`
   void take_arrow_chunk(
@@ -131,6 +133,9 @@ public:
     int64_t execution
   );
   int64_t executions() const;
+  // Claims the result for Arrow fetches before any is made,
+  // as an Arrow stream does when it is created, see SqliteArrowStream.cpp
+  void claim_arrow_fetch();
   // Reads rows into `sink` until it has enough or the result is complete,
   // see SqliteRowSink.h
   void fetch_into(SqliteRowSink& sink);

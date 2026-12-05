@@ -21,7 +21,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   After `dbFetch()`, `dbHasCompleted()` stays `FALSE` until the next fetch raises that error.
   Statements that write still fail at once (#933).
 
-- `dbClearResult()` called from a calling handler of a warning that `dbFetch()` or `dbColumnInfo()` raises, or from a busy handler,
+- `dbClearResult()` called from a calling handler of a warning that `dbFetch()` raises, or from a busy handler,
   fails for the result whose fetch or bind is running, instead of freeing its statement under the running code and crashing R.
   A fetch, a bind or `dbColumnInfo()` of that result from such a handler fails too, and so does a new query on its connection (#934).
 
@@ -70,6 +70,12 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   `dbGetQuery()` and `dbSendQuery()` still return the rows, as `dbSendStatement()` does for a read-only statement or `EXPLAIN`.
   An interrupt stops a long run of parameter sets of any statement, like an error in one of them.
   An SQLite error in `dbExecute()` names `dbSendStatement()` as its call instead of `dbSendQuery()`.
+
+- `dbColumnInfo()` and `dbFetch(n = 0)` decide the column types of the next row without converting its values.
+  They no longer warn about values of mixed types or about values that `extended_types = TRUE` can't convert,
+  and no longer fail when SQLite runs out of memory for a large text value; the types they return are unchanged.
+  The fetch that returns the row warns about it,
+  also about a blob in a character column, which their conversion turned into text before (#951).
 
 
 # RSQLite 3.54.1 (2026-11-28)

@@ -18,3 +18,36 @@ read_arrow_stream <- function(res, n = 65536L) {
   }
   result_create_arrow_stream(res@ptr, as.integer(n))
 }
+
+# Raises the warnings about the values of a chunk that an Arrow stream hands out,
+# see warn_coercions() in src/SqliteArrowStream.cpp.
+# Returns NULL, or the message of an error or interrupt that stopped the warnings,
+# such as a warning made an error with options(warn = 2):
+# the stream fails with it, and the handlers further out don't see it.
+# Saves the message of each condition in `conditions$message`:
+# the stream fails with the last one when a jump leaves this function,
+# as a handler further out that exits does.
+warn_coercions_stream <- function(coercions, conditions) {
+  tryCatch(
+    withCallingHandlers(
+      {
+        warn_coercions(coercions)
+        NULL
+      },
+      condition = function(cnd) {
+        conditions$message <- stream_condition_message(cnd)
+      }
+    ),
+    error = stream_condition_message,
+    interrupt = stream_condition_message
+  )
+}
+
+# NA for an interrupt, which has no message:
+# the stream supplies one, see condition_message() in src/SqliteArrowStream.cpp
+stream_condition_message <- function(cnd) {
+  if (inherits(cnd, "interrupt")) {
+    return(NA_character_)
+  }
+  conditionMessage(cnd)
+}

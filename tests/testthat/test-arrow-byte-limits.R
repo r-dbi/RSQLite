@@ -100,10 +100,10 @@ test_that("a value beyond the limit on its own fails after the rows before it", 
     ),
     fixed = TRUE
   )
-  # As any error of a fetch, it ends the result
-  expect_true(dbHasCompleted(res))
+  # As any error of an Arrow fetch, it ends the execution: later fetches fail too
+  expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 2)
-  expect_equal(fetch_arrow_chunk(res)$length, 0)
+  expect_error(fetch_arrow_chunk(res), "exceeds the limit")
   dbClearResult(res)
 
   # Also in the first row of a result, and in a binary column
@@ -113,7 +113,7 @@ test_that("a value beyond the limit on its own fails after the rows before it", 
     "Column `b`: a value of 11 bytes exceeds the limit of 10 bytes",
     fixed = TRUE
   )
-  expect_true(dbHasCompleted(res))
+  expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 0)
 })
 
@@ -133,7 +133,7 @@ test_that("a value beyond the limit on its own fails also in a column of NULLs",
     expect_equal(chunk$length, 1, info = n)
     expect_equal(arrow_formats(chunk), c(a = "n"), info = n)
     expect_error(fetch_arrow_chunk(res), message, fixed = TRUE)
-    expect_true(dbHasCompleted(res))
+    expect_false(dbHasCompleted(res))
     expect_equal(dbGetRowCount(res), 1)
     dbClearResult(res)
   }
@@ -150,7 +150,7 @@ test_that("a value beyond the limit on its own fails also in a column of NULLs",
     "Column `a`: a value of 6 bytes exceeds the limit of 5 bytes",
     fixed = TRUE
   )
-  expect_true(dbHasCompleted(res))
+  expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 1)
 })
 
@@ -171,7 +171,7 @@ test_that("text beyond the limit on its own fails also if it isn't valid UTF-8",
       message,
       fixed = TRUE
     )
-    expect_true(dbHasCompleted(res))
+    expect_false(dbHasCompleted(res))
     dbClearResult(res)
   }
 
@@ -184,7 +184,7 @@ test_that("text beyond the limit on its own fails also if it isn't valid UTF-8",
     res <- local_limited_result(con, sql, 5)
     expect_equal(fetch_arrow_chunk(res, 1)$length, 1)
     expect_error(fetch_arrow_chunk(res), message, fixed = TRUE)
-    expect_true(dbHasCompleted(res))
+    expect_false(dbHasCompleted(res))
     expect_equal(dbGetRowCount(res), 1)
     dbClearResult(res)
   }
@@ -245,7 +245,7 @@ test_that("a chunk ended by the limit leaves the read-ahead to the next one", {
   expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 4)
   expect_error(fetch_arrow_chunk(res), "malformed JSON")
-  expect_true(dbHasCompleted(res))
+  expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 4)
   dbClearResult(res)
 
@@ -253,7 +253,7 @@ test_that("a chunk ended by the limit leaves the read-ahead to the next one", {
   res <- local_limited_result(con, sql, 6)
   fetch_arrow_chunk(res)
   expect_error(fetch_arrow_chunk(res), "malformed JSON")
-  expect_true(dbHasCompleted(res))
+  expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 4)
 })
 
@@ -272,9 +272,9 @@ test_that("a chunk full by its rows keeps a refused parameter for the next one",
   expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 3)
   expect_error(fetch_arrow_chunk(res), "string or blob too big")
-  expect_true(dbHasCompleted(res))
+  expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 3)
-  expect_equal(fetch_arrow_chunk(res)$length, 0)
+  expect_error(fetch_arrow_chunk(res), "string or blob too big")
 
   dbBind(res, list("e"))
   expect_identical(arrow_values(fetch_arrow_chunk(res))$s, "e")

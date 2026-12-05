@@ -432,6 +432,17 @@ void result_set_arrow_max_bytes(SqliteResult* res, double max_bytes) {
   res->set_arrow_max_bytes(static_cast<int64_t>(max_bytes));
 }
 
+// For the tests: simulates an interrupt after the `n`-th row of the next
+// Arrow fetch of `res` that reads that many, until the next bind,
+// see SqliteResultImpl::check_interrupt()
+[[cpp11::register]]
+void result_set_interrupt_after_rows(SqliteResult* res, int n) {
+  if (n < 1) {
+    cpp11::stop("`n` must be positive.");
+  }
+  res->set_interrupt_after_rows(n);
+}
+
 namespace {
 
 // For the tests: counts the rows of a fetch,

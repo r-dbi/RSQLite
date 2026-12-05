@@ -74,6 +74,23 @@ void connection_release(cpp11::external_pointer<DbConnectionPtr> con_) {
   // don't release here to make sure a nice error message is delivered
 }
 
+// The values that the column types changed in Arrow chunks read
+// on another thread from results that R no longer holds,
+// see DbConnection::orphan_queue(), as coercions_as_list() gives them,
+// or NULL; the connection forgets them.
+// Also after dbDisconnect(), and for a connection without its pointer.
+[[cpp11::register]]
+SEXP connection_take_thread_coercions(SEXP con) {
+  if (TYPEOF(con) != EXTPTRSXP || R_ExternalPtrAddr(con) == NULL) {
+    return R_NilValue;
+  }
+  check_connection_tag(con);
+  DbConnectionPtr* ptr = static_cast<DbConnectionPtr*>(R_ExternalPtrAddr(con));
+  std::vector<ArrowCoercion> coercions;
+  (*ptr)->orphan_queue()->take(coercions);
+  return coercions_as_list(coercions);
+}
+
 [[cpp11::register]]
 bool connection_in_transaction(DbConnectionPtr* con) {
   return con->get()->in_transaction();

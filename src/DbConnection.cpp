@@ -123,7 +123,8 @@ DbConnection::DbConnection(
       n_dropped_results_(0),
       with_alt_types_(with_alt_types),
       check_utf8_(check_utf8),
-      busy_callback_(NULL) {
+      busy_callback_(NULL),
+      orphans_(std::make_shared<ArrowWarningQueue>()) {
   // Get the underlying database connection
   // Always ensure URI filenames are enabled so that parameters like vfs= and
   // immutable= work.
@@ -273,6 +274,10 @@ void DbConnection::add_dropped_result(const int n) {
 
 long DbConnection::n_dropped_results() const {
   return n_dropped_results_;
+}
+
+const ArrowWarningQueuePtr& DbConnection::orphan_queue() const {
+  return orphans_;
 }
 
 bool DbConnection::with_alt_types() const {

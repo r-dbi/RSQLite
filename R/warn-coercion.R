@@ -32,12 +32,28 @@ fetch_arrow_chunk_warn <- function(ptr, n, schema = NULL) {
 
 # Raises the warnings about the values of the Arrow chunks that a stream
 # of the result `ptr` read on another thread, see src/SqliteArrowStream.cpp,
-# before R's calls on the result, once.
+# before R's calls on the result, once,
+# with those of results of its connection that R no longer holds,
+# see flush_connection_warnings().
 # Raised here, not in C++: a handler may clear the result,
 # and the call that follows finds it cleared.
 # Fails at once while another thread reads a stream of the result.
 flush_thread_warnings <- function(ptr) {
   coercions <- result_take_thread_coercions(ptr)
+  if (!is.null(coercions)) {
+    warn_coercions(coercions)
+  }
+}
+
+# Raises the warnings about the values of the Arrow chunks that streams read
+# on another thread from results of the connection `conn` that R no longer
+# holds, such as the stream of dbGetQueryArrow(),
+# see DbConnection::orphan_queue():
+# before R's next query on the connection and after dbDisconnect(), once.
+# R's calls on any result of the connection raise them too,
+# see flush_thread_warnings().
+flush_connection_warnings <- function(conn) {
+  coercions <- connection_take_thread_coercions(conn@ptr)
   if (!is.null(coercions)) {
     warn_coercions(coercions)
   }

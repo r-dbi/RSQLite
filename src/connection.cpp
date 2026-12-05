@@ -22,14 +22,17 @@ cpp11::external_pointer<DbConnectionPtr> connection_connect(
   bool with_alt_types = false,
   bool check_utf8 = false
 ) {
-  return with_sqlite_errors([&] {
+  return with_sqlite_errors([&]() -> SEXP {
     DbConnectionPtr* pConn = new DbConnectionPtr(
       new DbConnection(path, allow_ext, flags, vfs, with_alt_types, check_utf8)
     );
 
     cpp11::external_pointer<DbConnectionPtr> con(pConn, true);
     R_SetExternalPtrTag(con, connection_tag());
-    return con;
+    // The SEXP itself, as cpp11's move constructor of an external_pointer
+    // would make a new one without the tag and the finalizer,
+    // see result_create()
+    return static_cast<SEXP>(con);
   });
 }
 

@@ -8,6 +8,7 @@ SqliteArrowStream.o: \
   MainThread.h \
   RSQLite.h \
   SqliteArrowCoercion.h \
+  SqliteArrowKind.h \
   SqliteArrowStream.cpp \
   SqliteArrowStream.h \
   pch.h \

@@ -294,13 +294,16 @@ cpp11::list DbResult::fetch(const int n_max, FetchWarnings& warnings) {
   return out;
 }
 
-void DbResult::fetch_arrow_chunk(const int64_t n_max) {
+void DbResult::fetch_arrow_chunk(
+  const int64_t n_max,
+  const std::vector<ARROW_KIND>* requested
+) {
   run_guarded(busy_, [&] {
     // A C++ exception, as on another thread
     if (!is_active()) {
       throw std::runtime_error("Inactive result set");
     }
-    impl->fetch_arrow_chunk(n_max);
+    impl->fetch_arrow_chunk(n_max, requested);
   });
 }
 
@@ -354,13 +357,13 @@ bool DbResult::serialized() const {
   return !impl || impl->serialized();
 }
 
-void DbResult::claim_arrow_fetch() {
-  run_guarded(busy_, [&] { impl->claim_arrow_fetch(); });
+void DbResult::claim_arrow_fetch(const std::vector<ARROW_KIND>* requested) {
+  run_guarded(busy_, [&] { impl->claim_arrow_fetch(requested); });
 }
 
-void DbResult::prepare_arrow_stream() {
+void DbResult::prepare_arrow_stream(const std::vector<ARROW_KIND>* requested) {
   run_guarded(busy_, [&] {
-    impl->claim_arrow_fetch();
+    impl->claim_arrow_fetch(requested);
     impl->read_params_to_end();
   });
 }

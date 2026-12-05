@@ -6,17 +6,21 @@
 #include <vector>
 #include "DbResult.h"
 #include "SqliteArrowCoercion.h"
+#include "SqliteArrowKind.h"
 
 struct ArrowArrayStream;
 
 // Fills `stream`, whose release callback is NULL,
 // with an Arrow array stream over the rows of the current execution
 // of `result`, in chunks of at most `n_max` rows, all of them if negative,
-// see SqliteArrowStream.cpp
+// see SqliteArrowStream.cpp,
+// with the column types that `requested` requests unless NULL,
+// see SqliteResultImpl::check_arrow_request()
 void init_arrow_stream(
   struct ArrowArrayStream* stream,
   const DbResultPtr& result,
-  int64_t n_max
+  int64_t n_max,
+  const std::vector<ARROW_KIND>* requested
 );
 
 // Drops the shares of results that Arrow streams dropped on a thread

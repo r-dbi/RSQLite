@@ -7,6 +7,7 @@ connection.o: \
   RSQLite.h \
   RSQLite_types.h \
   SqliteArrowCoercion.h \
+  SqliteArrowKind.h \
   SqliteArrowStream.h \
   SqliteError.h \
   SqliteResult.h \

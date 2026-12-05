@@ -337,7 +337,35 @@ bool offsets_outside_data(const struct ArrowArrayView* values, int64_t row) {
   return start < 0 || end < start || end > values->buffer_views[2].size_bytes;
 }
 
+// The type of the values that a column of the type `child` binds:
+// a dictionary binds its values, with indices of any integer type
+void view_bound_type(
+  const struct ArrowSchema* child,
+  struct ArrowSchemaView* type
+) {
+  struct ArrowError error;
+  ArrowErrorInit(&error);
+  check_arrow(
+    ArrowSchemaViewInit(type, child, &error),
+    "Can't read the schema of the Arrow parameters",
+    &error
+  );
+  if (type->type == NANOARROW_TYPE_DICTIONARY) {
+    check_arrow(
+      ArrowSchemaViewInit(type, child->dictionary, &error),
+      "Can't read the schema of the Arrow parameters",
+      &error
+    );
+  }
+}
+
 }  // namespace
+
+bool SqliteArrowParamSource::can_bind_column(const struct ArrowSchema* child) {
+  struct ArrowSchemaView type;
+  view_bound_type(child, &type);
+  return can_bind(type.type);
+}
 
 // The checks need only the schema, so that bind_arrow_stream() in R
 // can make them before it reads a stream to its end
@@ -347,8 +375,6 @@ std::vector<SqliteArrowParamType> SqliteArrowParamSource::check_types(
   const std::vector<int>& indexes
 ) {
   // bind_arrow_stream() in R checks that the stream is of struct arrays
-  struct ArrowError error;
-  ArrowErrorInit(&error);
   std::vector<SqliteArrowParamType> types;
   for (size_t k = 0; k < indexes.size(); ++k) {
     if (indexes[k] < 0 || indexes[k] >= schema->n_children) {
@@ -356,19 +382,7 @@ std::vector<SqliteArrowParamType> SqliteArrowParamSource::check_types(
     }
     const struct ArrowSchema* child = schema->children[indexes[k]];
     struct ArrowSchemaView type;
-    check_arrow(
-      ArrowSchemaViewInit(&type, child, &error),
-      "Can't read the schema of the Arrow parameters",
-      &error
-    );
-    // A dictionary binds its values, with indices of any integer type
-    if (type.type == NANOARROW_TYPE_DICTIONARY) {
-      check_arrow(
-        ArrowSchemaViewInit(&type, child->dictionary, &error),
-        "Can't read the schema of the Arrow parameters",
-        &error
-      );
-    }
+    view_bound_type(child, &type);
     if (!can_bind(type.type)) {
       const int pos = static_cast<int>(k) + 1;
       std::string message = "Can't bind parameter " + std::to_string(pos);

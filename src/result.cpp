@@ -3,6 +3,7 @@
 #include "DbArrow.h"
 #include "SqliteArrowStream.h"
 #include "SqliteError.h"
+#include "SqliteParamSource.h"
 #include "SqliteRowSink.h"
 #include "MainThread.h"
 #include <chrono>
@@ -684,6 +685,18 @@ void result_bind_arrow_stream(
   with_sqlite_errors([&] { res->bind_arrow(array_stream, param_indexes); });
 }
 
+static const struct ArrowSchema* arrow_schema_from_xptr(SEXP schema_xptr) {
+  struct ArrowSchema* schema = NULL;
+  if (TYPEOF(schema_xptr) == EXTPTRSXP &&
+      Rf_inherits(schema_xptr, "nanoarrow_schema")) {
+    schema = static_cast<struct ArrowSchema*>(R_ExternalPtrAddr(schema_xptr));
+  }
+  if (schema == NULL || schema->release == NULL) {
+    cpp11::stop("`schema` must be a nanoarrow_schema.");
+  }
+  return schema;
+}
+
 // Checks a stream by its schema `schema_xptr`
 // against the placeholders as result_bind_arrow_stream() will,
 // before bind_arrow_stream() in R reads any of its arrays,
@@ -695,18 +708,95 @@ bool result_check_arrow_params(
   SEXP schema_xptr,
   cpp11::integers indexes
 ) {
-  struct ArrowSchema* schema = NULL;
-  if (TYPEOF(schema_xptr) == EXTPTRSXP &&
-      Rf_inherits(schema_xptr, "nanoarrow_schema")) {
-    schema = static_cast<struct ArrowSchema*>(R_ExternalPtrAddr(schema_xptr));
-  }
-  if (schema == NULL || schema->release == NULL) {
-    cpp11::stop("`schema` must be a nanoarrow_schema.");
-  }
+  const struct ArrowSchema* schema = arrow_schema_from_xptr(schema_xptr);
   const std::vector<int> param_indexes(indexes.begin(), indexes.end());
   return with_sqlite_errors([&] {
     return res->check_arrow_params(schema, param_indexes);
   });
+}
+
+// Whether result_bind_arrow_stream() can bind each child
+// of the struct schema `schema_xptr`, for dbAppendTableArrow() in R
+[[cpp11::register]]
+cpp11::logicals arrow_schema_can_bind(SEXP schema_xptr) {
+  const struct ArrowSchema* schema = arrow_schema_from_xptr(schema_xptr);
+  const R_xlen_t n = static_cast<R_xlen_t>(schema->n_children);
+  std::vector<bool> can_bind(n);
+  with_sqlite_errors([&] {
+    for (R_xlen_t k = 0; k < n; ++k) {
+      can_bind[k] =
+        SqliteArrowParamSource::can_bind_column(schema->children[k]);
+    }
+  });
+  cpp11::writable::logicals out(n);
+  for (R_xlen_t k = 0; k < n; ++k) {
+    out[k] = can_bind[k] ? TRUE : FALSE;
+  }
+  return out;
+}
+
+// The first value beyond INT64_MAX in the uint64 child `column`, 0-based,
+// of the struct array `array_xptr` of the type `schema_xptr`,
+// as a list of its row, 1-based, and the value as a string, or NULL.
+// The fallback of dbAppendTableArrow() in R converts uint64 to integer64,
+// where such a value would wrap or become NA, and refuses it instead,
+// as SqliteArrowParamSource::bind_parameter() refuses it.
+// Unlike there, a null row of the struct array is checked too:
+// the fallback binds the values of the children for it.
+[[cpp11::register]]
+SEXP arrow_uint64_beyond_int64(SEXP array_xptr, SEXP schema_xptr, int column) {
+  const struct ArrowSchema* schema = arrow_schema_from_xptr(schema_xptr);
+  struct ArrowArray* array = NULL;
+  if (TYPEOF(array_xptr) == EXTPTRSXP &&
+      Rf_inherits(array_xptr, "nanoarrow_array")) {
+    array = static_cast<struct ArrowArray*>(R_ExternalPtrAddr(array_xptr));
+  }
+  if (array == NULL || array->release == NULL) {
+    cpp11::stop("`array` must be a nanoarrow_array.");
+  }
+  int64_t found_row = -1;
+  uint64_t found_value = 0;
+  with_sqlite_errors([&] {
+    struct ArrowError error;
+    ArrowErrorInit(&error);
+    nanoarrow::UniqueArrayView view;
+    check_arrow(
+      ArrowArrayViewInitFromSchema(view.get(), schema, &error),
+      "Can't read the schema of the Arrow parameters",
+      &error
+    );
+    check_arrow(
+      ArrowArrayViewSetArray(view.get(), array, &error),
+      "Can't read the Arrow parameters",
+      &error
+    );
+    if (column < 0 || column >= view->n_children ||
+        view->children[column]->storage_type != NANOARROW_TYPE_UINT64) {
+      throw std::runtime_error("Internal error: not a uint64 column.");
+    }
+    const struct ArrowArrayView* values = view->children[column];
+    for (int64_t row = 0; row < view->length; ++row) {
+      // The offset of the struct array applies to its children,
+      // whose views add only their own offsets
+      const int64_t i = view->offset + row;
+      if (ArrowArrayViewIsNull(values, i)) {
+        continue;
+      }
+      const uint64_t value = ArrowArrayViewGetUIntUnsafe(values, i);
+      if (value > static_cast<uint64_t>(INT64_MAX)) {
+        found_row = row;
+        found_value = value;
+        return;
+      }
+    }
+  });
+  if (found_row < 0) {
+    return R_NilValue;
+  }
+  return cpp11::writable::list(
+    { cpp11::as_sexp(static_cast<double>(found_row + 1)),
+      cpp11::as_sexp(std::to_string(found_value)) }
+  );
 }
 
 // Held for the whole call, as every call that uses the statement is,

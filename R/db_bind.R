@@ -72,6 +72,15 @@ bind_arrow_stream <- function(res, stream, call = dbi_call(parent.frame())) {
     )
   }
 
+  bind_arrow_columns(res, stream, schema, param_indexes, call = call)
+}
+
+# Binds the columns `param_indexes` of `stream`, whose schema is `schema`,
+# to the placeholders in their order, as bind_arrow_stream() does
+# once it has matched the placeholders to the columns.
+# Also called by dbAppendTableArrow(), whose placeholders take the columns
+# by position whatever their names.
+bind_arrow_columns <- function(res, stream, schema, param_indexes, call) {
   indexes <- param_indexes - 1L
   read_first <- rethrow(
     result_check_arrow_params(res@ptr, schema, indexes),

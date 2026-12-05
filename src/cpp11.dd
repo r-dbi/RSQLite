@@ -5,6 +5,7 @@ cpp11.o: \
   DbResultImplDecl.h \
   RSQLite.h \
   RSQLite_types.h \
+  SqliteArrowCoercion.h \
   SqliteResult.h \
   cpp11.cpp \
   sqlite3-cpp.h \

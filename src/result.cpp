@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "RSQLite_types.h"
 #include "SqliteError.h"
+#include "SqliteRowSink.h"
 #include <memory>
 #include <stdexcept>
 
@@ -179,4 +180,47 @@ void result_set_rows_fetched(SqliteResult* res, double n) {
 [[cpp11::register]]
 void result_set_rows_affected(SqliteResult* res, double n) {
   res->set_rows_affected(row_count_from_double(n));
+}
+
+namespace {
+
+// For the tests: counts the rows of a fetch,
+// and declines the row after the first `n`
+class DecliningRowSink : public SqliteRowSink {
+  const int64_t n_;
+  int64_t count_;
+
+public:
+  explicit DecliningRowSink(int64_t n) : n_(n), count_(0) {}
+
+  bool takes_row() {
+    return count_ < n_;
+  }
+  void append() {
+    ++count_;
+  }
+  int64_t remaining() const {
+    return -1;
+  }
+  cpp11::sexp finish(bool) {
+    return R_NilValue;
+  }
+
+  int64_t count() const {
+    return count_;
+  }
+};
+
+}  // namespace
+
+// For the tests: fetches `n` rows without converting them,
+// through a sink that declines the next row, see SqliteRowSink::takes_row().
+// Returns the number of rows fetched.
+[[cpp11::register]]
+SEXP result_fetch_declining(DbResult* res, double n) {
+  return with_sqlite_errors([&] {
+    DecliningRowSink sink(row_count_from_double(n));
+    res->fetch_into(sink);
+    return row_count_as_sexp(sink.count());
+  });
 }

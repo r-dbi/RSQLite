@@ -1,0 +1,365 @@
+# An error that leaves a fetch completes the result,
+# so that no later fetch restarts the statement from its first row.
+# The rows that the failed fetch read are not returned and don't count.
+
+test_that("an error in the middle of a result completes it", {
+  con <- local_json_error_at_5()
+  res <- dbSendQuery(con, "SELECT id, json(v) AS j FROM t1")
+  withr::defer(dbClearResult(res))
+
+  expect_equal(dbFetch(res, n = 3)$id, 1:3)
+  # The step onto row 5 is one of this fetch's own steps,
+  # not one past its last row, so the error comes from this fetch
+  expect_error(dbFetch(res, n = 3), "malformed JSON")
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 3L)
+
+  # The statement is not restarted from the first row
+  out <- dbFetch(res)
+  expect_equal(nrow(out), 0L)
+  expect_named(out, c("id", "j"))
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 3L)
+
+  # The structure stays available
+  out <- dbFetch(res, n = 0)
+  expect_equal(nrow(out), 0L)
+  expect_named(out, c("id", "j"))
+  info <- dbColumnInfo(res)
+  expect_equal(info$name, c("id", "j"))
+  expect_equal(info$type, c("integer", "character"))
+  expect_equal(dbGetRowCount(res), 3L)
+})
+
+test_that("an error in a later parameter set completes the result", {
+  con <- local_json_error_at_5()
+  res <- dbSendQuery(con, "SELECT id, json(v) AS j FROM t1 WHERE id >= ?")
+  withr::defer(dbClearResult(res))
+
+  dbBind(res, list(c(6L, 1L)))
+  expect_equal(dbFetch(res, n = 1)$id, 6L)
+  expect_error(dbFetch(res), "malformed JSON")
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 1L)
+  expect_equal(nrow(dbFetch(res)), 0L)
+  expect_equal(dbGetRowCount(res), 1L)
+
+  # A new bind makes the result usable again
+  dbBind(res, list(6L))
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbFetch(res)$id, 6L)
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 1L)
+})
+
+test_that("a later parameter set that fails to bind is not run with NULL", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  res <- dbSendQuery(con, "SELECT ? AS x")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  dbBind(res, list(list(as.raw(1), "a")))
+  expect_error(dbFetch(res), "raw vectors")
+  expect_true(dbHasCompleted(res))
+  expect_equal(nrow(dbFetch(res)), 0L)
+  expect_equal(dbGetRowCount(res), 0L)
+})
+
+test_that("a write that fails in a fetch is not run again", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+  dbExecute(con, "CREATE TABLE k (x INTEGER CHECK (x > 0))")
+
+  res <- dbSendQuery(con, "INSERT INTO k VALUES (?) RETURNING x")
+
+  # The second parameter set fails while the fetch steps on
+  dbBind(res, list(c(1L, -2L, 3L)))
+  expect_error(dbFetch(res), "CHECK constraint failed")
+  expect_true(dbHasCompleted(res))
+  expect_equal(nrow(expect_no_error(dbFetch(res))), 0L)
+  expect_equal(dbGetRowCount(res), 0L)
+
+  # The second parameter set fails in the step past the last row of a fetch,
+  # which raises the error at once because the statement writes
+  dbBind(res, list(c(4L, -5L, 6L)))
+  expect_error(dbFetch(res, n = 1), "CHECK constraint failed")
+  expect_true(dbHasCompleted(res))
+  expect_equal(nrow(expect_no_error(dbFetch(res))), 0L)
+  dbClearResult(res)
+
+  expect_equal(dbGetQuery(con, "SELECT x FROM k")$x, c(1L, 4L))
+})
+
+test_that("a fetch doesn't run a write again after its dbBind() failed", {
+  path <- withr::local_tempfile(fileext = ".sqlite")
+  con <- dbConnect(SQLite(), path)
+  on.exit(dbDisconnect(con), add = TRUE)
+  dbExecute(con, "CREATE TABLE t (x)")
+
+  con2 <- dbConnect(SQLite(), path)
+  on.exit(dbDisconnect(con2), add = TRUE)
+  sqliteSetBusyHandler(con2, 0L)
+
+  res <- dbSendQuery(con2, "INSERT INTO t VALUES (?) RETURNING x")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  # The first step of the bind fails, and the lock is gone before the fetch
+  dbExecute(con, "BEGIN EXCLUSIVE")
+  expect_error(dbBind(res, list(1)), "database is locked")
+  dbExecute(con, "COMMIT")
+
+  expect_true(dbHasCompleted(res))
+  expect_equal(nrow(dbFetch(res)), 0L)
+  expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 0L)
+})
+
+test_that("a result that a failed step completes holds no lock", {
+  path <- withr::local_tempfile(fileext = ".sqlite")
+  con <- dbConnect(SQLite(), path)
+  on.exit(dbDisconnect(con), add = TRUE)
+  df <- data.frame(id = 1:6, v = c("[1]", "[2]", "[3]", "[4]", "oops", "[6]"))
+  dbWriteTable(con, "t1", df)
+
+  con2 <- dbConnect(SQLite(), path)
+  on.exit(dbDisconnect(con2), add = TRUE)
+  sqliteSetBusyHandler(con2, 0L)
+
+  res <- dbSendQuery(con, "SELECT id, json(v) AS j FROM t1")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  # While the result reads, its statement holds a read lock
+  expect_equal(dbFetch(res, n = 2)$id, 1:2)
+  expect_error(dbExecute(con2, "INSERT INTO t1 VALUES (7, '[7]')"), "locked")
+
+  expect_error(dbFetch(res, n = 3), "malformed JSON")
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbExecute(con2, "INSERT INTO t1 VALUES (7, '[7]')"), 1L)
+  expect_equal(nrow(dbFetch(res)), 0L)
+})
+
+test_that("a result that a kept error completes holds no lock", {
+  path <- withr::local_tempfile(fileext = ".sqlite")
+  con <- dbConnect(SQLite(), path)
+  on.exit(dbDisconnect(con), add = TRUE)
+  df <- data.frame(id = 1:6, v = c("[1]", "[2]", "[3]", "[4]", "oops", "[6]"))
+  dbWriteTable(con, "t1", df)
+
+  con2 <- dbConnect(SQLite(), path)
+  on.exit(dbDisconnect(con2), add = TRUE)
+  sqliteSetBusyHandler(con2, 0L)
+
+  res <- dbSendQuery(con, "SELECT id, json(v) AS j FROM t1")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  # The step past row 4 fails, and the next fetch raises its error
+  expect_equal(dbFetch(res, n = 4)$id, 1:4)
+  expect_error(dbFetch(res), "malformed JSON")
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbExecute(con2, "INSERT INTO t1 VALUES (7, '[7]')"), 1L)
+
+  # The statement is not restarted from the first row
+  expect_equal(nrow(dbFetch(res)), 0L)
+  expect_equal(dbGetRowCount(res), 4L)
+})
+
+test_that("a fetch whose conversion fails after reading its rows completes the result", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  dbExecute(con, "CREATE TABLE m (x)")
+  dbExecute(con, "INSERT INTO m VALUES (1), (2), ('a'), (4), (5)")
+
+  res <- dbSendQuery(con, "SELECT x FROM m")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  expect_equal(dbFetch(res, n = 2)$x, 1:2)
+  # The mixed types in the next rows give a warning, made an error here,
+  # once these rows are read: they are lost, and the result ends
+  # instead of going on after them
+  withr::with_options(
+    list(warn = 2),
+    expect_error(dbFetch(res, n = 2), "mixed type")
+  )
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 2L)
+  out <- dbFetch(res)
+  expect_equal(nrow(out), 0L)
+  expect_named(out, "x")
+  expect_equal(dbGetRowCount(res), 2L)
+})
+
+test_that("a result completed by an error while converting holds no lock", {
+  path <- withr::local_tempfile(fileext = ".sqlite")
+  con <- dbConnect(SQLite(), path)
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  dbExecute(con, "CREATE TABLE m (x)")
+  dbExecute(con, "INSERT INTO m VALUES (1), (2), ('a'), (4), (5)")
+
+  con2 <- dbConnect(SQLite(), path)
+  on.exit(dbDisconnect(con2), add = TRUE)
+  sqliteSetBusyHandler(con2, 0L)
+
+  res <- dbSendQuery(con, "SELECT x FROM m")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  # While the result reads, its statement holds a read lock
+  expect_equal(dbFetch(res, n = 2)$x, 1:2)
+  expect_error(dbExecute(con2, "INSERT INTO m VALUES (6)"), "locked")
+
+  withr::with_options(
+    list(warn = 2),
+    expect_error(dbFetch(res, n = 2), "mixed type")
+  )
+  expect_true(dbHasCompleted(res))
+
+  # The statement is ended and holds no lock on the database
+  expect_equal(dbExecute(con2, "INSERT INTO m VALUES (6)"), 1L)
+  expect_equal(nrow(dbFetch(res)), 0L)
+})
+
+test_that("a handler that leaves a fetch on a warning completes the result", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  dbExecute(con, "CREATE TABLE m (x)")
+  dbExecute(con, "INSERT INTO m VALUES (1), (2), ('a'), (4), (5)")
+
+  res <- dbSendQuery(con, "SELECT x FROM m")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  expect_equal(dbFetch(res, n = 2)$x, 1:2)
+  expect_equal(
+    tryCatch(dbFetch(res, n = 2), warning = function(w) "left"),
+    "left"
+  )
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 2L)
+  expect_equal(nrow(dbFetch(res)), 0L)
+})
+
+test_that("a fetch whose conversion fails before reading on completes the result", {
+  con <- dbConnect(SQLite(), ":memory:", extended_types = TRUE)
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  dbExecute(con, "CREATE TABLE d (x DATE)")
+  dbExecute(
+    con,
+    "INSERT INTO d VALUES ('2026-01-01'), ('2026-01-02'), ('oops'), ('2026-01-04')"
+  )
+
+  res <- dbSendQuery(con, "SELECT x FROM d")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  # Row 3 is not a date, which gives a warning, made an error here.
+  # A loop that handles the error ends, because row 3 is not converted again.
+  out <- list()
+  n_errors <- 0L
+  withr::with_options(list(warn = 2), {
+    for (i in 1:10) {
+      if (dbHasCompleted(res)) break
+      tryCatch(
+        out <- c(out, list(dbFetch(res, n = 2))),
+        error = function(e) n_errors <<- n_errors + 1L
+      )
+    }
+  })
+  expect_true(dbHasCompleted(res))
+  expect_equal(n_errors, 1L)
+  expect_equal(do.call(rbind, out)$x, as.Date(c("2026-01-01", "2026-01-02")))
+  expect_equal(dbGetRowCount(res), 2L)
+  expect_equal(nrow(dbFetch(res)), 0L)
+})
+
+test_that("a fetch whose conversion fails drops the error kept past its rows", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  dbExecute(con, "CREATE TABLE m (x, v)")
+  dbExecute(con, "INSERT INTO m VALUES (1, '[1]'), ('a', '[2]'), (3, 'oops')")
+
+  res <- dbSendQuery(con, "SELECT x, json(v) AS j FROM m")
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  expect_equal(dbFetch(res, n = 1)$x, 1L)
+  # The step past row 2 fails, but the conversion of row 2 fails first
+  withr::with_options(
+    list(warn = 2),
+    expect_error(dbFetch(res, n = 1), "mixed type")
+  )
+  expect_true(dbHasCompleted(res))
+  expect_equal(nrow(dbFetch(res)), 0L)
+  expect_equal(dbGetRowCount(res), 1L)
+})
+
+test_that("an interrupt completes the result of a fetch", {
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+  skip_unless_callr_loads_tested_rsqlite()
+
+  # A busy machine, or a run under ASan or valgrind, can take many seconds
+  # to start the session or to stop after the interrupt.
+  # Both waits end as soon as the session is ready.
+  timeout_ms <- 60000
+
+  session <- callr::r_session$new(wait_timeout = timeout_ms)
+  on.exit(session$close(), add = TRUE)
+  session$run(function() {
+    .GlobalEnv$con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    .GlobalEnv$res <- DBI::dbSendQuery(
+      .GlobalEnv$con,
+      "WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM s)
+       SELECT x FROM s LIMIT 50000000"
+    )
+    NULL
+  })
+
+  # The interrupt is sent only once the fetch has begun
+  started <- tempfile()
+  on.exit(unlink(started), add = TRUE)
+  session$call(
+    function(started) {
+      tryCatch(
+        {
+          file.create(started)
+          DBI::dbFetch(.GlobalEnv$res, n = -1)
+        },
+        interrupt = function(e) {
+          writeLines("interrupted")
+        }
+      )
+      writeLines("done")
+    },
+    list(started)
+  )
+
+  deadline <- Sys.time() + timeout_ms / 1000
+  while (!file.exists(started) && Sys.time() < deadline) {
+    Sys.sleep(0.05)
+  }
+  expect_true(file.exists(started))
+  expect_equal(session$poll_process(500), "timeout")
+  expect_equal(session$get_state(), "busy")
+
+  expect_true(session$interrupt())
+
+  expect_equal(session$poll_process(timeout_ms), "ready")
+  out <- session$read()
+  expect_equal(out$code, 200)
+  expect_equal(gsub("\r", "", out$stdout), "interrupted\ndone\n")
+  expect_equal(session$get_state(), "idle")
+
+  # The rows of the interrupted fetch are lost, and the result has ended
+  # instead of going on after them
+  state <- session$run(function() {
+    list(
+      completed = DBI::dbHasCompleted(.GlobalEnv$res),
+      count = DBI::dbGetRowCount(.GlobalEnv$res),
+      rows = nrow(DBI::dbFetch(.GlobalEnv$res))
+    )
+  })
+  expect_true(state$completed)
+  expect_equal(state$count, 0L)
+  expect_equal(state$rows, 0L)
+})

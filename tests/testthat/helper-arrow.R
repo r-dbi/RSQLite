@@ -248,3 +248,86 @@ stream_error <- function(code, message) {
 stream_convert_error <- function(code, message) {
   paste0("(", arrow_stream_error_codes()[[code]], "): ", message)
 }
+
+# An array of the integer type `schema`, of `size` bytes per value,
+# built from its bytes, since nanoarrow converts R vectors to few of them
+# without the arrow package.
+# `values` are whole numbers that the type holds, NA for null.
+arrow_int_array <- function(values, schema, size) {
+  valid <- !is.na(values)
+  bytes <- unlist(lapply(values, function(value) {
+    value <- if (is.na(value)) 0 else value %% 2^(8 * size)
+    as.raw(floor(value / 256^(seq_len(size) - 1)) %% 256)
+  }))
+  validity <- if (all(valid)) NULL else arrow_validity(valid)
+  nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(schema),
+    list(
+      length = length(values),
+      null_count = sum(!valid),
+      buffers = list(validity, bytes)
+    )
+  )
+}
+
+# An array of the null type of length `n`
+arrow_null_array <- function(n) {
+  nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(nanoarrow::na_na()),
+    list(length = n, null_count = n)
+  )
+}
+
+# A struct array of the arrays in `...`, a column per argument, by name
+arrow_struct <- function(...) {
+  columns <- list(...)
+  schema <- nanoarrow::na_struct(
+    lapply(columns, nanoarrow::infer_nanoarrow_schema)
+  )
+  nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(schema),
+    list(length = columns[[1]]$length, children = columns)
+  )
+}
+
+# The validity bitmap of the logical vector `valid`, as a buffer
+arrow_validity <- function(valid) {
+  nanoarrow::as_nanoarrow_array(valid)$buffers[[2]]
+}
+
+# The values of `column`, an array, bound to the placeholder of
+# `SELECT $x AS x, typeof($x) AS t` with bind_arrow_stream(), as a data frame
+bind_arrow_values <- function(con, column) {
+  res <- dbSendQuery(con, "SELECT $x AS x, typeof($x) AS t")
+  on.exit(dbClearResult(res))
+  bind_arrow_stream(res, arrow_struct(x = column))
+  dbFetch(res)
+}
+
+# A second result of `sql` on `con`, made as dbSendQuery() does,
+# but without clearing the connection's current result, which dbSendQuery() would:
+# it stands for a result whose stream reads on while another one is sent.
+# Cleared when `envir` exits unless it was cleared before.
+local_second_result <- function(con, sql, envir = parent.frame()) {
+  res <- new(
+    "SQLiteResult",
+    sql = sql,
+    ptr = result_create(con@ptr, sql, FALSE),
+    conn = con,
+    bigint = con@bigint
+  )
+  withr::defer(if (dbIsValid(res)) dbClearResult(res), envir = envir)
+  res
+}
+
+# A utf8 array of one value of the bytes `bytes`, not validated
+arrow_utf8_bytes <- function(bytes) {
+  nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(nanoarrow::na_string()),
+    list(
+      length = 1,
+      null_count = 0,
+      buffers = list(NULL, c(0L, length(bytes)), bytes)
+    )
+  )
+}

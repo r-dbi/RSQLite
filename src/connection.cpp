@@ -1,22 +1,5 @@
 #include "pch.h"
-#include "DbConnection.h"
-
-namespace cpp11 {
-
-template <typename T>
-using enable_if_dbconnection_ptr =
-  typename std::enable_if<std::is_same<DbConnectionPtr*, T>::value, T>::type;
-
-template <typename T>
-enable_if_dbconnection_ptr<T> as_cpp(SEXP x) {
-  DbConnectionPtr* result = (DbConnectionPtr*)(R_ExternalPtrAddr(x));
-  if (!result) {
-    cpp11::stop("Invalid result set");
-  }
-  return result;
-}
-
-}  // namespace cpp11
+#include "RSQLite_types.h"
 
 extern "C" {
 int RS_sqlite_import(
@@ -42,13 +25,21 @@ cpp11::external_pointer<DbConnectionPtr> connection_connect(
     new DbConnection(path, allow_ext, flags, vfs, with_alt_types, check_utf8)
   );
 
-  return cpp11::external_pointer<DbConnectionPtr>(pConn, true);
+  cpp11::external_pointer<DbConnectionPtr> con(pConn, true);
+  R_SetExternalPtrTag(con, connection_tag());
+  return con;
 }
 
 [[cpp11::register]]
 bool connection_valid(cpp11::external_pointer<DbConnectionPtr> con_) {
   DbConnectionPtr* con = con_.get();
-  return con && con->get()->is_valid();
+  // Saved and restored, also without the tag, as with new("SQLiteConnection")
+  // or a connection saved by an RSQLite that didn't tag its connections
+  if (con == NULL) {
+    return false;
+  }
+  check_connection_tag(con_);
+  return con->get()->is_valid();
 }
 
 [[cpp11::register]]
@@ -73,18 +64,14 @@ void connection_release(cpp11::external_pointer<DbConnectionPtr> con_) {
 }
 
 [[cpp11::register]]
-bool connection_in_transaction(cpp11::external_pointer<DbConnectionPtr> con_) {
-  DbConnectionPtr* con = con_.get();
-  return (con->get()->in_transaction() != 0);
+bool connection_in_transaction(DbConnectionPtr* con) {
+  return con->get()->in_transaction();
 }
 
 // Sets SQLite's length limit for strings and blobs of `con` to `n` bytes,
 // unless negative, and returns the previous limit; for tests
 [[cpp11::register]]
-int connection_limit_length(
-  const cpp11::external_pointer<DbConnectionPtr>& con,
-  const int n
-) {
+int connection_limit_length(DbConnectionPtr* con, const int n) {
   return sqlite3_limit(con->get()->conn(), SQLITE_LIMIT_LENGTH, n);
 }
 
@@ -95,16 +82,13 @@ int connection_limit_length(
 // Specific functions
 
 [[cpp11::register]]
-void connection_copy_database(
-  const cpp11::external_pointer<DbConnectionPtr>& from,
-  const cpp11::external_pointer<DbConnectionPtr>& to
-) {
-  (*from.get())->copy_to(*to.get());
+void connection_copy_database(DbConnectionPtr* from, DbConnectionPtr* to) {
+  (*from)->copy_to(*to);
 }
 
 [[cpp11::register]]
 bool connection_import_file(
-  const cpp11::external_pointer<DbConnectionPtr>& con,
+  DbConnectionPtr* con,
   const std::string& name,
   const std::string& value,
   const std::string& sep,
@@ -122,9 +106,6 @@ bool connection_import_file(
 }
 
 [[cpp11::register]]
-void set_busy_handler(
-  const cpp11::external_pointer<DbConnectionPtr>& con,
-  SEXP r_callback
-) {
+void set_busy_handler(DbConnectionPtr* con, SEXP r_callback) {
   con->get()->set_busy_handler(r_callback);
 }

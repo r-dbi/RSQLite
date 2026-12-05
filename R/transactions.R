@@ -76,3 +76,16 @@ get_savepoint_id <- function(name) {
 sqliteIsTransacting <- function(conn) {
   return(connection_in_transaction(conn@ptr))
 }
+
+# Rolls back the savepoint `name` of dbWriteTable(), from on.exit().
+# A savepoint that started the transaction is rolled back with ROLLBACK,
+# which needs no lock and releases those of the connection:
+# ROLLBACK TO and RELEASE may need a lock that another connection holds,
+# and leave the transaction open when they can't get it.
+rollback_savepoint <- function(conn, name, in_transaction) {
+  if (in_transaction) {
+    dbRollback(conn, name = name)
+  } else {
+    dbExecute(conn, "ROLLBACK")
+  }
+}

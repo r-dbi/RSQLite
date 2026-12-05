@@ -12,6 +12,7 @@
 # hands the chunk back to the result, see result_keep_arrow_chunk():
 # the next fetch returns it, without warning again.
 fetch_arrow_chunk_warn <- function(ptr, n) {
+  flush_thread_warnings(ptr)
   out <- result_fetch_arrow_chunk(ptr, n)
   if (!is.null(out$coercions)) {
     returned <- FALSE
@@ -22,6 +23,19 @@ fetch_arrow_chunk_warn <- function(ptr, n) {
     returned <- TRUE
   }
   out$chunk
+}
+
+# Raises the warnings about the values of the Arrow chunks that a stream
+# of the result `ptr` read on another thread, see src/SqliteArrowStream.cpp,
+# before R's calls on the result, once.
+# Raised here, not in C++: a handler may clear the result,
+# and the call that follows finds it cleared.
+# Fails at once while another thread reads a stream of the result.
+flush_thread_warnings <- function(ptr) {
+  coercions <- result_take_thread_coercions(ptr)
+  if (!is.null(coercions)) {
+    warn_coercions(coercions)
+  }
 }
 
 # `coercions` holds the vectors `column`, `type`, `kind`, `classes` and `count`,

@@ -2,6 +2,7 @@
 DbConnection.o: \
   DbConnection.cpp \
   DbConnection.h \
+  MainThread.h \
   RSQLite.h \
   SqliteError.h \
   pch.h \

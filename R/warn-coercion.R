@@ -8,11 +8,18 @@
 # Their handlers find the result as the fetch left it:
 # they can clear it or fetch from it.
 # A warning made an error, as with options(warn = 2),
-# or a handler that exits loses the chunk, whose rows count as fetched.
+# a handler that exits, or a failure to build the warnings
+# hands the chunk back to the result, see result_keep_arrow_chunk():
+# the next fetch returns it, without warning again.
 fetch_arrow_chunk_warn <- function(ptr, n) {
   out <- result_fetch_arrow_chunk(ptr, n)
   if (!is.null(out$coercions)) {
+    returned <- FALSE
+    on.exit(
+      if (!returned) result_keep_arrow_chunk(ptr, out$chunk, out$execution)
+    )
     warn_coercions(out$coercions)
+    returned <- TRUE
   }
   out$chunk
 }

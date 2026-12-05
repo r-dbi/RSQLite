@@ -60,6 +60,17 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   The error of the step past the rows of the previous fetch carries zero rows.
   Errors while converting values and interrupts carry no rows.
 
+- `dbExecute()` runs every parameter set of a statement that writes and returns rows,
+  such as `INSERT ... RETURNING` or `UPDATE ... RETURNING`, and raises an error from any of them.
+  Before, it ran only the first parameter set.
+  `dbExecute()` and `dbGetRowsAffected()` count the changed rows also for such a statement, where they returned 0 (#946, #948).
+  `dbSendStatement()` and `dbBind()` run it to the end and drop its rows,
+  also for a `PRAGMA` that writes and returns a row, such as `PRAGMA journal_mode = WAL`.
+  `dbFetch()` then returns zero rows, the first time after each bind with a warning that the rows were discarded.
+  `dbGetQuery()` and `dbSendQuery()` still return the rows, as `dbSendStatement()` does for a read-only statement or `EXPLAIN`.
+  An interrupt stops a long run of parameter sets of any statement, like an error in one of them.
+  An SQLite error in `dbExecute()` names `dbSendStatement()` as its call instead of `dbSendQuery()`.
+
 
 # RSQLite 3.54.1 (2026-11-28)
 

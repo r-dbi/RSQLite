@@ -37,8 +37,9 @@
 #' such as [DBI::dbSendQuery()], [DBI::dbBind()], [DBI::dbFetch()], [DBI::dbConnect()],
 #' [sqliteCopyDatabase()] or [initExtension()].
 #' That can be a method DBI calls internally:
-#' an error in [DBI::dbGetQuery()] or [DBI::dbExecute()] names `dbSendQuery()`,
-#' or `dbBind()` when `params` are given.
+#' an error in [DBI::dbGetQuery()] names `dbSendQuery()`,
+#' one in [DBI::dbExecute()] names `dbSendStatement()`,
+#' and either names `dbBind()` when `params` are given.
 #'
 #' # Fields
 #'

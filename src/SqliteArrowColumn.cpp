@@ -79,6 +79,17 @@ void SqliteArrowColumn::finish() {
   coercions.add(open_texts);
   open_texts.clear();
   std::vector<std::pair<int64_t, double> >().swap(text_reals);
+
+  // The bits past the last row in the last byte of the validity bitmap,
+  // which nanoarrow leaves uninitialized when the bitmap grows,
+  // are zeroed, so that a consumer that copies the byte,
+  // such as the writer of an IPC stream, copies defined values
+  struct ArrowBitmap* validity = ArrowArrayValidityBitmap(array.get());
+  const int64_t tail_bits = validity->size_bits % 8;
+  if (tail_bits != 0) {
+    validity->buffer.data[validity->size_bits / 8] &=
+      static_cast<uint8_t>((1u << tail_bits) - 1);
+  }
 }
 
 void SqliteArrowColumn::set_schema(struct ArrowSchema* schema) const {

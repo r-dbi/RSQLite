@@ -333,6 +333,32 @@ test_that("dates, times and timestamps keep their exact values and warnings", {
   ))
 })
 
+test_that("a fetch warns about the values read before an SQLite error, then raises it", {
+  con <- dbConnect(SQLite(), ":memory:", extended_types = TRUE)
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  dbExecute(con, "CREATE TABLE j (x, d DATE)")
+  dbExecute(
+    con,
+    "INSERT INTO j VALUES (1, '2020-01-01'), ('[1]', 'bad'), ('{bad', '2020-01-02')"
+  )
+
+  conditions <- character()
+  withCallingHandlers(
+    tryCatch(
+      dbGetQuery(con, "SELECT json(x) AS x, d FROM j"),
+      error = function(e) conditions <<- c(conditions, conditionMessage(e))
+    ),
+    warning = function(w) {
+      conditions <<- c(conditions, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_length(conditions, 2L)
+  expect_identical(conditions[[1]], "Unknown string format, NA is returned.")
+  expect_match(conditions[[2]], "^malformed JSON")
+})
+
 test_that("a date that can't be parsed fails a fetch if warnings are errors", {
   con <- dbConnect(SQLite(), ":memory:", extended_types = TRUE)
   on.exit(dbDisconnect(con), add = TRUE)
@@ -345,10 +371,11 @@ test_that("a date that can't be parsed fails a fetch if warnings are errors", {
   res <- dbSendQuery(con, "SELECT d FROM t")
   on.exit(dbClearResult(res), add = TRUE, after = FALSE)
 
+  # The warning comes once the fetch has read all rows: they are lost
   withr::with_options(
     list(warn = 2),
     expect_error(dbFetch(res), "Unknown string format")
   )
   expect_true(dbHasCompleted(res))
-  expect_equal(dbGetRowCount(res), 0L)
+  expect_equal(dbGetRowCount(res), 3L)
 })

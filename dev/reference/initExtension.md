@@ -155,6 +155,6 @@ db <- dbConnect(RSQLite::SQLite())
 RSQLite::initExtension(db, "uuid")
 dbGetQuery(db, "SELECT uuid();")
 #>                                 uuid()
-#> 1 78b25d1f-1fa9-4e35-a5ed-39ce59cf73b8
+#> 1 7ae92c7a-5036-44f0-b319-0c236fd6ec0e
 dbDisconnect(db)
 ```

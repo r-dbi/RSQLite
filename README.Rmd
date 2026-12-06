@@ -80,7 +80,6 @@ An experimental HTTP/HTTPS VFS is available when the package is built with libcu
 enabling read-only access to remote SQLite databases.
 See the help pages for `initExtension()`, `sqliteHttpConfig()`, `sqliteRemote()`, and `sqliteHasHttpVFS()`.
 
-Discussions associated with DBI and related database packages take place on [R-SIG-DB](https://stat.ethz.ch/mailman/listinfo/r-sig-db).
 The website [Databases using R](https://db.rstudio.com/) describes the tools and best practices in this ecosystem.
 
 ## Basic usage

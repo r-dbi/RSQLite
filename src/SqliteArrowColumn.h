@@ -27,14 +27,24 @@
 // - numbers in a utf8 or binary column are the text that SQLite renders,
 //   as dbFetch() reads them;
 // - text in a binary column is its bytes as UTF-8 text;
-// - a blob in a utf8 column keeps its bytes;
+// - a blob in a utf8 column keeps its bytes, also in a UTF-16 database,
+//   as dbFetch() reads it with dbConnect(check_utf8 = TRUE);
 // - text and blobs in an int64 or double column are their leading integer
 //   or leading real, as for CAST(), and NULL where SQLite would saturate
 //   the leading integer in an int64 column.
 //   Text and blobs in an int64 column that a real widens later in the first
 //   chunk take the readings as reals that they would have in a double column,
 //   so that the values don't depend on the order of the rows.
-// TODO: Check that utf8 values are valid UTF-8 (F2b).
+//
+// A utf8 array holds only valid UTF-8 without NUL bytes, as R strings need.
+// SQLite doesn't check text, so text or a blob in a utf8 column
+// that isn't valid UTF-8 or holds a NUL byte is NULL,
+// as dbFetch() reads it with dbConnect(check_utf8 = TRUE);
+// a binary column keeps such bytes.
+// A utf8 column checks this also on a connection with check_utf8 = FALSE,
+// where dbFetch() keeps such bytes.
+// In a UTF-16 database, SQLite converts text to UTF-8, and a lone surrogate
+// at the end of the text gives bytes that aren't valid UTF-8.
 //
 // The later chunks of the execution keep the types of the first,
 // and convert the values that don't fit:
@@ -44,7 +54,8 @@
 // and NULL beyond the range of int64, infinities included;
 // any value in a column of the null type is NULL.
 //
-// These conversions are silent until the conversion reports (F4a) exist;
+// These conversions, and the NULL values for bytes that aren't valid UTF-8,
+// are silent until the conversion reports (F4a) exist;
 // the chunks are fetched only through unexported entry points until then.
 // Two examples, pinned in tests/testthat/test-arrow-column-types.R:
 // - A column declared FLOATING POINT has INTEGER affinity,
@@ -58,9 +69,14 @@
 // TODO: Report the values that these conversions change,
 // and the integers that change when an int64 column widens to double.
 //
-// A value that SQLite can't convert for lack of memory fails the chunk,
+// A value that SQLite can't convert for lack of memory fails the chunk at once,
+// also on the last row of a chunk, whose error the next step would only keep,
 // and so do utf8 or binary values of one chunk that exceed the 2^31 - 1 bytes
 // that the 32-bit offsets of these arrays can address.
+// SQLite tells only by the error code of the connection
+// that reading text or a blob as a real ran out of memory;
+// an out-of-memory code that a call on the connection left since the previous
+// fetch is cleared before the reading.
 class SqliteArrowColumn {
   sqlite3_stmt* stmt;
   int j;
@@ -110,6 +126,7 @@ private:
   void append_truncated(double value);
   bool leading_integer_fits(int64_t value) const;
   const char* value_text() const;
+  double value_real(int column_type) const;
   void promote_to_double();
   [[noreturn]] void stop_out_of_memory() const;
 };

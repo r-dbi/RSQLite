@@ -4,6 +4,11 @@
 
 Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 
+## Bug fixes
+
+- `sqliteSetBusyHandler(con, NULL)` removes the busy handler and any timeout,
+  so that a locked database fails immediately as documented instead of crashing R (#968).
+
 # RSQLite 3.54.1 (2026-11-28)
 
 ## Breaking changes

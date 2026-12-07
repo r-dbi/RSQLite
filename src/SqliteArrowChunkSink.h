@@ -29,6 +29,7 @@
 // utf8 or binary column beyond `max_bytes`, see takes_row():
 // the 2^31 - 1 bytes that the 32-bit offsets of these arrays can address,
 // unless a test lowers them, see result_set_arrow_max_bytes().
+// Columns of large_utf8 and large_binary have no such limit.
 // A value that a column can't read, such as one that runs out of memory,
 // fails the chunk with an error that names the column,
 // which ends the execution like any error of a fetch.
@@ -42,8 +43,8 @@ class SqliteArrowChunkSink : public SqliteRowSink {
   const bool with_alt_types;
   const int64_t max_bytes;
   int64_t n;
-  std::vector<ARROW_KIND>& kinds;
-  const std::vector<ARROW_KIND>* requested;
+  std::vector<ArrowColumnType>& kinds;
+  const std::vector<ArrowColumnType>* requested;
   std::vector<SqliteArrowColumn> columns;
   nanoarrow::UniqueArray out_array;
   nanoarrow::UniqueSchema out_schema;
@@ -54,8 +55,8 @@ public:
     int64_t n_max_,
     bool with_alt_types_,
     int64_t max_bytes_,
-    std::vector<ARROW_KIND>& kinds_,
-    const std::vector<ARROW_KIND>* requested_ = NULL
+    std::vector<ArrowColumnType>& kinds_,
+    const std::vector<ArrowColumnType>* requested_ = NULL
   );
 
   // SqliteRowSink

@@ -31,7 +31,7 @@ arrow_formats <- function(chunk) {
 # int64 columns as `int64`, double by default, and the null type as logical
 arrow_values <- function(chunk, int64 = double()) {
   ptype <- lapply(arrow_formats(chunk), function(format) {
-    switch(format, l = int64, n = logical())
+    switch(format, l = int64, g = double(), n = logical())
   })
   ptype <- structure(ptype, class = "data.frame", row.names = integer())
   nanoarrow::convert_array(chunk, ptype)
@@ -39,8 +39,8 @@ arrow_values <- function(chunk, int64 = double()) {
 
 # Integer and logical columns of a data frame as double,
 # so that values compare across the types that a fetch gives a column:
-# dbFetch() fixes them with its first fetch,
-# an Arrow chunk types its columns on its own
+# dbFetch() reads integers as R integers, where a chunk has int64,
+# and NULL without a declared type as logical, where a chunk has the null type
 as_double_columns <- function(df) {
   df[] <- lapply(df, function(x) {
     if (is.logical(x) || is.integer(x)) as.double(x) else x
@@ -50,9 +50,10 @@ as_double_columns <- function(df) {
 
 # Fetches `sql` in chunks of `ns` rows through Arrow, and again with dbFetch()
 # on a separate result, and expects the same values as double,
-# dbHasCompleted() and dbGetRowCount() after each chunk.
+# dbHasCompleted() and dbGetRowCount() after each chunk;
+# int64 columns as `int64`, as for arrow_values().
 # Returns the Arrow chunks.
-expect_same_chunks <- function(con, sql, ns) {
+expect_same_chunks <- function(con, sql, ns, int64 = double()) {
   res <- dbSendQuery(con, sql)
   expected <- lapply(ns, function(n) {
     list(
@@ -70,7 +71,7 @@ expect_same_chunks <- function(con, sql, ns) {
     chunk <- fetch_arrow_chunk(res, n)
     chunks[[length(chunks) + 1L]] <<- chunk
     list(
-      values = as_double_columns(arrow_values(chunk)),
+      values = as_double_columns(arrow_values(chunk, int64)),
       completed = dbHasCompleted(res),
       rows = dbGetRowCount(res)
     )

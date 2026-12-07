@@ -50,6 +50,7 @@ SqliteResultImpl::SqliteResultImpl(
       in_arrow_fetch_(false),
       executions_(0),
       arrow_max_bytes_(INT32_MAX),
+      arrow_integers_(AI_INT64),
       arrow_failure_(AF_NONE),
       arrow_error_code_(SQLITE_OK),
       interrupt_after_rows_(0),
@@ -337,6 +338,7 @@ void SqliteResultImpl::fetch_arrow_chunk(
     stmt,
     n_max,
     with_alt_types_,
+    arrow_integers_,
     arrow_max_bytes_,
     arrow_kinds_,
     requested
@@ -432,6 +434,11 @@ void SqliteResultImpl::claim_arrow_fetch(
   check_ready();
   check_arrow_request(requested);
   claim_fetch_kind(FK_ARROW);
+}
+
+void SqliteResultImpl::claim_arrow_kind(const ARROW_INTEGERS integers) {
+  claim_fetch_kind(FK_ARROW);
+  arrow_integers_ = integers;
 }
 
 // Fails for the Arrow types that `requested` requests for the columns,

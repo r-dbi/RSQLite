@@ -13,6 +13,24 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   and name the DBI method or the RSQLite function as their call.
   Their messages are unchanged, see `?"RSQLite-conditions"` (#943).
 
+- `dbSendQueryArrow()`, `dbFetchArrow()`, `dbFetchArrowChunk()`, `dbGetQueryArrow()` and `dbBindArrow()` have RSQLite's own methods,
+  which read rows into Arrow arrays and bind Arrow streams directly instead of converting data frames, see `?"SQLiteResultArrow-class"` (#981).
+  Integer columns are int32 when every integer of the first chunk of 65536 rows fits into 32 bits, as `dbFetch()` returns R integers then,
+  and otherwise follow `bigint` as `dbFetch()` does: int64 by default.
+  Unlike DBI's default methods, which converted the data frames of `dbFetch()` and kept such values,
+  a later integer beyond 32 bits in an int32 column is `NULL`, and a later real there is truncated, each with a warning.
+  Real columns are double, text utf8 and blobs binary,
+  and with `extended_types = TRUE` dates, times and timestamps have Arrow's temporal types.
+  A value that its column's type changes raises a warning, as in `dbFetch()`.
+  `dbFetchArrow()` and `dbGetQueryArrow()` return a lazy stream that reads chunks of 65536 rows as its consumer asks for them,
+  also on another thread.
+  `dbGetQueryArrow()` hands its result over to the stream, which frees it once it has been read or released.
+  The warnings of chunks read on another thread come later on R's main thread,
+  for such a stream at the next call on its connection or when R's main thread releases it.
+  They are lost if none of these comes: when R drops the connection without another call and the stream is released on another thread,
+  or when the stream is released on another thread after `dbDisconnect()`.
+  `dbReadTableArrow()` uses these methods through DBI's default.
+
 ## Bug fixes
 
 - A condition that leaves the busy handler of `sqliteSetBusyHandler()` by a jump,

@@ -83,3 +83,20 @@ sqliteListTablesQuery <- function(conn, schema = NULL, name = NULL) {
     sep = "\n"
   ))
 }
+
+# `name` quoted as the name of a single table,
+# for the methods that write tables from Arrow streams
+quote_table_name <- function(conn, name, call = dbi_call(parent.frame())) {
+  name <- dbQuoteIdentifier(conn, name)
+  if (length(name) != 1L) {
+    rlang::abort("`name` must be the name of a single table.", call = call)
+  }
+  name
+}
+
+# Aborts unless `x`, the argument `arg`, is `TRUE` or `FALSE`
+check_flag <- function(x, arg = rlang::caller_arg(x), call = dbi_call(parent.frame())) {
+  if (!is.logical(x) || length(x) != 1L || is.na(x)) {
+    rlang::abort(paste0("`", arg, "` must be `TRUE` or `FALSE`."), call = call)
+  }
+}

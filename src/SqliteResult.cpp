@@ -4,16 +4,21 @@
 
 // Construction ////////////////////////////////////////////////////////////////
 
-SqliteResult::SqliteResult(const DbConnectionPtr& pConn, const std::string& sql)
+SqliteResult::SqliteResult(
+  const DbConnectionPtr& pConn,
+  const std::string& sql,
+  bool is_statement
+)
     : DbResult(pConn) {
-  impl.reset(new DbResultImpl(pConn, sql));
+  impl.reset(new DbResultImpl(pConn, sql, is_statement));
 }
 
 DbResult* SqliteResult::create_and_send_query(
   const DbConnectionPtr& con,
-  const std::string& sql
+  const std::string& sql,
+  bool is_statement
 ) {
-  return new SqliteResult(con, sql);
+  return new SqliteResult(con, sql, is_statement);
 }
 
 // Publics /////////////////////////////////////////////////////////////////////

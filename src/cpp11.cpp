@@ -94,10 +94,10 @@ extern "C" SEXP _RSQLite_sqlite_http_stats() {
   END_CPP11
 }
 // result.cpp
-cpp11::external_pointer<DbResult> result_create(DbConnectionPtr* con, std::string sql);
-extern "C" SEXP _RSQLite_result_create(SEXP con, SEXP sql) {
+cpp11::external_pointer<DbResult> result_create(DbConnectionPtr* con, std::string sql, bool is_statement);
+extern "C" SEXP _RSQLite_result_create(SEXP con, SEXP sql, SEXP is_statement) {
   BEGIN_CPP11
-    return cpp11::as_sexp(result_create(cpp11::as_cpp<cpp11::decay_t<DbConnectionPtr*>>(con), cpp11::as_cpp<cpp11::decay_t<std::string>>(sql)));
+    return cpp11::as_sexp(result_create(cpp11::as_cpp<cpp11::decay_t<DbConnectionPtr*>>(con), cpp11::as_cpp<cpp11::decay_t<std::string>>(sql), cpp11::as_cpp<cpp11::decay_t<bool>>(is_statement)));
   END_CPP11
 }
 // result.cpp
@@ -222,7 +222,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_extension_load",               (DL_FUNC) &_RSQLite_extension_load,               3},
     {"_RSQLite_result_bind",                  (DL_FUNC) &_RSQLite_result_bind,                  2},
     {"_RSQLite_result_column_info",           (DL_FUNC) &_RSQLite_result_column_info,           1},
-    {"_RSQLite_result_create",                (DL_FUNC) &_RSQLite_result_create,                2},
+    {"_RSQLite_result_create",                (DL_FUNC) &_RSQLite_result_create,                3},
     {"_RSQLite_result_fetch",                 (DL_FUNC) &_RSQLite_result_fetch,                 2},
     {"_RSQLite_result_get_placeholder_names", (DL_FUNC) &_RSQLite_result_get_placeholder_names, 1},
     {"_RSQLite_result_has_completed",         (DL_FUNC) &_RSQLite_result_has_completed,         1},

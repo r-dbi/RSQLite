@@ -8,6 +8,7 @@
 
 #include "sqlite3-cpp.h"
 #include "DbArrow.h"
+#include "SqliteArrowCoercion.h"
 #include "SqliteArrowKind.h"
 
 // The child array of a result column in an Arrow chunk, and its type.
@@ -65,10 +66,19 @@
 // and NULL beyond the range of int64, infinities included;
 // any value in a column of the null type is NULL.
 //
-// These conversions, the NULL values for bytes that aren't valid UTF-8,
-// and for dates and times that can't be read or held,
-// are silent until the conversion reports (F4a) exist;
-// the chunks are fetched only through unexported entry points until then.
+// The column counts the values that these rules change or make NULL,
+// by kind, see SqliteArrowCoercion.h,
+// and R warns once per column and kind after the chunk is complete,
+// see R/warn-coercion.R:
+// - values read as another storage class, such as text in an int64 column,
+//   a number in a utf8 column, or a blob in a utf8 column;
+// - integers in a double column that the double doesn't hold exactly,
+//   also those of an int64 column that a real widens;
+// - reals with a fraction in an int64 column, truncated;
+// - every NULL that the rules give for a value that isn't NULL.
+// Integers that a double holds, reals without a fraction in an int64 column,
+// and numbers that a date or time column reads as days or seconds
+// are not counted: they keep their value, or dbFetch() reads them alike.
 // Two examples, pinned in tests/testthat/test-arrow-column-types.R:
 // - A column declared FLOATING POINT has INTEGER affinity,
 //   and keeps a real such as 3.9 that it can't store as an integer.
@@ -78,9 +88,6 @@
 //   in `SELECT CASE WHEN id > 1 THEN 2.5 END`,
 //   a first chunk of only NULL values types the column as the null type,
 //   and every later value becomes NULL.
-// TODO: Report the values that these conversions change,
-// the integers that change when an int64 column widens to double,
-// and the dates and times that become NULL.
 //
 // A value that SQLite can't convert for lack of memory fails the chunk at once,
 // also on the last row of a chunk, whose error the next step would only keep,
@@ -103,9 +110,16 @@ class SqliteArrowColumn {
   // Rows of the chunk seen while undecided, all of them NULL
   int64_t pending_nulls;
   // Rows of the chunk whose text or blob an open int64 column has read
-  // as an integer, with their reading as a real where it differs,
+  // as an integer, with their reading as a real,
+  // where it differs or where the integer isn't exact as a double,
   // for promote_to_double()
   std::vector<std::pair<int64_t, double> > text_reals;
+  // The values of the chunk that the type changed
+  CoercionLog coercions;
+  // The text and blobs that an open int64 column has read as integers,
+  // as converted or out of range, counted once the type is final:
+  // as they are in finish(), all of them converted in promote_to_double()
+  CoercionLog open_texts;
 
 public:
   // `fixed_kind` is the kind that an earlier chunk of the execution decided,
@@ -128,6 +142,8 @@ public:
   void finish();
   void set_schema(struct ArrowSchema* schema) const;
   void move_to(struct ArrowArray* out);
+  // Appends the values of the chunk that the type changed, after finish()
+  void append_coercions(std::vector<ArrowCoercion>& out) const;
 
 private:
   ARROW_KIND kind_from_decltype() const;
@@ -146,6 +162,7 @@ private:
   const char* value_text() const;
   double value_real(int column_type) const;
   void promote_to_double();
+  const char* type_name() const;
   [[noreturn]] void stop_out_of_memory() const;
 };
 

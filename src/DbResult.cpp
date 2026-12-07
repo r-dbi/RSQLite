@@ -126,13 +126,14 @@ cpp11::list DbResult::fetch(const int n_max) {
 void DbResult::fetch_arrow_chunk(
   struct ArrowArray* array,
   struct ArrowSchema* schema,
-  const int64_t n_max
+  const int64_t n_max,
+  std::vector<ArrowCoercion>& coercions
 ) {
   run_guarded(busy_, [&] {
     if (!is_active()) {
       cpp11::stop("Inactive result set");
     }
-    impl->fetch_arrow_chunk(array, schema, n_max);
+    impl->fetch_arrow_chunk(array, schema, n_max, coercions);
   });
 }
 

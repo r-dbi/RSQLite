@@ -17,9 +17,25 @@ local_arrow_result <- function(con, sql, envir = parent.frame()) {
 }
 
 # The next chunk of at most `n` rows of `res`, all of them for -1,
-# as a nanoarrow_array of a struct type
+# as a nanoarrow_array of a struct type,
+# with the warnings about the values that the column types changed
 fetch_arrow_chunk <- function(res, n = -1L) {
-  result_fetch_arrow_chunk(res@ptr, n)
+  fetch_arrow_chunk_warn(res@ptr, n)
+}
+
+# Evaluates `expr`, expects its warnings to be `messages` in this order,
+# and returns its value
+expect_warnings <- function(expr, messages = character()) {
+  actual <- character()
+  value <- withCallingHandlers(
+    expr,
+    warning = function(w) {
+      actual <<- c(actual, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_identical(actual, messages)
+  invisible(value)
 }
 
 # The Arrow format of each column of a chunk, by column name
@@ -91,6 +107,7 @@ expect_valid_chunk <- function(chunk) {
 # with `invalid_utf8 = TRUE`, of values that aren't valid UTF-8
 # on a connection with `check_utf8 = TRUE`,
 # and with `unparsable = TRUE`, of dates and times that it can't convert.
+# The Arrow chunks must warn with `warnings`, all of them in this order.
 # Returns the Arrow chunks.
 expect_same_chunks <- function(
   con,
@@ -99,7 +116,8 @@ expect_same_chunks <- function(
   int64 = double(),
   mixed = FALSE,
   invalid_utf8 = FALSE,
-  unparsable = FALSE
+  unparsable = FALSE,
+  warnings = character()
 ) {
   res <- dbSendQuery(con, sql)
   expected <- lapply(ns, function(n) {
@@ -127,7 +145,7 @@ expect_same_chunks <- function(
   res <- dbSendQuery(con, sql)
   on.exit(dbClearResult(res))
   chunks <- list()
-  actual <- lapply(ns, function(n) {
+  actual <- expect_warnings(lapply(ns, function(n) {
     chunk <- fetch_arrow_chunk(res, n)
     expect_valid_chunk(chunk)
     chunks[[length(chunks) + 1L]] <<- chunk
@@ -136,7 +154,7 @@ expect_same_chunks <- function(
       completed = dbHasCompleted(res),
       rows = dbGetRowCount(res)
     )
-  })
+  }), warnings)
   expect_equal(actual, expected)
   invisible(chunks)
 }
@@ -150,11 +168,11 @@ arrow_micros <- function(chunk, name) {
 }
 
 # All rows of `sql` as one Arrow chunk, checked with expect_valid_chunk(),
-# with the result cleared
-fetch_arrow_all <- function(con, sql) {
+# with the result cleared; the chunk must warn with `warnings`
+fetch_arrow_all <- function(con, sql, warnings = character()) {
   res <- dbSendQuery(con, sql)
   on.exit(dbClearResult(res))
-  chunk <- fetch_arrow_chunk(res)
+  chunk <- expect_warnings(fetch_arrow_chunk(res), warnings)
   expect_valid_chunk(chunk)
   chunk
 }

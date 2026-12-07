@@ -102,7 +102,11 @@ test_that("a negative real is no time of day, however close to zero", {
     "INSERT INTO t VALUES (1, -1e-7), (2, -4e-7), (3, -0.1), (4, 1e-7),",
     "(5, 4e-7), (6, 86399.9999996)"
   ))
-  chunk <- fetch_arrow_all(con, "SELECT tm FROM t ORDER BY id")
+  chunk <- fetch_arrow_all(
+    con,
+    "SELECT tm FROM t ORDER BY id",
+    "Column `tm`: 3 values of type real out of the range of time64[us], NULL is returned"
+  )
   expect_identical(
     arrow_micros(chunk, "tm"),
     c(NA, NA, NA, "0", "0", "86399999999")
@@ -157,7 +161,13 @@ test_that("UTC offsets in timestamps apply in whole microseconds", {
 
   # The time is UTC, whatever the time zone of the session
   sql <- "SELECT ts FROM t ORDER BY id"
-  chunks <- expect_same_chunks(con, sql, -1, unparsable = TRUE)
+  chunks <- expect_same_chunks(
+    con,
+    sql,
+    -1,
+    unparsable = TRUE,
+    warnings = "Column `ts`: 4 values of type text can't be read as timestamp[us, UTC], NULL is returned"
+  )
   expect_equal(arrow_formats(chunks[[1]]), c(ts = "tsu:UTC"))
   # dbFetch() applies the offset in seconds after the microseconds,
   # here in exact integers
@@ -190,7 +200,13 @@ test_that("a time with a UTC offset is a time of day in UTC", {
   ))
 
   sql <- "SELECT tm FROM t ORDER BY id"
-  chunks <- expect_same_chunks(con, sql, -1, unparsable = TRUE)
+  chunks <- expect_same_chunks(
+    con,
+    sql,
+    -1,
+    unparsable = TRUE,
+    warnings = "Column `tm`: 3 values of type text can't be read as time64[us], NULL is returned"
+  )
   expect_identical(arrow_micros(chunks[[1]], "tm"), c(
     "50400000000", "50400250000", "3600000000", "82800000000", "43200000000",
     "0", "86340000000", NA, NA, NA
@@ -251,7 +267,12 @@ test_that("values beyond the range of the Arrow type are NULL", {
     "(8, NULL, NULL, -9223372036854.775808),",
     "(9, NULL, NULL, -9223372036854.777344)"
   ))
-  chunk <- fetch_arrow_all(con, "SELECT d, tm, ts FROM t ORDER BY id")
+  # A time of text that parses but isn't in the day is out of range too
+  chunk <- fetch_arrow_all(con, "SELECT d, tm, ts FROM t ORDER BY id", c(
+    "Column `d`: 5 values of type integer or real out of the range of date32, NULL is returned",
+    "Column `tm`: 4 values of type integer or text out of the range of time64[us], NULL is returned",
+    "Column `ts`: 6 values of type integer or real out of the range of timestamp[us, UTC], NULL is returned"
+  ))
 
   expect_identical(
     unclass(nanoarrow::convert_array(chunk$children$d)),
@@ -295,7 +316,11 @@ test_that("blobs and text that can't be parsed are NULL, dbFetch() warns", {
   ))
 
   sql <- "SELECT d, tm, ts FROM t ORDER BY id"
-  chunks <- expect_same_chunks(con, sql, -1, unparsable = TRUE)
+  chunks <- expect_same_chunks(con, sql, -1, unparsable = TRUE, warnings = c(
+    "Column `d`: 5 values of type text or blob can't be read as date32, NULL is returned",
+    "Column `tm`: 4 values of type text or blob can't be read as time64[us], NULL is returned",
+    "Column `ts`: 5 values of type text or blob can't be read as timestamp[us, UTC], NULL is returned"
+  ))
   # A date ignores what follows the day, a time takes hours and minutes,
   # a timestamp needs a time
   expect_identical(
@@ -383,8 +408,31 @@ test_that("text, numbers, blobs and NULL mix in a column, in any chunks", {
   ))
 
   sql <- "SELECT d, tm, ts FROM t ORDER BY id"
-  for (ns in list(-1, rep(1, 8), c(2, 3, 4))) {
-    expect_same_chunks(con, sql, ns, unparsable = TRUE)
+  # Each chunk warns about its own values, in the order of the columns
+  all_rows <- c(
+    "Column `d`: 2 values of type text or blob can't be read as date32, NULL is returned",
+    "Column `tm`: 2 values of type text or blob can't be read as time64[us], NULL is returned",
+    "Column `ts`: 2 values of type text or blob can't be read as timestamp[us, UTC], NULL is returned"
+  )
+  # The chunks of rows 1 and 2, 3 to 5, and 6 and 7 warn as chunks of one row
+  by_row <- c(
+    "Column `ts`: 1 value of type blob can't be read as timestamp[us, UTC], NULL is returned",
+    "Column `d`: 1 value of type blob can't be read as date32, NULL is returned",
+    "Column `tm`: 1 value of type text can't be read as time64[us], NULL is returned",
+    "Column `d`: 1 value of type text can't be read as date32, NULL is returned",
+    "Column `tm`: 1 value of type blob can't be read as time64[us], NULL is returned",
+    "Column `ts`: 1 value of type text can't be read as timestamp[us, UTC], NULL is returned"
+  )
+  warnings <- list(all_rows, by_row, by_row)
+  ns <- list(-1, rep(1, 8), c(2, 3, 4))
+  for (i in seq_along(ns)) {
+    expect_same_chunks(
+      con,
+      sql,
+      ns[[i]],
+      unparsable = TRUE,
+      warnings = warnings[[i]]
+    )
   }
 
   # A new execution takes the declared types again

@@ -1,7 +1,9 @@
 #' @include SQLiteResult.R
 NULL
 
-db_bind <- function(res, params, ..., allow_named_superset) {
+# `call` is the DBI method that binds, for the call of an RSQLite_error.
+db_bind <- function(res, params, ..., allow_named_superset,
+                    call = dbi_call(parent.frame())) {
   placeholder_names <- result_get_placeholder_names(res@ptr)
   empty <- placeholder_names == ""
   numbers <- grepl("^[1-9][0-9]*$", placeholder_names)
@@ -47,7 +49,7 @@ db_bind <- function(res, params, ..., allow_named_superset) {
   params <- factor_to_string(params, warn = TRUE)
   params <- string_to_utf8(params)
 
-  result_bind(res@ptr, params)
+  rethrow(result_bind(res@ptr, params), call = call)
   invisible(res)
 }
 

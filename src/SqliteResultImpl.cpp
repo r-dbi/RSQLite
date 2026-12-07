@@ -5,33 +5,9 @@
 #include "DbColumnStorage.h"
 #include "DbConnection.h"
 #include "integer64.h"
+#include "SqliteError.h"
 #include <exception>
 #include <stdexcept>
-
-namespace {
-
-// An error of a step, from SQLite or from a parameter that cannot be bound,
-// with SQLite's result code:
-// the code of SQLite's refusal for a value it does not accept,
-// such as SQLITE_TOOBIG,
-// and SQLITE_ERROR for a parameter of a type that cannot be bound.
-// It leaves the C++ code only through cpp11's entry points,
-// which turn it into an R error with its message,
-// so that read_ahead() can keep it for the next fetch instead.
-class step_error : public std::runtime_error {
-public:
-  step_error(const std::string& message, int code)
-      : std::runtime_error(message), code_(code) {}
-
-  int code() const {
-    return code_;
-  }
-
-private:
-  int code_;
-};
-
-}  // namespace
 
 // Construction ////////////////////////////////////////////////////////////////
 
@@ -115,7 +91,7 @@ sqlite3_stmt* SqliteResultImpl::prepare(sqlite3* conn, const std::string& sql) {
     &tail
   );
   if (rc != SQLITE_OK) {
-    raise_sqlite_exception(conn);
+    raise_sqlite_exception(conn, rc);
   }
   if (tail) {
     while (isspace(*tail)) {
@@ -357,13 +333,13 @@ void SqliteResultImpl::bind_parameter_pos(int j, SEXP value_) {
         SQLITE_TRANSIENT
       );
     } else {
-      throw step_error(
+      throw SqliteError(
         "Can only bind lists of raw vectors (or NULL)",
         SQLITE_ERROR
       );
     }
   } else {
-    throw step_error(
+    throw SqliteError(
       std::string("Don't know how to handle parameter of type ") +
         Rf_type2char(TYPEOF(value_)) + ".",
       SQLITE_ERROR
@@ -463,7 +439,7 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
 }
 
 // A failed step ends the execution for every caller, and its error,
-// a step_error, reaches R at the entry point:
+// a SqliteError, reaches R at the entry point:
 // stepping again would silently restart a statement that failed.
 // Resetting the statement ends it, also for the first step in dbBind().
 void SqliteResultImpl::step() {
@@ -491,13 +467,13 @@ void SqliteResultImpl::read_ahead() {
   try {
     while (step_run())
       ;
-  } catch (const step_error& e) {
+  } catch (const SqliteError& e) {
     if (!sqlite3_stmt_readonly(stmt)) {
       throw;
     }
     error_kept_ = true;
     kept_error_ = e.what();
-    kept_error_code_ = e.code();
+    kept_error_code_ = e.extended_code();
     // The next fetch raises the error, which completes the result:
     // until then, dbHasCompleted() stays FALSE,
     // also for a value SQLite refused to bind.
@@ -514,7 +490,7 @@ bool SqliteResultImpl::step_run() {
   case SQLITE_ROW:
     return false;
   default:
-    throw step_error(sqlite3_errmsg(conn), rc);
+    throw SqliteError::from_connection(sqlite3_errmsg(conn), conn, rc);
   }
 }
 
@@ -547,17 +523,17 @@ cpp11::list SqliteResultImpl::peek_first_row() {
 }
 
 void SqliteResultImpl::raise_kept_error() {
-  step_error error(kept_error_, kept_error_code_);
+  SqliteError error(kept_error_, kept_error_code_);
   error_kept_ = false;
   kept_error_.clear();
   kept_error_code_ = SQLITE_OK;
   throw error;
 }
 
-// Throws a C++ exception rather than an R error: cpp11 turns it into an R error
-// at the entry point, with the message as it is, not as a format string.
-void SqliteResultImpl::raise_sqlite_exception(sqlite3* conn) {
-  throw std::runtime_error(sqlite3_errmsg(conn));
+// Throws a C++ exception rather than an R error:
+// the entry point raises it as an RSQLite_error condition.
+void SqliteResultImpl::raise_sqlite_exception(sqlite3* conn, int rc) {
+  throw SqliteError::from_connection(sqlite3_errmsg(conn), conn, rc);
 }
 
 // A value SQLite refuses to bind, such as one over its length limit,
@@ -565,7 +541,7 @@ void SqliteResultImpl::raise_sqlite_exception(sqlite3* conn) {
 // The result is marked complete, so that no fetch reads the reset statement;
 // in dbBind(), the result is left unbound instead.
 // The next dbBind() resets the statement and binds afresh.
-// It throws a step_error with SQLite's result code,
+// It throws a SqliteError with SQLite's result code,
 // so that read_ahead() can keep it like the error of a step.
 void SqliteResultImpl::raise_bind_exception(int j, int rc) {
   complete_ = true;
@@ -576,5 +552,5 @@ void SqliteResultImpl::raise_bind_exception(int j, int rc) {
   }
   message +=
     " in row " + std::to_string(group_ + 1) + ": " + sqlite3_errmsg(conn) + ".";
-  throw step_error(message, rc);
+  throw SqliteError::from_connection(message, conn, rc);
 }

@@ -11,7 +11,7 @@ dbSendQuery_SQLiteConnection_character <- function(conn, statement, params = NUL
 
   rs <- new("SQLiteResult",
     sql = statement,
-    ptr = result_create(conn@ptr, statement),
+    ptr = rethrow(result_create(conn@ptr, statement)),
     conn = conn,
     bigint = conn@bigint
   )

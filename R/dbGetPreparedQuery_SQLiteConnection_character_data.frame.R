@@ -8,10 +8,12 @@ dbGetPreparedQuery_SQLiteConnection_character_data.frame <- function(conn, state
 
   bind.data <- as.list(bind.data)
 
+  # Captured here, because the second bind runs in the handler of the first
+  call <- dbi_call(environment())
   tryCatch(
-    db_bind(res, bind.data, allow_named_superset = TRUE),
+    db_bind(res, bind.data, allow_named_superset = TRUE, call = call),
     error = function(e) {
-      db_bind(res, unname(bind.data), allow_named_superset = FALSE)
+      db_bind(res, unname(bind.data), allow_named_superset = FALSE, call = call)
     }
   )
   dbFetch(res)

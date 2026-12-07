@@ -27,7 +27,7 @@ char* RS_sqlite_getline(FILE* in, const char* eol);
  */
 int RS_sqlite_import(
   sqlite3* db,
-  const char* zTable, /* table must already exist */
+  const char* zTable, /* quoted identifier, table must already exist */
   const char* zFile,
   const char* separator,
   const char* eol,
@@ -50,7 +50,7 @@ int RS_sqlite_import(
   if (nSep == 0) {
     Rf_error("RS_sqlite_import: non-null separator required for import");
   }
-  zSql = sqlite3_mprintf("SELECT * FROM '%q'", zTable);
+  zSql = sqlite3_mprintf("SELECT * FROM %s", zTable);
   if (zSql == 0) {
     return 0;
   }
@@ -72,7 +72,7 @@ int RS_sqlite_import(
   if (zSql == 0) {
     return 0;
   }
-  sqlite3_snprintf(nByte + 20, zSql, "INSERT INTO '%q' VALUES(?", zTable);
+  sqlite3_snprintf(nByte + 20, zSql, "INSERT INTO %s VALUES(?", zTable);
   j = strlen(zSql);
   for (i = 1; i < nCol; i++) {
     zSql[j++] = ',';

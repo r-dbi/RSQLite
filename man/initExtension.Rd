@@ -73,6 +73,14 @@ upper_quartile}
 }
 }
 
+\section{csv}{
+
+The \code{csv} extension returns every column as text, even if the \code{schema} argument declares another type.
+The declared types are not applied to the returned values.
+Use \code{CAST()} in the query to convert the values.
+Empty fields are returned as empty strings, which \code{CAST()} turns into \code{0} rather than \code{NA}.
+}
+
 \examples{
 library(DBI)
 db <- RSQLite::datasetsDb()
@@ -101,7 +109,10 @@ sql <- paste0(
   "csv(data='1,2', schema='CREATE TABLE x(a INT, b INT)')"
 )
 dbExecute(db, sql)
+# values are returned as text, whatever types the schema declares
 dbGetQuery(db, "SELECT * FROM tbl")
+# cast in the query to get other types
+dbGetQuery(db, "SELECT CAST(a AS INTEGER) AS a, CAST(b AS INTEGER) AS b FROM tbl")
 
 # uuid
 db <- dbConnect(RSQLite::SQLite())

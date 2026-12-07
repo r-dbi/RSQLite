@@ -4,6 +4,12 @@
 
 Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 
+## Bug fixes
+
+- `dbBind()` binds parameters whose names are all empty by position for anonymous (`?`) and numbered (`?NNN`) placeholders,
+  as unnamed parameters, instead of refusing them as named (#927).
+
+
 # RSQLite 3.54.1 (2026-11-28)
 
 ## Breaking changes

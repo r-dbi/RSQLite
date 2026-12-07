@@ -87,7 +87,6 @@ private:
   cpp11::list peek_first_row();
 
 private:
-  NORET void raise_kept_error();
   NORET static void raise_sqlite_exception(sqlite3* conn, int rc);
   NORET void raise_bind_exception(int j, int rc);
 };

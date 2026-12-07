@@ -62,14 +62,6 @@ test_that("sqliteRemote validates url", {
     sqliteRemote("ftp://example.org/db.sqlite"),
     "url must begin with http:// or https://"
   )
-  expect_error(
-    sqliteRemote("http://example.org/db.sqlite?x=1"),
-    "url must not contain a query string or fragment"
-  )
-  expect_error(
-    sqliteRemote("http://example.org/db.sqlite#frag"),
-    "url must not contain a query string or fragment"
-  )
 })
 
 test_that("sqliteHasHttpVFS returns a logical", {

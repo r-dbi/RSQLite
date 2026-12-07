@@ -7,7 +7,8 @@
 sqliteRemote(url, immutable = TRUE, ...)
 }
 \arguments{
-\item{url}{Remote HTTP/HTTPS URL to a SQLite database file.}
+\item{url}{Remote HTTP/HTTPS URL to a SQLite database file.
+It may contain a query string, as presigned URLs do.}
 
 \item{immutable}{Logical, append \code{immutable=1} to the URI.}
 

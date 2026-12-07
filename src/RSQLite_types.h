@@ -62,11 +62,11 @@ using enable_if_dbres_ptr =
 template <typename T>
 enable_if_dbres_ptr<T> as_cpp(SEXP x) {
   check_result_tag(x);
-  DbResult* result = (DbResult*)(R_ExternalPtrAddr(x));
-  if (!result) {
+  DbResultPtr* result = (DbResultPtr*)(R_ExternalPtrAddr(x));
+  if (!result || !result->get()) {
     cpp11::stop("Invalid result set");
   }
-  return result;
+  return result->get();
 }
 
 template <typename T>

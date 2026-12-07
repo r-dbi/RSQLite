@@ -20,6 +20,7 @@ class SqliteRowSink;
 // don't compile the nanoarrow headers
 struct ArrowArray;
 struct ArrowSchema;
+struct ArrowArrayStream;
 struct KeptArrowChunk;
 
 // How the rows of a result are fetched,
@@ -126,6 +127,22 @@ public:
   void set_arrow_max_bytes(int64_t max_bytes);
   void set_interrupt_after_rows(int64_t n);
   void bind(const cpp11::list& params);
+  // Binds the rows of an Arrow array stream of struct arrays,
+  // taking child `indexes[k]` for placeholder k + 1,
+  // see SqliteArrowParamSource
+  void bind_arrow(
+    struct ArrowArrayStream* stream,
+    const std::vector<int>& indexes
+  );
+  // The checks of bind_arrow() that need only the stream's schema:
+  // the number and the types of the parameters
+  void check_arrow_params(
+    const struct ArrowSchema* schema,
+    const std::vector<int>& indexes
+  ) const;
+  // Whether another statement of the connection is in the middle
+  // of reading its rows
+  bool other_statement_reading() const;
   cpp11::list fetch(const int n_max);
   // Reads at most `n_max` rows, all of them if negative,
   // into a struct array and its schema, see SqliteArrowChunkSink.h,
@@ -166,6 +183,8 @@ public:
   cpp11::strings get_placeholder_names() const;
 
 private:
+  void check_param_count(R_xlen_t n) const;
+  void start_bind(SqliteParamSource* params);
   bool bind_row();
   void after_bind(bool params_have_rows);
 

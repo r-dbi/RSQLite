@@ -763,7 +763,8 @@ test_that("text that isn't valid UTF-8 or holds a NUL byte, and bad offsets, fai
       res,
       nanoarrow::basic_array_stream(list(params), validate = FALSE)
     ),
-    "Invalid Arrow parameters",
+    "Can't bind parameter 1 ($x) in row 1: the offsets of its value point outside the data.",
+    fixed = TRUE,
     class = "RSQLite_error"
   )
   expect_error(dbFetch(res), "Query needs to be bound before fetching")

@@ -33,6 +33,79 @@ test_that("dbFetch() raises out of memory for a date it cannot convert", {
   )
 })
 
+test_that("a fetch that runs out of memory completes the result", {
+  skip_on_cran()
+
+  for (check_utf8 in c(FALSE, TRUE)) {
+    local({
+      con <- local_utf16_large_text_con(check_utf8 = check_utf8)
+      res <- dbSendQuery(con, "SELECT id, s FROM t")
+      on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+      expect_identical(dbFetch(res, n = 1)$id, 1L)
+
+      local({
+        local_sqlite_heap_limit(16e6)
+        expect_error(
+          dbFetch(res, n = 1),
+          "Cannot read column 2: out of memory",
+          fixed = TRUE,
+          info = paste("check_utf8 =", check_utf8)
+        )
+      })
+
+      # The row is lost with the error, and the statement is not stepped again
+      expect_true(dbHasCompleted(res), info = paste("check_utf8 =", check_utf8))
+      expect_identical(dbGetRowCount(res), 1L)
+      out <- expect_no_error(dbFetch(res, n = 1))
+      expect_identical(nrow(out), 0L)
+      expect_named(out, c("id", "s"))
+      expect_identical(dbGetRowCount(res), 1L)
+    })
+  }
+})
+
+test_that("a fetch that R cannot allocate for completes the result", {
+  skip_on_cran()
+  # mem.maxVSize() exists from R 3.6.0
+  skip_if(getRversion() < "3.6.0")
+
+  # R may grow its vector heap by 20 MB, the blob needs 40 MB more than that.
+  # With much free space, the blob would take too much memory.
+  vcells <- gc()[2, ]
+  free_mb <- vcells[[4]] - vcells[[2]]
+  skip_if(free_mb > 200, "R's vector heap has too much free space")
+  blob_size <- round((free_mb + 60) * 2^20)
+
+  con <- dbConnect(SQLite(), ":memory:")
+  withr::defer(dbDisconnect(con))
+  dbExecute(con, "CREATE TABLE t (id INTEGER, b BLOB)")
+  dbExecute(
+    con,
+    "INSERT INTO t VALUES (1, x'01'), (2, zeroblob(?)), (3, x'03')",
+    params = list(blob_size)
+  )
+  res <- dbSendQuery(con, "SELECT id, b FROM t")
+  withr::defer(dbClearResult(res))
+  expect_identical(dbFetch(res, n = 1)$id, 1L)
+
+  # R's allocation of the blob fails with an R error,
+  # not with an error from SQLite or RSQLite
+  local({
+    prior <- mem.maxVSize()
+    withr::defer(mem.maxVSize(prior))
+    mem.maxVSize(gc()[2, 4] + 20)
+    # R 4.4.0 says "vector memory limit ... reached",
+    # older versions say "vector memory exhausted (limit reached?)"
+    expect_error(dbFetch(res, n = 2), "vector memory")
+  })
+
+  expect_true(dbHasCompleted(res))
+  expect_identical(dbGetRowCount(res), 1L)
+  out <- dbFetch(res, n = 1)
+  expect_identical(nrow(out), 0L)
+  expect_named(out, c("id", "b"))
+})
+
 test_that("a fetch after out of memory does not blame an empty blob", {
   skip_on_cran()
 
@@ -51,15 +124,18 @@ test_that("a fetch after out of memory does not blame an empty blob", {
       on.exit(dbClearResult(res), add = TRUE, after = FALSE)
       expect_identical(dbFetch(res, n = 1)$b, "a")
 
+      # A fetch of zero rows looks at the next row without reading it,
+      # so running out of memory there leaves the result going on
       local({
         local_sqlite_heap_limit(16e6)
         expect_error(
-          suppressWarnings(dbFetch(res, n = 1)),
+          suppressWarnings(dbFetch(res, n = 0)),
           "Cannot read column 2: out of memory",
           fixed = TRUE,
           info = paste("check_utf8 =", check_utf8)
         )
       })
+      expect_false(dbHasCompleted(res))
 
       # The same row is read again, with SQLITE_NOMEM still on the connection.
       # The step past it fails, and the next fetch raises that error.
@@ -76,6 +152,9 @@ test_that("a fetch after out of memory does not blame an empty blob", {
         "out of memory",
         info = paste("check_utf8 =", check_utf8)
       )
+      expect_true(dbHasCompleted(res))
+      expect_identical(nrow(dbFetch(res, n = 1)), 0L)
+      expect_identical(dbGetRowCount(res), 2L)
     })
   }
 })

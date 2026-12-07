@@ -14,7 +14,7 @@ static SEXP row_count_as_sexp(int64_t n) {
 
 [[cpp11::register]]
 cpp11::external_pointer<DbResult> result_create(
-  cpp11::external_pointer<DbConnectionPtr> con,
+  DbConnectionPtr* con,
   std::string sql
 ) {
   (*con)->check_connection();

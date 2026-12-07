@@ -445,30 +445,60 @@ void SqliteResultImpl::claim_arrow_kind(const ARROW_INTEGERS integers) {
 // unless it is NULL, if they aren't one for each column,
 // or if the first chunk of the execution has fixed other types,
 // see SqliteArrowColumn.h.
+// A column of the kind AK_UNDECIDED requests no type:
+// the first chunk decides it as without a request, and any type passes.
 // The first chunk takes the requested types instead of deciding them,
 // see SqliteArrowChunkSink.h: until a chunk is built,
 // also after a fetch that failed, a request can ask for other types.
 // The types of a later execution are decided anew, unless requested again.
+// With `streams`, a stream of the execution exists that reads with the
+// request `in_force` (NULL for none), which a first chunk of the stream
+// will take: until a chunk has fixed the types, `requested` must be the same,
+// so that the stream and the other fetches can't fix different types.
 // Fails before the fetch claims the result:
 // a refused request leaves the result as it was.
 void SqliteResultImpl::check_arrow_request(
-  const std::vector<ArrowColumnType>* requested
+  const std::vector<ArrowColumnType>* requested,
+  const std::vector<ArrowColumnType>* in_force,
+  const bool streams
 ) const {
   if (requested == NULL) {
     return;
   }
   if (requested->size() != cache.ncols_) {
     const std::string columns = requested->size() == 1 ? " column" : " columns";
-    throw std::runtime_error(
+    throw ArrowRequestError(
       "The requested Arrow schema has " + std::to_string(requested->size()) +
       columns + ", the result has " + std::to_string(cache.ncols_) + "."
     );
   }
-  if (!arrow_kinds_.empty() && arrow_kinds_ != *requested) {
-    throw std::runtime_error(
-      "Can't request other Arrow types than those that the first chunk "
-      "of this execution has fixed."
-    );
+  if (!arrow_kinds_.empty()) {
+    for (size_t j = 0; j < cache.ncols_; ++j) {
+      const ArrowColumnType& type = (*requested)[j];
+      if (type.kind != AK_UNDECIDED && type != arrow_kinds_[j]) {
+        throw ArrowRequestError(
+          "Can't request other Arrow types than those that the first chunk "
+          "of this execution has fixed, as for column " +
+          std::to_string(j + 1) + " (`" + cache.names_[j] + "`)."
+        );
+      }
+    }
+    return;
+  }
+  if (!streams) {
+    return;
+  }
+  for (size_t j = 0; j < cache.ncols_; ++j) {
+    const ArrowColumnType before = in_force != NULL && j < in_force->size()
+                                     ? (*in_force)[j]
+                                     : ArrowColumnType();
+    if ((*requested)[j] != before) {
+      throw ArrowRequestError(
+        "Can't request other Arrow types than those of a stream of this "
+        "execution, as for column " +
+        std::to_string(j + 1) + " (`" + cache.names_[j] + "`)."
+      );
+    }
   }
 }
 
@@ -505,6 +535,14 @@ cpp11::list SqliteResultImpl::get_column_info() {
 }
 
 // Publics (custom) ////////////////////////////////////////////////////////////
+
+cpp11::strings SqliteResultImpl::get_column_names() const {
+  cpp11::writable::strings out(static_cast<R_xlen_t>(cache.ncols_));
+  for (size_t j = 0; j < cache.ncols_; ++j) {
+    out[static_cast<R_xlen_t>(j)] = cache.names_[j];
+  }
+  return out;
+}
 
 cpp11::strings SqliteResultImpl::get_placeholder_names() const {
   int n = sqlite3_bind_parameter_count(stmt);

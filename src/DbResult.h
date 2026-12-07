@@ -4,12 +4,15 @@
 #include <boost/noncopyable.hpp>
 #include <boost/shared_ptr.hpp>
 #include <boost/scoped_ptr.hpp>
+#include <cstdint>
 
 #include "DbResultImplDecl.h"
 
 class DbConnection;
 typedef boost::shared_ptr<DbConnection> DbConnectionPtr;
 class SqliteRowSink;
+struct ArrowArray;
+struct ArrowSchema;
 
 // Owned by the external pointer of a result, see result_create()
 class DbResult;
@@ -44,7 +47,15 @@ public:
 
   void bind(const cpp11::list& params);
   cpp11::list fetch(int n_max = -1);
-  // Fetches into a sink other than a data frame's, see SqliteRowSink.h
+  // Fetches at most `n_max` rows, all of them if negative,
+  // into a struct array and its schema
+  void fetch_arrow_chunk(
+    struct ArrowArray* array,
+    struct ArrowSchema* schema,
+    int64_t n_max
+  );
+  // Fetches into a sink other than a data frame's, see SqliteRowSink.h,
+  // without claiming the result for a kind of fetch
   void fetch_into(SqliteRowSink& sink);
 
   cpp11::list get_column_info();

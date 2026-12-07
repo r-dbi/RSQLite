@@ -307,8 +307,3 @@ sqlite3_stmt* SqliteColumnDataSource::get_stmt() const {
 int SqliteColumnDataSource::get_column_type() const {
   return sqlite3_column_type(get_stmt(), get_j());
 }
-
-bool SqliteColumnDataSource::needs_64_bit(const int64_t ret) {
-  return ret < std::numeric_limits<int32_t>::min() ||
-         ret > std::numeric_limits<int32_t>::max();
-}

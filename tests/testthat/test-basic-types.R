@@ -156,3 +156,62 @@ test_that("a full integer column that meets a real or 64-bit value keeps all row
   out <- suppressWarnings(dbGetQuery(con, "SELECT x FROM t"))
   expect_identical(out$x, bit64::as.integer64(c(1:100, 5000000000)))
 })
+
+test_that("text beyond 32 bits in an integer column turns it into integer64 (#957)", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  # The first value makes `x` an integer column.
+  # Text converts as with CAST(x AS INTEGER), saturating beyond 64 bits;
+  # the smallest 64-bit integer is NA in integer64.
+  sql <- paste(
+    "WITH t(i, x) AS (VALUES (1, 1), (2, '5000000000'), (3, '-5000000000'),",
+    "(4, '9223372036854775808'), (5, '-9223372036854775809'), (6, '12'))",
+    "SELECT x FROM t ORDER BY i"
+  )
+  expected <- bit64::as.integer64(
+    c("1", "5000000000", "-5000000000", "9223372036854775807", NA, "12")
+  )
+
+  expect_warning(
+    out <- dbGetQuery(con, sql),
+    "Column `x`: mixed type, first seen values of type integer64, coercing other values of type string",
+    fixed = TRUE
+  )
+  expect_identical(out$x, expected)
+
+  con_numeric <- dbConnect(SQLite(), ":memory:", bigint = "numeric")
+  on.exit(dbDisconnect(con_numeric), add = TRUE)
+  out <- suppressWarnings(dbGetQuery(con_numeric, sql))
+  expect_identical(out$x, c(1, 5e9, -5e9, 2^63, NA, 12))
+
+  # Text within 32 bits keeps the column integer
+  expect_warning(
+    out <- dbGetQuery(con, "SELECT 1 AS x UNION ALL SELECT '-12'"),
+    "Column `x`: mixed type, first seen values of type integer, coercing other values of type string",
+    fixed = TRUE
+  )
+  expect_identical(out$x, c(1L, -12L))
+})
+
+test_that("the smallest 32-bit integer is read as integer64, not as NA", {
+  con <- dbConnect(SQLite(), ":memory:")
+  on.exit(dbDisconnect(con), add = TRUE)
+
+  # -2147483648 is NA_integer_ in R.
+  out <- dbGetQuery(con, "SELECT -2147483648 AS x")
+  expect_identical(out$x, bit64::as.integer64("-2147483648"))
+
+  out <- dbGetQuery(con, "SELECT 1 AS x UNION ALL SELECT -2147483648")
+  expect_identical(out$x, bit64::as.integer64(c("1", "-2147483648")))
+
+  expect_warning(
+    out <- dbGetQuery(con, "SELECT 1 AS x UNION ALL SELECT '-2147483648'"),
+    "Column `x`: mixed type, first seen values of type integer64, coercing other values of type string",
+    fixed = TRUE
+  )
+  expect_identical(out$x, bit64::as.integer64(c("1", "-2147483648")))
+
+  out <- dbGetQuery(con, "SELECT -2147483647 AS x")
+  expect_identical(out$x, -2147483647L)
+})

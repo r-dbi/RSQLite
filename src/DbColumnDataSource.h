@@ -32,6 +32,9 @@ public:
   // The number of values that fetch_string() replaced by NA
   virtual int64_t get_n_invalid_strings() const;
 
+  // Whether a 64-bit integer is outside the range of an R integer
+  static bool needs_64_bit(const int64_t ret);
+
 protected:
   int get_j() const;
 };

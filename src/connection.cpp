@@ -53,7 +53,9 @@ void connection_release(cpp11::external_pointer<DbConnectionPtr> con_) {
   }
 
   DbConnectionPtr* con = con_.get();
-  long n = con_->use_count();
+  // Each result holds a share of the connection,
+  // also one that only an Arrow stream still holds
+  long n = con_->use_count() - (*con)->n_dropped_results();
   if (n > 1) {
     Rf_warning(
       "There are %ld result in use. The connection will be released when they "

@@ -7,6 +7,11 @@
 # and keeps it for the first get_next().
 # The stream reads the current execution of `res`,
 # and fails once `res` is bound to new parameters or cleared.
+# It holds `res` until it has ended, failed or been released:
+# the garbage collector doesn't end it, and neither does dbDisconnect(),
+# which leaves the database open for it.
+# A stream still held when RSQLite is unloaded crashes R once it is released,
+# as a chunk or a connection does (#954).
 # Creating it claims `res` for Arrow fetches, see abort_fetch_kind().
 # Internal for now: no DBI method calls it yet.
 read_arrow_stream <- function(res, n = 65536L) {

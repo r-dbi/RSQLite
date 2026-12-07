@@ -16,8 +16,10 @@
 # A stream still held when RSQLite is unloaded crashes R once it is released,
 # as a chunk or a connection does (#954).
 # Creating it claims `res` for Arrow fetches, see abort_fetch_kind().
+# `schema`, a nanoarrow_schema of a struct type, requests the types
+# of the columns by position, as for fetch_arrow_chunk_warn().
 # Internal for now: no DBI method calls it yet.
-read_arrow_stream <- function(res, n = 65536L) {
+read_arrow_stream <- function(res, n = 65536L, schema = NULL) {
   if (
     !is.numeric(n) || length(n) != 1 || is.na(n) ||
       !(n == -1 || (n >= 1 && n <= .Machine$integer.max && n == trunc(n)))
@@ -25,7 +27,7 @@ read_arrow_stream <- function(res, n = 65536L) {
     rlang::abort("`n` must be a positive whole number, or -1 for all rows.")
   }
   flush_thread_warnings(res@ptr)
-  result_create_arrow_stream(res@ptr, as.integer(n))
+  result_create_arrow_stream(res@ptr, as.integer(n), schema)
 }
 
 # Raises the warnings about the values of a chunk that an Arrow stream hands out,

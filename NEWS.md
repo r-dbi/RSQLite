@@ -23,7 +23,7 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   After `dbFetch()`, `dbHasCompleted()` stays `FALSE` until the next fetch raises that error.
   Statements that write still fail at once (#933).
 
-- `dbClearResult()` called from a calling handler of a warning that `dbFetch()` raises, or from a busy handler,
+- `dbClearResult()` called from a calling handler of a warning that `dbFetch()` raises before it reads, or from a busy handler,
   fails for the result whose fetch or bind is running, instead of freeing its statement under the running code and crashing R.
   A fetch, a bind or `dbColumnInfo()` of that result from such a handler fails too, and so does a new query on its connection (#934).
 
@@ -32,12 +32,15 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 
 - `dbFetch()` never restarts a statement after an error.
   An error that leaves a fetch completes the result and ends its statement, which releases its read lock:
-  an error from SQLite, a parameter set that fails to bind, an error while converting values, a warning made an error, or an interrupt.
-  A warning caught by `tryCatch(warning = )` leaves the fetch the same way, and the remaining rows are dropped without an error.
+  an error from SQLite, a parameter set that fails to bind, an error while converting values, or an interrupt.
   `dbHasCompleted()` then returns `TRUE`, and further fetches return zero rows until the next `dbBind()`.
   Before, the next fetch returned a row of `NA` and ran the statement again from its first row.
   It ran a parameter set that had failed to bind with `NULL`, and a write that had failed, also in `dbBind()`, once more.
   `dbGetRowCount()` counts the rows of a fetch only once they are returned (#935).
+  The warnings about the values, such as mixed types or a date that can't be parsed, come once the fetch has read its rows.
+  A warning made an error with `options(warn = 2)`, or caught by `tryCatch(warning = )`, loses the rows of that fetch only:
+  they count in `dbGetRowCount()`, and the next fetch goes on after them.
+  Before, the next fetch converted the row of a date, time or timestamp that couldn't be parsed again (#977).
 
 - After a `dbBind()` whose parameters fail to bind or to run, also in the first row,
   `dbHasCompleted()` returns `FALSE`

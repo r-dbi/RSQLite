@@ -7,6 +7,7 @@ DbResult.o: \
   DbResult.h \
   DbResultImpl.h \
   DbResultImplDecl.h \
+  MainThread.h \
   RSQLite.h \
   SqliteArrowCoercion.h \
   SqliteArrowKind.h \

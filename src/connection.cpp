@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "RSQLite_types.h"
+#include "SqliteArrowStream.h"
 #include "SqliteError.h"
 
 extern "C" {
@@ -50,6 +51,8 @@ bool connection_valid(cpp11::external_pointer<DbConnectionPtr> con_) {
 
 [[cpp11::register]]
 void connection_release(cpp11::external_pointer<DbConnectionPtr> con_) {
+  // A stream released on another thread no longer counts
+  release_deferred_arrow_streams();
   if (!connection_valid(con_)) {
     Rf_warning("Already disconnected");
     return;
@@ -103,7 +106,10 @@ bool connection_import_file(
   const std::string& eol,
   const int skip
 ) {
-  return !!RS_sqlite_import(
+  check_no_busy_unwind();
+  // A jump out of the busy handler makes it return 0 at once,
+  // see rsqlite_busy_unwind_pending() in import-file.c
+  const int ok = RS_sqlite_import(
     con->get()->conn(),
     name.c_str(),
     value.c_str(),
@@ -111,6 +117,8 @@ bool connection_import_file(
     eol.c_str(),
     skip
   );
+  continue_busy_unwind();
+  return !!ok;
 }
 
 [[cpp11::register]]

@@ -100,6 +100,8 @@ bool SqliteListParamSource::bind_next_row(sqlite3_stmt* stmt) {
   // so that a set that fails to bind isn't bound again by the next call
   const R_xlen_t row = i++;
 
+  // Until the error of a value is read, see ConnectionMutex
+  ConnectionMutex lock(sqlite3_db_handle(stmt));
   sqlite3_reset(stmt);
   sqlite3_clear_bindings(stmt);
 
@@ -109,6 +111,10 @@ bool SqliteListParamSource::bind_next_row(sqlite3_stmt* stmt) {
   }
 
   return true;
+}
+
+bool SqliteListParamSource::next_row_calls_r() const {
+  return i < n;
 }
 
 void SqliteListParamSource::bind_parameter(
@@ -187,6 +193,7 @@ namespace {
 // as from a stream implemented in R,
 // becomes a cpp11::unwind_exception, which unwinds the C++ frames
 // and continues at the entry point.
+// On R's main thread only, see SqliteArrowParamSource::next_row_calls_r().
 template <typename Callback>
 void call_stream(
   struct ArrowArrayStream* stream,
@@ -387,7 +394,12 @@ SqliteArrowParamSource::SqliteArrowParamSource(
   struct ArrowArrayStream* stream_,
   const std::vector<int>& indexes_
 )
-    : indexes(indexes_), i(0), sets(0) {
+    : indexes(indexes_),
+      i(0),
+      sets(0),
+      ended(false),
+      next_read_array(0),
+      read_all(false) {
   call_stream(
     stream_,
     [&] { return stream_->get_schema(stream_, schema.get()); },
@@ -407,6 +419,9 @@ SqliteArrowParamSource::SqliteArrowParamSource(
 }
 
 bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
+  if (ended) {
+    return false;
+  }
   // Empty arrays bind nothing
   while (array->release == NULL || i >= array->length) {
     if (!next_array(stmt)) {
@@ -419,6 +434,8 @@ bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
   const int64_t row = i++;
   const int64_t set = sets++;
 
+  // Until the error of a value is read, see ConnectionMutex
+  ConnectionMutex lock(sqlite3_db_handle(stmt));
   sqlite3_reset(stmt);
   sqlite3_clear_bindings(stmt);
 
@@ -438,18 +455,59 @@ bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
   return true;
 }
 
+bool SqliteArrowParamSource::next_row_calls_r() const {
+  return !ended && (array->release == NULL || i >= array->length) &&
+         next_read_array >= read_arrays.size() && !read_all;
+}
+
+void SqliteArrowParamSource::read_to_end() {
+  if (ended || read_all) {
+    return;
+  }
+  struct ArrowArrayStream* s = stream.get();
+  while (true) {
+    nanoarrow::UniqueArray next;
+    try {
+      call_stream(
+        s,
+        [&] { return s->get_next(s, next.get()); },
+        "Can't read the Arrow parameters"
+      );
+    } catch (const SqliteError& e) {
+      read_error = e.what();
+      read_all = true;
+      return;
+    }
+    if (next->release == NULL) {
+      read_all = true;
+      return;
+    }
+    read_arrays.push_back(std::move(next));
+  }
+}
+
 // Reads the next array of the stream, or returns false at its end.
 // A failure throws a SqliteError, like a value that can't be bound.
+// The arrays that read_to_end() read come first, without R.
 bool SqliteArrowParamSource::next_array(sqlite3_stmt* stmt) {
   array.reset();
   i = 0;
-  struct ArrowArrayStream* s = stream.get();
-  call_stream(
-    s,
-    [&] { return s->get_next(s, array.get()); },
-    "Can't read the Arrow parameters"
-  );
+  if (next_read_array < read_arrays.size()) {
+    read_arrays[next_read_array++].move(array.get());
+  } else if (read_all) {
+    if (!read_error.empty()) {
+      throw SqliteError(read_error, SQLITE_ERROR);
+    }
+  } else {
+    struct ArrowArrayStream* s = stream.get();
+    call_stream(
+      s,
+      [&] { return s->get_next(s, array.get()); },
+      "Can't read the Arrow parameters"
+    );
+  }
   if (array->release == NULL) {
+    ended = true;
     return false;
   }
 

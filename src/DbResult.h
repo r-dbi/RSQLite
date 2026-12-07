@@ -4,6 +4,7 @@
 #include <boost/noncopyable.hpp>
 #include <boost/shared_ptr.hpp>
 #include <boost/scoped_ptr.hpp>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -33,16 +34,37 @@ public:
   ArrowFetchInterrupted();
 };
 
+// The error of an Arrow fetch on a thread other than R's main thread
+// that would bind the next parameter set, which only R's main thread can,
+// see SqliteResultImpl::step_done(); not final
+class ArrowFetchNeedsMainThread : public std::runtime_error {
+public:
+  ArrowFetchNeedsMainThread();
+};
+
+// The error of a call that finds the result in use by another one,
+// see DbResult::Hold: on R's main thread, while another thread reads an Arrow
+// stream of the result, or while a fetch or a bind runs, as for a handler;
+// on another thread, while R's main thread or another thread uses it
+class ResultInUse : public std::runtime_error {
+public:
+  explicit ResultInUse(const std::string& message)
+      : std::runtime_error(message) {}
+};
+
 // DbResult --------------------------------------------------------------------
 
 class DbResult : boost::noncopyable {
   DbConnectionPtr pConn_;
-  // Set while a fetch, a bind or reading the column info runs,
-  // see run_guarded() in DbResult.cpp
-  bool busy_;
+  // Who uses the result, see Hold and run_guarded() in DbResult.cpp:
+  // so that two threads are never in it at once
+  std::atomic<int> busy_;
   // Set by drop_r_share()
   bool r_dropped_;
   bool cleared_;
+  // The values that the column types changed in the Arrow chunks
+  // that a stream read on another thread, see add_thread_coercions()
+  std::vector<ArrowCoercion> thread_coercions_;
   // The Arrow streams that hold the result, see add_stream()
   int n_streams_;
   // Those of them that read the execution `streams_execution_`,
@@ -61,6 +83,41 @@ public:
   virtual ~DbResult();
 
 public:
+  // The values of busy_
+  enum BUSY_STATE {
+    // Free
+    BS_NONE,
+    // Held by R's main thread, see Hold
+    BS_HELD,
+    // A fetch, a bind or reading the column info runs on R's main thread,
+    // see run_guarded() in DbResult.cpp
+    BS_GUARDED,
+    // Held by another thread, which reads an Arrow stream of the result
+    BS_THREAD
+  };
+
+  // Holds the result for the calling thread while it lives, or throws
+  // ResultInUse if another thread holds it.
+  // On R's main thread, it may nest in another Hold or in a fetch:
+  // a handler of a warning that the call raises may use the result,
+  // as fetches do, see run_guarded().
+  // With `guard`, it marks the result busy as a fetch does,
+  // and fails in a fetch: for a call that runs R code,
+  // such as an allocation, whose finalizers must not clear the result.
+  // Another thread holds it for each call of an Arrow stream,
+  // see SqliteArrowStream.cpp, and never nests:
+  // that thread calls the result only inside its Hold.
+  class Hold : boost::noncopyable {
+    DbResult& result_;
+    int previous_;
+
+  public:
+    explicit Hold(DbResult& result, bool guard = false);
+    ~Hold();
+  };
+
+  BUSY_STATE busy_state() const;
+
   void close();
   // For dbClearResult(), with `cleared`, and for R's garbage collector,
   // which drop R's share of the result while an Arrow stream may hold another.
@@ -78,7 +135,6 @@ public:
 
   bool complete() const;
   bool is_active() const;
-  bool busy() const;
   int64_t n_rows_fetched();
   int64_t n_rows_affected();
 
@@ -114,8 +170,21 @@ public:
     int64_t execution
   );
   int64_t executions() const;
+  // See SqliteResultImpl::serialized(); true once the result is cleared
+  bool serialized() const;
+  // For a stream read on another thread, inside its Hold:
+  // keeps the values that the column types of a chunk changed,
+  // whose warnings R's main thread raises later, see take_thread_coercions()
+  void add_thread_coercions(std::vector<ArrowCoercion>& coercions);
+  // On R's main thread: appends the values kept by add_thread_coercions()
+  // to `out`, and forgets them
+  void take_thread_coercions(std::vector<ArrowCoercion>& out);
   // See SqliteResultImpl::claim_arrow_fetch()
   void claim_arrow_fetch();
+  // For an Arrow stream of the result: claims it, see claim_arrow_fetch(),
+  // and reads the rest of an Arrow stream of parameters,
+  // see SqliteParamSource::read_to_end()
+  void prepare_arrow_stream();
   // Fetches into a sink other than a data frame's, see SqliteRowSink.h,
   // without claiming the result for a kind of fetch.
   // For the tests only, see result_fetch_declining()

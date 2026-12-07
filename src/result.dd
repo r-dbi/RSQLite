@@ -7,6 +7,7 @@ result.o: \
   RSQLite.h \
   RSQLite_types.h \
   SqliteArrowCoercion.h \
+  SqliteArrowStream.h \
   SqliteError.h \
   SqliteResult.h \
   SqliteRowSink.h \

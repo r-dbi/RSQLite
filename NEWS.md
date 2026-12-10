@@ -4,6 +4,13 @@
 
 Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 
+## Bug fixes
+
+- After a failed `dbBind()`, `dbHasCompleted()` returns `FALSE`, as after an error from the statement (#830).
+  This also holds when the first row fails to bind.
+  `dbGetRowsAffected()` counts the rows changed since that bind.
+  RSQLite 3.54.1 returned `TRUE` and `NA`.
+
 # RSQLite 3.54.1 (2026-11-28)
 
 ## Breaking changes

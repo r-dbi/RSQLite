@@ -149,4 +149,5 @@ Collate:
     'transactions.R'
     'utils.R'
     'version.R'
+    'warn-coercion.R'
     'zzz.R'

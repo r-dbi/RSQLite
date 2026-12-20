@@ -48,3 +48,5 @@ a.out.dSYM
 ^\.clang-format$
 ^\.ccache$
 ^index\.md$
+^AGENTS\.md$
+^\.claude$

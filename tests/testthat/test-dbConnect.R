@@ -42,6 +42,18 @@ test_that("can get and set vfs values", {
   for (v in allowed) checkVfs(v)
 })
 
+test_that("http VFS is accepted by the vfs argument", {
+  skip_on_os("windows")
+  expect_identical(check_vfs("http"), "http")
+  expect_error(check_vfs("not-a-vfs"))
+
+  if (sqliteHasHttpVFS()) {
+    con <- dbConnect(SQLite(), ":memory:", vfs = "http")
+    withr::defer(dbDisconnect(con))
+    expect_identical(con@vfs, "http")
+  }
+})
+
 # Specific to RSQLite
 test_that("a failed open keeps SQLite's message and later connections work (#826)", {
   path <- file.path(tempfile(), "missing", "db.sqlite")

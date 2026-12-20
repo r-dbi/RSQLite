@@ -61,7 +61,8 @@ check_vfs <- function(vfs) {
       "unix-afp",
       "unix-flock",
       "unix-dotfile",
-      "unix-none"
+      "unix-none",
+      "http"
     )
   )
 }

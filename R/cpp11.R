@@ -12,8 +12,8 @@ connection_release <- function(con_) {
   invisible(.Call(`_RSQLite_connection_release`, con_))
 }
 
-connection_in_transaction <- function(con_) {
-  .Call(`_RSQLite_connection_in_transaction`, con_)
+connection_in_transaction <- function(con) {
+  .Call(`_RSQLite_connection_in_transaction`, con)
 }
 
 connection_limit_length <- function(con, n) {

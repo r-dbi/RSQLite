@@ -28,47 +28,47 @@ extern "C" SEXP _RSQLite_connection_release(SEXP con_) {
   END_CPP11
 }
 // connection.cpp
-bool connection_in_transaction(cpp11::external_pointer<DbConnectionPtr> con_);
-extern "C" SEXP _RSQLite_connection_in_transaction(SEXP con_) {
+bool connection_in_transaction(DbConnectionPtr* con);
+extern "C" SEXP _RSQLite_connection_in_transaction(SEXP con) {
   BEGIN_CPP11
-    return cpp11::as_sexp(connection_in_transaction(cpp11::as_cpp<cpp11::decay_t<cpp11::external_pointer<DbConnectionPtr>>>(con_)));
+    return cpp11::as_sexp(connection_in_transaction(cpp11::as_cpp<cpp11::decay_t<DbConnectionPtr*>>(con)));
   END_CPP11
 }
 // connection.cpp
-int connection_limit_length(const cpp11::external_pointer<DbConnectionPtr>& con, const int n);
+int connection_limit_length(DbConnectionPtr* con, const int n);
 extern "C" SEXP _RSQLite_connection_limit_length(SEXP con, SEXP n) {
   BEGIN_CPP11
-    return cpp11::as_sexp(connection_limit_length(cpp11::as_cpp<cpp11::decay_t<const cpp11::external_pointer<DbConnectionPtr>&>>(con), cpp11::as_cpp<cpp11::decay_t<const int>>(n)));
+    return cpp11::as_sexp(connection_limit_length(cpp11::as_cpp<cpp11::decay_t<DbConnectionPtr*>>(con), cpp11::as_cpp<cpp11::decay_t<const int>>(n)));
   END_CPP11
 }
 // connection.cpp
-void connection_copy_database(const cpp11::external_pointer<DbConnectionPtr>& from, const cpp11::external_pointer<DbConnectionPtr>& to);
+void connection_copy_database(DbConnectionPtr* from, DbConnectionPtr* to);
 extern "C" SEXP _RSQLite_connection_copy_database(SEXP from, SEXP to) {
   BEGIN_CPP11
-    connection_copy_database(cpp11::as_cpp<cpp11::decay_t<const cpp11::external_pointer<DbConnectionPtr>&>>(from), cpp11::as_cpp<cpp11::decay_t<const cpp11::external_pointer<DbConnectionPtr>&>>(to));
+    connection_copy_database(cpp11::as_cpp<cpp11::decay_t<DbConnectionPtr*>>(from), cpp11::as_cpp<cpp11::decay_t<DbConnectionPtr*>>(to));
     return R_NilValue;
   END_CPP11
 }
 // connection.cpp
-bool connection_import_file(const cpp11::external_pointer<DbConnectionPtr>& con, const std::string& name, const std::string& value, const std::string& sep, const std::string& eol, const int skip);
+bool connection_import_file(DbConnectionPtr* con, const std::string& name, const std::string& value, const std::string& sep, const std::string& eol, const int skip);
 extern "C" SEXP _RSQLite_connection_import_file(SEXP con, SEXP name, SEXP value, SEXP sep, SEXP eol, SEXP skip) {
   BEGIN_CPP11
-    return cpp11::as_sexp(connection_import_file(cpp11::as_cpp<cpp11::decay_t<const cpp11::external_pointer<DbConnectionPtr>&>>(con), cpp11::as_cpp<cpp11::decay_t<const std::string&>>(name), cpp11::as_cpp<cpp11::decay_t<const std::string&>>(value), cpp11::as_cpp<cpp11::decay_t<const std::string&>>(sep), cpp11::as_cpp<cpp11::decay_t<const std::string&>>(eol), cpp11::as_cpp<cpp11::decay_t<const int>>(skip)));
+    return cpp11::as_sexp(connection_import_file(cpp11::as_cpp<cpp11::decay_t<DbConnectionPtr*>>(con), cpp11::as_cpp<cpp11::decay_t<const std::string&>>(name), cpp11::as_cpp<cpp11::decay_t<const std::string&>>(value), cpp11::as_cpp<cpp11::decay_t<const std::string&>>(sep), cpp11::as_cpp<cpp11::decay_t<const std::string&>>(eol), cpp11::as_cpp<cpp11::decay_t<const int>>(skip)));
   END_CPP11
 }
 // connection.cpp
-void set_busy_handler(const cpp11::external_pointer<DbConnectionPtr>& con, SEXP r_callback);
+void set_busy_handler(DbConnectionPtr* con, SEXP r_callback);
 extern "C" SEXP _RSQLite_set_busy_handler(SEXP con, SEXP r_callback) {
   BEGIN_CPP11
-    set_busy_handler(cpp11::as_cpp<cpp11::decay_t<const cpp11::external_pointer<DbConnectionPtr>&>>(con), cpp11::as_cpp<cpp11::decay_t<SEXP>>(r_callback));
+    set_busy_handler(cpp11::as_cpp<cpp11::decay_t<DbConnectionPtr*>>(con), cpp11::as_cpp<cpp11::decay_t<SEXP>>(r_callback));
     return R_NilValue;
   END_CPP11
 }
 // extensions.cpp
-void extension_load(cpp11::external_pointer<DbConnectionPtr> con, const std::string& file, const std::string& entry_point);
+void extension_load(DbConnectionPtr* con, const std::string& file, const std::string& entry_point);
 extern "C" SEXP _RSQLite_extension_load(SEXP con, SEXP file, SEXP entry_point) {
   BEGIN_CPP11
-    extension_load(cpp11::as_cpp<cpp11::decay_t<cpp11::external_pointer<DbConnectionPtr>>>(con), cpp11::as_cpp<cpp11::decay_t<const std::string&>>(file), cpp11::as_cpp<cpp11::decay_t<const std::string&>>(entry_point));
+    extension_load(cpp11::as_cpp<cpp11::decay_t<DbConnectionPtr*>>(con), cpp11::as_cpp<cpp11::decay_t<const std::string&>>(file), cpp11::as_cpp<cpp11::decay_t<const std::string&>>(entry_point));
     return R_NilValue;
   END_CPP11
 }
@@ -94,10 +94,10 @@ extern "C" SEXP _RSQLite_sqlite_http_stats() {
   END_CPP11
 }
 // result.cpp
-cpp11::external_pointer<DbResult> result_create(cpp11::external_pointer<DbConnectionPtr> con, std::string sql);
+cpp11::external_pointer<DbResult> result_create(DbConnectionPtr* con, std::string sql);
 extern "C" SEXP _RSQLite_result_create(SEXP con, SEXP sql) {
   BEGIN_CPP11
-    return cpp11::as_sexp(result_create(cpp11::as_cpp<cpp11::decay_t<cpp11::external_pointer<DbConnectionPtr>>>(con), cpp11::as_cpp<cpp11::decay_t<std::string>>(sql)));
+    return cpp11::as_sexp(result_create(cpp11::as_cpp<cpp11::decay_t<DbConnectionPtr*>>(con), cpp11::as_cpp<cpp11::decay_t<std::string>>(sql)));
   END_CPP11
 }
 // result.cpp

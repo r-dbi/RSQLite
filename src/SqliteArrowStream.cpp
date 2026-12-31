@@ -148,6 +148,9 @@ struct StreamState {
   // The error code of a final failure, see run_callback()
   int failed;
   std::string last_error;
+  // The warnings that the connection keeps for results that R no longer
+  // holds, see stream_release(); kept also when the stream drops its result
+  const ArrowWarningQueuePtr orphans;
 
   StreamState(
     const DbResultPtr& result_,
@@ -160,7 +163,8 @@ struct StreamState {
         has_requested(requested_ != NULL),
         done(false),
         flags(0),
-        failed(NANOARROW_OK) {
+        failed(NANOARROW_OK),
+        orphans(result_->connection()->orphan_queue()) {
     if (requested_ != NULL) {
       requested = *requested_;
     }
@@ -389,6 +393,23 @@ void warn_coercions(
   throw StreamError(kept ? EAGAIN : EIO, message);
 }
 
+// Raises the warnings of `coercions` from release(), on R's main thread,
+// see warn_coercions_stream() in R.
+// An error or a jump that stops them ends here, and the rest is lost,
+// as release() must return and can't fail.
+void raise_orphan_warnings(std::vector<ArrowCoercion>& coercions) noexcept {
+  if (coercions.empty()) {
+    return;
+  }
+  try {
+    cpp11::sexp list(coercions_as_list(coercions));
+    std::vector<ArrowCoercion>().swap(coercions);
+    cpp11::sexp conditions(cpp11::package("base")["new.env"]());
+    cpp11::function warn = cpp11::package("RSQLite")["warn_coercions_stream"];
+    warn(list, conditions);
+  } catch (...) {}
+}
+
 void get_next_impl(StreamState* state, struct ArrowArray* out) {
   if (state->failed != NANOARROW_OK) {
     throw StreamError(state->failed, state->last_error);
@@ -579,15 +600,29 @@ const char* stream_get_last_error(struct ArrowArrayStream* stream) {
 // The callback holds the result until then.
 // On another thread, the stream's share of its result goes to R's main thread,
 // see drop_share().
+//
+// On R's main thread, outside a callback of the stream and of a busy handler,
+// release() also raises the warnings that the connection of its result keeps
+// for results that R no longer holds, see raise_orphan_warnings(),
+// also when the stream dropped its result before or the connection is gone.
 void stream_release(struct ArrowArrayStream* stream) {
   StreamState* state = get_state(stream);
   stream->private_data = NULL;
   stream->release = NULL;
-  if (!(state->flags.fetch_or(SF_RELEASED) & SF_RUNNING)) {
+  const bool main = on_main_thread();
+  const bool running = state->flags.fetch_or(SF_RELEASED) & SF_RUNNING;
+  std::vector<ArrowCoercion> orphans;
+  if (main && !running && !busy_handler_running()) {
+    try {
+      state->orphans->take(orphans);
+    } catch (...) {}
+  }
+  if (!running) {
     dispose(state);
   }
-  if (on_main_thread()) {
+  if (main) {
     release_deferred_arrow_streams();
+    raise_orphan_warnings(orphans);
   }
 }
 

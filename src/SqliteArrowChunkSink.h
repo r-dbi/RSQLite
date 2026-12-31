@@ -15,6 +15,8 @@
 // into an Arrow struct array with one child array per column.
 // With `with_alt_types`, as for dbConnect(extended_types = TRUE),
 // the declared types of dates and times decide the type of their columns.
+// `integers` says how the first chunk types a column of integers,
+// see SqliteArrowColumn::settle_integers().
 //
 // The first chunk of an execution types the columns by their values,
 // and the later chunks keep these types, see SqliteArrowColumn.h.
@@ -41,6 +43,7 @@ class SqliteArrowChunkSink : public SqliteRowSink {
   sqlite3_stmt* stmt;
   const int64_t n_max;
   const bool with_alt_types;
+  const ARROW_INTEGERS integers;
   const int64_t max_bytes;
   int64_t n;
   std::vector<ArrowColumnType>& kinds;
@@ -54,6 +57,7 @@ public:
     sqlite3_stmt* stmt_,
     int64_t n_max_,
     bool with_alt_types_,
+    ARROW_INTEGERS integers_,
     int64_t max_bytes_,
     std::vector<ArrowColumnType>& kinds_,
     const std::vector<ArrowColumnType>* requested_ = NULL

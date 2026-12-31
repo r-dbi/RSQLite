@@ -18,7 +18,8 @@
 # Creating it claims `res` for Arrow fetches, see abort_fetch_kind().
 # `schema`, a nanoarrow_schema of a struct type, requests the types
 # of the columns by position, as for fetch_arrow_chunk_warn().
-# Internal for now: no DBI method calls it yet.
+# Called by dbFetchArrow() and dbGetQueryArrow(), see ?"SQLiteResultArrow-class";
+# the `schema` argument is internal for now.
 read_arrow_stream <- function(res, n = 65536L, schema = NULL) {
   if (
     !is.numeric(n) || length(n) != 1 || is.na(n) ||

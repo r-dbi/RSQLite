@@ -16,6 +16,21 @@ local_arrow_result <- function(con, sql, envir = parent.frame()) {
   res
 }
 
+# A result of dbSendQueryArrow() for `sql`,
+# cleared when `envir` exits unless it was cleared before
+local_arrow_query <- function(con, sql, envir = parent.frame()) {
+  res <- dbSendQueryArrow(con, sql)
+  withr::defer(if (dbIsValid(res)) dbClearResult(res), envir = envir)
+  res
+}
+
+# The first chunk of dbFetchArrowChunk() for `sql`, with its warnings
+fetch_first_arrow_chunk <- function(con, sql) {
+  res <- dbSendQueryArrow(con, sql)
+  on.exit(dbClearResult(res))
+  dbFetchArrowChunk(res)
+}
+
 # The next chunk of at most `n` rows of `res`, all of them for -1,
 # as a nanoarrow_array of a struct type,
 # with the warnings about the values that the column types changed,

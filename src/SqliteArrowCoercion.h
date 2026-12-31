@@ -2,6 +2,8 @@
 #define RSQLITE_SQLITEARROWCOERCION_H
 
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -107,5 +109,32 @@ public:
     }
   }
 };
+
+// The values that the column types changed in Arrow chunks
+// that a stream read on another thread from a result that R no longer holds,
+// as from dbGetQueryArrow(), see DbResult::add_thread_coercions(),
+// kept for R's main thread under a mutex, as any thread may add them.
+// Shared by a connection and the Arrow streams of its results,
+// so that the release of a stream finds them after the connection is gone,
+// see SqliteArrowStream.cpp.
+class ArrowWarningQueue {
+  std::mutex mutex_;
+  std::vector<ArrowCoercion> coercions_;
+
+public:
+  void add(std::vector<ArrowCoercion>& coercions) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    coercions_.insert(coercions_.end(), coercions.begin(), coercions.end());
+    coercions.clear();
+  }
+
+  // Appends them to `out`, and forgets them
+  void take(std::vector<ArrowCoercion>& out) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    out.insert(out.end(), coercions_.begin(), coercions_.end());
+    coercions_.clear();
+  }
+};
+typedef std::shared_ptr<ArrowWarningQueue> ArrowWarningQueuePtr;
 
 #endif  // RSQLITE_SQLITEARROWCOERCION_H

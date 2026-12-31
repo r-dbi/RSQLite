@@ -20,6 +20,10 @@ connection_release <- function(con_) {
   invisible(.Call(`_RSQLite_connection_release`, con_))
 }
 
+connection_take_thread_coercions <- function(con) {
+  .Call(`_RSQLite_connection_take_thread_coercions`, con)
+}
+
 connection_in_transaction <- function(con) {
   .Call(`_RSQLite_connection_in_transaction`, con)
 }
@@ -62,6 +66,14 @@ result_create <- function(con, sql, is_statement) {
 
 result_release <- function(res) {
   invisible(.Call(`_RSQLite_result_release`, res))
+}
+
+result_drop_r_share <- function(res) {
+  invisible(.Call(`_RSQLite_result_drop_r_share`, res))
+}
+
+result_claim_arrow <- function(res, bigint) {
+  invisible(.Call(`_RSQLite_result_claim_arrow`, res, bigint))
 }
 
 result_valid <- function(res_) {

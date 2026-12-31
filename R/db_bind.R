@@ -45,7 +45,7 @@ db_bind <- function(res, params, ..., allow_named_superset,
 # Otherwise the result takes the stream over and reads its arrays as it runs,
 # or reads it to the end first, see read_stream_first(),
 # and a failure leaves the result unbound, as for dbBind().
-# Internal for now: no DBI method calls it yet.
+# Called by dbBindArrow(), see ?"SQLiteResultArrow-class".
 bind_arrow_stream <- function(res, stream, call = dbi_call(parent.frame())) {
   stream <- nanoarrow::as_nanoarrow_array_stream(stream)
   schema <- nanoarrow::infer_nanoarrow_schema(stream)

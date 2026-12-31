@@ -13,6 +13,7 @@ setMethod("dbSendQuery", c("SQLiteConnection", "character"), dbSendQuery_SQLiteC
 # `call` is the DBI method that sends, for the call of an RSQLite_error.
 send_query <- function(conn, statement, params, is_statement, call) {
   statement <- enc2utf8(statement)
+  flush_connection_warnings(conn)
 
   if (!is.null(conn@ref$result)) {
     warning("Closing open result set, pending rows", call. = FALSE)

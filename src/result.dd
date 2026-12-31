@@ -6,6 +6,7 @@ result.o: \
   DbResultImplDecl.h \
   RSQLite.h \
   RSQLite_types.h \
+  SqliteArrowCoercion.h \
   SqliteError.h \
   SqliteResult.h \
   SqliteRowSink.h \

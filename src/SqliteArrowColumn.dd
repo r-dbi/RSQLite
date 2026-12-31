@@ -4,6 +4,7 @@ SqliteArrowColumn.o: \
   DbColumnDataSource.h \
   DbColumnDataType.h \
   RSQLite.h \
+  SqliteArrowCoercion.h \
   SqliteArrowColumn.cpp \
   SqliteArrowColumn.h \
   SqliteArrowKind.h \

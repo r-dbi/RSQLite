@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "DbResultImplDecl.h"
+#include "SqliteArrowCoercion.h"
 
 class DbConnection;
 typedef boost::shared_ptr<DbConnection> DbConnectionPtr;
@@ -48,11 +49,13 @@ public:
   void bind(const cpp11::list& params);
   cpp11::list fetch(int n_max = -1);
   // Fetches at most `n_max` rows, all of them if negative,
-  // into a struct array and its schema
+  // into a struct array and its schema,
+  // and appends the values that the column types changed to `coercions`
   void fetch_arrow_chunk(
     struct ArrowArray* array,
     struct ArrowSchema* schema,
-    int64_t n_max
+    int64_t n_max,
+    std::vector<ArrowCoercion>& coercions
   );
   // Fetches into a sink other than a data frame's, see SqliteRowSink.h,
   // without claiming the result for a kind of fetch

@@ -1,0 +1,70 @@
+# The next Arrow chunk of at most `n` rows of the result `ptr`, all of them for -1,
+# as a nanoarrow_array of a struct type, see result_fetch_arrow_chunk(),
+# with one warning for each column and kind of the values
+# that the types of the columns changed, see src/SqliteArrowColumn.h.
+#
+# The warnings come once the fetch has returned and the chunk is complete,
+# as plain warnings without a call, like those of dbFetch().
+# Their handlers find the result as the fetch left it:
+# they can clear it or fetch from it.
+# A warning made an error, as with options(warn = 2),
+# or a handler that exits loses the chunk, whose rows count as fetched.
+fetch_arrow_chunk_warn <- function(ptr, n) {
+  out <- result_fetch_arrow_chunk(ptr, n)
+  if (!is.null(out$coercions)) {
+    warn_coercions(out$coercions)
+  }
+  out$chunk
+}
+
+# `coercions` holds the vectors `column`, `type`, `kind`, `classes` and `count`,
+# with one element for each column and kind, see coercions_as_list() in src/result.cpp
+warn_coercions <- function(coercions) {
+  for (i in seq_along(coercions$column)) {
+    warning(
+      format_coercion(
+        coercions$column[[i]],
+        coercions$type[[i]],
+        coercions$kind[[i]],
+        coercions$classes[[i]],
+        coercions$count[[i]]
+      ),
+      call. = FALSE
+    )
+  }
+}
+
+# As dbFetch() words its warnings about values, such as
+# "Column `x`: 2 values are not valid UTF-8 or contain NUL bytes, NA is returned".
+# Unlike dbFetch(), which names the types of its R vectors, such as "string",
+# and their NA, these name SQLite's storage classes, such as "text",
+# and Arrow's NULL, since the chunk holds Arrow arrays, not R vectors.
+format_coercion <- function(column, type, kind, classes, count) {
+  # A double, which format() prints as 1e+05 from 100000 on
+  n <- sprintf("%.0f", count)
+  one <- count == 1
+  if (kind == "invalid_utf8") {
+    what <- if (one) {
+      "1 value is not valid UTF-8 or contains a NUL byte"
+    } else {
+      paste0(n, " values are not valid UTF-8 or contain NUL bytes")
+    }
+    return(paste0("Column `", column, "`: ", what, ", NULL is returned"))
+  }
+
+  outcome <- switch(
+    kind,
+    converted = paste0("converted to ", type),
+    rounded = "rounded to the nearest double",
+    truncated = paste0("truncated to ", type),
+    out_of_range = paste0("out of the range of ", type, ", NULL is returned"),
+    unparsable = paste0("can't be read as ", type, ", NULL is returned"),
+    null_type = "in a column of the null type, NULL is returned",
+    rlang::abort(paste0("Unknown kind of conversion `", kind, "`."), .internal = TRUE)
+  )
+  paste0(
+    "Column `", column, "`: ",
+    n, if (one) " value" else " values", " of type ", classes, " ",
+    outcome
+  )
+}

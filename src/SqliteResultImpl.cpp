@@ -211,12 +211,14 @@ cpp11::list SqliteResultImpl::fetch(const int n_max) {
 void SqliteResultImpl::fetch_arrow_chunk(
   struct ArrowArray* array,
   struct ArrowSchema* schema,
-  const int64_t n_max
+  const int64_t n_max,
+  std::vector<ArrowCoercion>& coercions
 ) {
   check_ready();
   claim_fetch_kind(FK_ARROW);
   SqliteArrowChunkSink sink(stmt, n_max, with_alt_types_, arrow_kinds_);
   read_into(sink);
+  sink.append_coercions(coercions);
   sink.move_to(array, schema);
 }
 

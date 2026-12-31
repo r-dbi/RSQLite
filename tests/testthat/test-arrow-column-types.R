@@ -51,8 +51,12 @@ test_that("integers beyond 2^53 widen to the nearest double", {
   ))
   res <- local_arrow_result(con, "SELECT x FROM t ORDER BY id")
 
-  # dbFetch() keeps integer64 there, and truncates the real with a warning
-  chunk <- fetch_arrow_chunk(res)
+  # dbFetch() keeps integer64 there, and truncates the real with a warning;
+  # -2^63 and 2^53 - 1 are exact as doubles
+  chunk <- expect_warnings(
+    fetch_arrow_chunk(res),
+    "Column `x`: 2 values of type integer rounded to the nearest double"
+  )
   expect_equal(arrow_formats(chunk), c(x = "g"))
   expect_identical(arrow_values(chunk)$x, c(-2^63, 2^53 - 1, 2^53, 2^63, 0.5))
 })
@@ -78,8 +82,15 @@ test_that("the first chunk fixes the types for the later chunks", {
   # A real in an int64 column is truncated toward zero,
   # and NULL beyond the range of int64;
   # an integer in a double column becomes the nearest double;
-  # an integer or real value in a column of the null type is NULL
-  rest <- fetch_arrow_chunk(res)
+  # an integer or real value in a column of the null type is NULL;
+  # one warning for each column and kind
+  rest <- expect_warnings(fetch_arrow_chunk(res), c(
+    "Column `x`: 2 values of type real truncated to int64",
+    "Column `x`: 2 values of type real out of the range of int64, NULL is returned",
+    "Column `y`: 2 values of type integer or real in a column of the null type, NULL is returned",
+    "Column `z`: 1 value of type real truncated to int64",
+    "Column `w`: 2 values of type integer rounded to the nearest double"
+  ))
   expect_equal(arrow_formats(rest), formats)
   values <- arrow_values(rest, bit64::integer64())
   expect_equal(as.character(values$x), c("2", "-2", NA, NA))
@@ -106,7 +117,11 @@ test_that("reals in an int64 column truncate toward zero, or become NULL", {
   res <- local_arrow_result(con, "SELECT x FROM t ORDER BY id")
 
   expect_equal(arrow_formats(fetch_arrow_chunk(res, 1)), c(x = "l"))
-  rest <- fetch_arrow_chunk(res)
+  # -0.0 and the integral reals keep their value
+  rest <- expect_warnings(fetch_arrow_chunk(res), c(
+    "Column `x`: 2 values of type real truncated to int64",
+    "Column `x`: 3 values of type real out of the range of int64, NULL is returned"
+  ))
   expect_equal(arrow_formats(rest), c(x = "l"))
 
   # 9.223372036854775807e18 is 2^63 as a double, beyond the range of int64;
@@ -120,9 +135,7 @@ test_that("reals in an int64 column truncate toward zero, or become NULL", {
   expect_equal(rest$children$x$null_count, 3)
 })
 
-# Silent until the conversion reports (F4a) exist,
-# which will change the expectations here
-test_that("values convert silently after the first chunk fixed the type", {
+test_that("values that a type fixed by the first chunk changes are reported", {
   skip_if_not_installed("nanoarrow")
   skip_if_not_installed("bit64")
   con <- local_arrow_con()
@@ -132,7 +145,10 @@ test_that("values convert silently after the first chunk fixed the type", {
   # FLOATING POINT has INTEGER affinity, and keeps 3.9 as a real
   res <- local_arrow_result(con, "SELECT c FROM t ORDER BY id")
   expect_equal(arrow_formats(fetch_arrow_chunk(res, 1)), c(c = "l"))
-  rest <- fetch_arrow_chunk(res)
+  rest <- expect_warnings(
+    fetch_arrow_chunk(res),
+    "Column `c`: 1 value of type real truncated to int64"
+  )
   expect_equal(arrow_formats(rest), c(c = "l"))
   expect_equal(as.character(arrow_values(rest, bit64::integer64())$c), "3")
   dbClearResult(res)
@@ -143,7 +159,10 @@ test_that("values convert silently after the first chunk fixed the type", {
     "SELECT CASE WHEN id > 1 THEN 2.5 END AS e FROM t ORDER BY id"
   )
   expect_equal(arrow_formats(fetch_arrow_chunk(res, 1)), c(e = "n"))
-  rest <- fetch_arrow_chunk(res)
+  rest <- expect_warnings(
+    fetch_arrow_chunk(res),
+    "Column `e`: 1 value of type real in a column of the null type, NULL is returned"
+  )
   expect_equal(arrow_formats(rest), c(e = "n"))
   expect_identical(arrow_values(rest)$e, NA)
 })
@@ -159,7 +178,10 @@ test_that("text and blobs in a column of the null type are NULL", {
   )
 
   expect_equal(arrow_formats(fetch_arrow_chunk(res, 1)), c(e = "n"))
-  rest <- fetch_arrow_chunk(res)
+  rest <- expect_warnings(
+    fetch_arrow_chunk(res),
+    "Column `e`: 2 values of type text or blob in a column of the null type, NULL is returned"
+  )
   expect_valid_chunk(rest)
   expect_equal(arrow_formats(rest), c(e = "n"))
   expect_identical(arrow_values(rest)$e, c(NA, NA))
@@ -260,7 +282,10 @@ test_that("a column of NULL values in the first chunk takes its declared affinit
   # The later chunks keep the types
   res <- local_arrow_result(con, sql)
   expect_equal(arrow_formats(fetch_arrow_chunk(res, 2)), formats)
-  rest <- fetch_arrow_chunk(res)
+  rest <- expect_warnings(fetch_arrow_chunk(res), c(
+    "Column `i`: 1 value of type real truncated to int64",
+    "Column `x`: 2 values of type integer or real in a column of the null type, NULL is returned"
+  ))
   expect_equal(arrow_formats(rest), formats)
   values <- arrow_values(rest, bit64::integer64())
   expect_equal(as.character(values$i), c("3", "4"))
@@ -298,7 +323,10 @@ test_that("a column of NULL values declared as text or blob is utf8 or binary", 
   # TEXT affinity stores 4 as text, and a BLOB column keeps 4.5 as a real
   res <- local_arrow_result(con, sql)
   expect_equal(arrow_formats(fetch_arrow_chunk(res, 2)), formats)
-  rest <- fetch_arrow_chunk(res)
+  rest <- expect_warnings(
+    fetch_arrow_chunk(res),
+    "Column `b`: 1 value of type real converted to binary"
+  )
   expect_valid_chunk(rest)
   expect_equal(arrow_formats(rest), formats)
   expect_identical(
@@ -317,7 +345,11 @@ test_that("each execution decides its own types", {
   # The first chunk fixes int64, which truncates the real
   dbBind(res, list(1L))
   expect_equal(arrow_formats(fetch_arrow_chunk(res, 1)), c(x = "l"))
-  expect_equal(arrow_values(fetch_arrow_chunk(res))$x, c(2, NA))
+  chunk <- expect_warnings(
+    fetch_arrow_chunk(res),
+    "Column `x`: 1 value of type real truncated to int64"
+  )
+  expect_equal(arrow_values(chunk)$x, c(2, NA))
 
   dbBind(res, list(2L))
   chunk <- fetch_arrow_chunk(res, 1)

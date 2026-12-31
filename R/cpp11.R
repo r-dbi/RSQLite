@@ -96,6 +96,10 @@ result_set_rows_affected <- function(res, n) {
   invisible(.Call(`_RSQLite_result_set_rows_affected`, res, n))
 }
 
+result_fetch_declining <- function(res, n) {
+  .Call(`_RSQLite_result_fetch_declining`, res, n)
+}
+
 rsqliteVersion <- function() {
   .Call(`_RSQLite_rsqliteVersion`)
 }

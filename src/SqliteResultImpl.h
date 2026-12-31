@@ -11,6 +11,7 @@
 class DbConnection;
 typedef boost::shared_ptr<DbConnection> DbConnectionPtr;
 class SqliteParamSource;
+class SqliteRowSink;
 
 class SqliteResultImpl : public boost::noncopyable {
 private:
@@ -78,6 +79,9 @@ public:
   void set_rows_affected(int64_t n);
   void bind(const cpp11::list& params);
   cpp11::list fetch(const int n_max);
+  // Reads rows into `sink` until it has enough or the result is complete,
+  // see SqliteRowSink.h
+  void fetch_into(SqliteRowSink& sink);
 
   cpp11::list get_column_info();
 
@@ -88,7 +92,9 @@ private:
   bool bind_row();
   void after_bind(bool params_have_rows);
 
-  cpp11::list fetch_rows(int n_max, int& n);
+  void check_ready() const;
+  cpp11::list fetch_rows(int n_max);
+  void read_into(SqliteRowSink& sink);
   void step();
   void read_ahead();
   bool step_run();

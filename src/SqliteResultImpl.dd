@@ -10,6 +10,7 @@ SqliteResultImpl.o: \
   SqliteParamSource.h \
   SqliteResultImpl.cpp \
   SqliteResultImpl.h \
+  SqliteRowSink.h \
   pch.h \
   sqlite3-cpp.h \
   .Rconfig

@@ -123,18 +123,40 @@ cpp11::list DbResult::fetch(const int n_max) {
   return out;
 }
 
-void DbResult::fetch_arrow_chunk(
-  struct ArrowArray* array,
-  struct ArrowSchema* schema,
-  const int64_t n_max,
-  std::vector<ArrowCoercion>& coercions
-) {
+void DbResult::fetch_arrow_chunk(const int64_t n_max) {
   run_guarded(busy_, [&] {
     if (!is_active()) {
       cpp11::stop("Inactive result set");
     }
-    impl->fetch_arrow_chunk(array, schema, n_max, coercions);
+    impl->fetch_arrow_chunk(n_max);
   });
+}
+
+void DbResult::take_arrow_chunk(
+  struct ArrowArray* array,
+  struct ArrowSchema* schema,
+  std::vector<ArrowCoercion>& coercions
+) {
+  impl->take_arrow_chunk(array, schema, coercions);
+}
+
+// Calls no R API, so that it can run while an R error unwinds,
+// see result_fetch_arrow_chunk().
+// Not while a fetch runs, which may be adding a chunk:
+// the chunk stays with its owner then.
+void DbResult::keep_arrow_chunk(
+  struct ArrowArray* array,
+  struct ArrowSchema* schema,
+  std::vector<ArrowCoercion>& coercions,
+  const int64_t execution
+) {
+  if (!busy_) {
+    impl->keep_arrow_chunk(array, schema, coercions, execution);
+  }
+}
+
+int64_t DbResult::executions() const {
+  return impl->executions();
 }
 
 void DbResult::fetch_into(SqliteRowSink& sink) {

@@ -123,10 +123,18 @@ extern "C" SEXP _RSQLite_result_fetch(SEXP res, SEXP n) {
   END_CPP11
 }
 // result.cpp
-SEXP result_fetch_arrow_chunk(DbResult* res, const int n);
+SEXP result_fetch_arrow_chunk(SEXP res, const int n);
 extern "C" SEXP _RSQLite_result_fetch_arrow_chunk(SEXP res, SEXP n) {
   BEGIN_CPP11
-    return cpp11::as_sexp(result_fetch_arrow_chunk(cpp11::as_cpp<cpp11::decay_t<DbResult*>>(res), cpp11::as_cpp<cpp11::decay_t<const int>>(n)));
+    return cpp11::as_sexp(result_fetch_arrow_chunk(cpp11::as_cpp<cpp11::decay_t<SEXP>>(res), cpp11::as_cpp<cpp11::decay_t<const int>>(n)));
+  END_CPP11
+}
+// result.cpp
+void result_keep_arrow_chunk(SEXP res, SEXP chunk, const double execution);
+extern "C" SEXP _RSQLite_result_keep_arrow_chunk(SEXP res, SEXP chunk, SEXP execution) {
+  BEGIN_CPP11
+    result_keep_arrow_chunk(cpp11::as_cpp<cpp11::decay_t<SEXP>>(res), cpp11::as_cpp<cpp11::decay_t<SEXP>>(chunk), cpp11::as_cpp<cpp11::decay_t<const double>>(execution));
+    return R_NilValue;
   END_CPP11
 }
 // result.cpp
@@ -242,6 +250,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RSQLite_result_fetch_declining",       (DL_FUNC) &_RSQLite_result_fetch_declining,       2},
     {"_RSQLite_result_get_placeholder_names", (DL_FUNC) &_RSQLite_result_get_placeholder_names, 1},
     {"_RSQLite_result_has_completed",         (DL_FUNC) &_RSQLite_result_has_completed,         1},
+    {"_RSQLite_result_keep_arrow_chunk",      (DL_FUNC) &_RSQLite_result_keep_arrow_chunk,      3},
     {"_RSQLite_result_release",               (DL_FUNC) &_RSQLite_result_release,               1},
     {"_RSQLite_result_rows_affected",         (DL_FUNC) &_RSQLite_result_rows_affected,         1},
     {"_RSQLite_result_rows_fetched",          (DL_FUNC) &_RSQLite_result_rows_fetched,          1},

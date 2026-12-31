@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
+#include <vector>
 
 #include "DbResultImplDecl.h"
 #include "SqliteArrowCoercion.h"
@@ -16,6 +17,7 @@ typedef boost::shared_ptr<DbConnection> DbConnectionPtr;
 class SqliteRowSink;
 struct ArrowArray;
 struct ArrowSchema;
+struct ArrowArrayStream;
 
 // Shared by the external pointer of a result, see result_create(),
 // and the Arrow streams that read it, see SqliteArrowStream.cpp.
@@ -41,6 +43,10 @@ class DbResult : boost::noncopyable {
   bool cleared_;
   // The Arrow streams that hold the result, see add_stream()
   int n_streams_;
+  // Those of them that read the execution `streams_execution_`,
+  // see must_read_arrow_params_first()
+  int n_execution_streams_;
+  int64_t streams_execution_;
 
 protected:
   boost::scoped_ptr<DbResultImpl> impl;
@@ -63,9 +69,10 @@ public:
   void drop_r_share(bool cleared);
   bool cleared() const;
   // An Arrow stream that holds the result keeps its connection open,
-  // see DbConnection::add_stream()
-  void add_stream();
-  void remove_stream();
+  // see DbConnection::add_stream();
+  // `execution` is the one the stream reads, see executions()
+  void add_stream(int64_t execution);
+  void remove_stream(int64_t execution);
 
   bool complete() const;
   bool is_active() const;
@@ -74,6 +81,19 @@ public:
   int64_t n_rows_affected();
 
   void bind(const cpp11::list& params);
+  // See SqliteResultImpl::bind_arrow()
+  void bind_arrow(
+    struct ArrowArrayStream* stream,
+    const std::vector<int>& indexes
+  );
+  // Checks the number and the types of the parameters from the schema
+  // of a stream, without reading its arrays,
+  // and returns whether the stream must be read to its end before the bind,
+  // see must_read_arrow_params_first()
+  bool check_arrow_params(
+    const struct ArrowSchema* schema,
+    const std::vector<int>& indexes
+  );
   cpp11::list fetch(int n_max = -1);
   // The next Arrow chunk of at most `n_max` rows, all of them if negative,
   // kept until it is handed out, see SqliteResultImpl::fetch_arrow_chunk()
@@ -100,6 +120,7 @@ public:
   cpp11::list get_column_info();
 
 private:
+  bool must_read_arrow_params_first() const;
   void validate_params(const cpp11::list& params) const;
 };
 

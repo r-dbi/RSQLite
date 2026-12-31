@@ -98,7 +98,7 @@ struct StreamState {
         running(false),
         released(false),
         failed(NANOARROW_OK) {
-    result->add_stream();
+    result->add_stream(execution);
   }
 
   ~StreamState() {
@@ -109,7 +109,7 @@ struct StreamState {
   // and closes a disconnected connection unless another stream reads from it
   void drop_result() {
     if (result) {
-      result->remove_stream();
+      result->remove_stream(execution);
       result.reset();
     }
   }

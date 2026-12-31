@@ -187,6 +187,20 @@ cpp11::sexp arrow_owning_xptr(const char* cls) {
   return xptr;
 }
 
+// The stream of a nanoarrow_array_stream that hasn't been released,
+// as nanoarrow::as_nanoarrow_array_stream() returns it
+struct ArrowArrayStream* arrow_stream_from_xptr(SEXP xptr) {
+  struct ArrowArrayStream* stream = NULL;
+  if (TYPEOF(xptr) == EXTPTRSXP &&
+      Rf_inherits(xptr, "nanoarrow_array_stream")) {
+    stream = static_cast<struct ArrowArrayStream*>(R_ExternalPtrAddr(xptr));
+  }
+  if (stream == NULL || stream->release == NULL) {
+    cpp11::stop("`stream` must be a nanoarrow_array_stream.");
+  }
+  return stream;
+}
+
 }  // namespace
 
 // The storage classes of a bit set of ArrowCoercion, as SQLite names them,
@@ -379,6 +393,46 @@ SEXP result_create_arrow_stream(SEXP res, const int n) {
 [[cpp11::register]]
 void result_bind(DbResult* res, cpp11::list params) {
   with_sqlite_errors([&] { res->bind(params); });
+}
+
+// Binds the rows of `stream`, a nanoarrow_array_stream of struct arrays,
+// taking the child `indexes[k]`, 0-based, for placeholder k + 1.
+// The result takes the stream over, unless it refuses the stream's types.
+// Internal for now: no DBI method calls it yet, see bind_arrow_stream() in R.
+[[cpp11::register]]
+void result_bind_arrow_stream(
+  DbResult* res,
+  SEXP stream,
+  cpp11::integers indexes
+) {
+  struct ArrowArrayStream* array_stream = arrow_stream_from_xptr(stream);
+  const std::vector<int> param_indexes(indexes.begin(), indexes.end());
+  with_sqlite_errors([&] { res->bind_arrow(array_stream, param_indexes); });
+}
+
+// Checks a stream by its schema `schema_xptr`
+// against the placeholders as result_bind_arrow_stream() will,
+// before bind_arrow_stream() in R reads any of its arrays,
+// and returns whether it must read the stream to its end first,
+// see DbResult::must_read_arrow_params_first()
+[[cpp11::register]]
+bool result_check_arrow_params(
+  DbResult* res,
+  SEXP schema_xptr,
+  cpp11::integers indexes
+) {
+  struct ArrowSchema* schema = NULL;
+  if (TYPEOF(schema_xptr) == EXTPTRSXP &&
+      Rf_inherits(schema_xptr, "nanoarrow_schema")) {
+    schema = static_cast<struct ArrowSchema*>(R_ExternalPtrAddr(schema_xptr));
+  }
+  if (schema == NULL || schema->release == NULL) {
+    cpp11::stop("`schema` must be a nanoarrow_schema.");
+  }
+  const std::vector<int> param_indexes(indexes.begin(), indexes.end());
+  return with_sqlite_errors([&] {
+    return res->check_arrow_params(schema, param_indexes);
+  });
 }
 
 [[cpp11::register]]

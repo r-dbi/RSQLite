@@ -55,7 +55,10 @@ dbWriteTable_SQLiteConnection_character_character <- function(conn, name, value,
   }
 
   skip <- skip + as.integer(header)
-  connection_import_file(conn@ptr, name, value, sep, eol, skip)
+  # The C code interpolates the name verbatim,
+  # so it must be quoted here, as for the data frame method.
+  name <- dbQuoteIdentifier(conn, name)
+  connection_import_file(conn@ptr, as.character(name), value, sep, eol, skip)
 
   dbCommit(conn, name = savepoint_id)
   on.exit(NULL)

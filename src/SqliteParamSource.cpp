@@ -3,6 +3,7 @@
 #include "SqliteError.h"
 #include "integer64.h"
 #include "utf8.h"
+#include <cmath>
 #include <cstring>
 #include <string>
 
@@ -175,7 +176,9 @@ void call_stream(
 }
 
 // The types that bind to a storage class of SQLite,
-// as dbBind() binds the R vectors that nanoarrow converts them to
+// as dbBind() binds the R vectors that nanoarrow converts them to:
+// dates, times, timestamps and durations as the numbers in R's Date, hms,
+// POSIXct and difftime, see scale_of()
 bool can_bind(enum ArrowType type) {
   switch (type) {
   case NANOARROW_TYPE_NA:
@@ -188,23 +191,80 @@ bool can_bind(enum ArrowType type) {
   case NANOARROW_TYPE_UINT32:
   case NANOARROW_TYPE_INT64:
   case NANOARROW_TYPE_UINT64:
+  case NANOARROW_TYPE_HALF_FLOAT:
   case NANOARROW_TYPE_FLOAT:
   case NANOARROW_TYPE_DOUBLE:
   case NANOARROW_TYPE_STRING:
   case NANOARROW_TYPE_LARGE_STRING:
   case NANOARROW_TYPE_BINARY:
   case NANOARROW_TYPE_LARGE_BINARY:
+  case NANOARROW_TYPE_DATE32:
+  case NANOARROW_TYPE_DATE64:
+  case NANOARROW_TYPE_TIME32:
+  case NANOARROW_TYPE_TIME64:
+  case NANOARROW_TYPE_TIMESTAMP:
+  case NANOARROW_TYPE_DURATION:
     return true;
   default:
     return false;
   }
 }
 
+// The factor that nanoarrow multiplies a temporal value with
+// to convert it to R, with the same constants, so that a value binds
+// the very double that dbBind() binds for the converted vector:
+// days for date32 (Date), seconds since the epoch for date64 and timestamp
+// (POSIXct, whatever the time zone), seconds since midnight for time32
+// and time64 (hms) and seconds for duration (difftime in seconds).
+// 1 for date32 and the types that aren't temporal.
+double scale_of(const struct ArrowSchemaView& type) {
+  switch (type.type) {
+  case NANOARROW_TYPE_DATE64:
+    return 1e-3;
+  case NANOARROW_TYPE_TIME32:
+  case NANOARROW_TYPE_TIME64:
+  case NANOARROW_TYPE_TIMESTAMP:
+  case NANOARROW_TYPE_DURATION:
+    switch (type.time_unit) {
+    case NANOARROW_TIME_UNIT_MILLI:
+      return 1e-3;
+    case NANOARROW_TIME_UNIT_MICRO:
+      return 1e-6;
+    case NANOARROW_TIME_UNIT_NANO:
+      return 1e-9;
+    default:
+      return 1;
+    }
+  default:
+    return 1;
+  }
+}
+
+// The value of the IEEE 754 binary16 `bits`.
+// Unlike ArrowHalfFloatToFloat() of nanoarrow 0.9.0,
+// which R's nanoarrow uses to convert half floats,
+// this decodes subnormals as their mantissa times 2^-24
+// rather than as subnormals of a float.
+// A NaN binds NULL, as SQLite binds any NaN.
+double half_float_to_double(uint16_t bits) {
+  const int exponent = (bits >> 10) & 0x1f;
+  const int mantissa = bits & 0x3ff;
+  double value;
+  if (exponent == 0) {
+    value = std::ldexp(static_cast<double>(mantissa), -24);
+  } else if (exponent == 0x1f) {
+    value = mantissa == 0 ? HUGE_VAL : std::nan("");
+  } else {
+    value = std::ldexp(static_cast<double>(mantissa + 0x400), exponent - 25);
+  }
+  return (bits & 0x8000) != 0 ? -value : value;
+}
+
 }  // namespace
 
 // The checks need only the schema, so that bind_arrow_stream() in R
 // can make them before it reads a stream to its end
-std::vector<enum ArrowType> SqliteArrowParamSource::check_types(
+std::vector<SqliteArrowParamType> SqliteArrowParamSource::check_types(
   sqlite3_stmt* stmt,
   const struct ArrowSchema* schema,
   const std::vector<int>& indexes
@@ -212,7 +272,7 @@ std::vector<enum ArrowType> SqliteArrowParamSource::check_types(
   // bind_arrow_stream() in R checks that the stream is of struct arrays
   struct ArrowError error;
   ArrowErrorInit(&error);
-  std::vector<enum ArrowType> types;
+  std::vector<SqliteArrowParamType> types;
   for (size_t k = 0; k < indexes.size(); ++k) {
     if (indexes[k] < 0 || indexes[k] >= schema->n_children) {
       throw std::runtime_error("Internal error: parameter index out of range.");
@@ -224,6 +284,14 @@ std::vector<enum ArrowType> SqliteArrowParamSource::check_types(
       "Can't read the schema of the Arrow parameters",
       &error
     );
+    // A dictionary binds its values, with indices of any integer type
+    if (type.type == NANOARROW_TYPE_DICTIONARY) {
+      check_arrow(
+        ArrowSchemaViewInit(&type, child->dictionary, &error),
+        "Can't read the schema of the Arrow parameters",
+        &error
+      );
+    }
     if (!can_bind(type.type)) {
       const int pos = static_cast<int>(k) + 1;
       std::string message = "Can't bind parameter " + std::to_string(pos);
@@ -238,7 +306,8 @@ std::vector<enum ArrowType> SqliteArrowParamSource::check_types(
         SQLITE_ERROR
       );
     }
-    types.push_back(type.type);
+    SqliteArrowParamType param_type = { type.type, scale_of(type) };
+    types.push_back(param_type);
   }
   return types;
 }
@@ -270,7 +339,7 @@ SqliteArrowParamSource::SqliteArrowParamSource(
 bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
   // Empty arrays bind nothing
   while (array->release == NULL || i >= array->length) {
-    if (!next_array()) {
+    if (!next_array(stmt)) {
       return false;
     }
   }
@@ -299,7 +368,7 @@ bool SqliteArrowParamSource::bind_next_row(sqlite3_stmt* stmt) {
 
 // Reads the next array of the stream, or returns false at its end.
 // A failure throws a SqliteError, like a value that can't be bound.
-bool SqliteArrowParamSource::next_array() {
+bool SqliteArrowParamSource::next_array(sqlite3_stmt* stmt) {
   array.reset();
   i = 0;
   struct ArrowArrayStream* s = stream.get();
@@ -314,20 +383,66 @@ bool SqliteArrowParamSource::next_array() {
 
   struct ArrowError error;
   ArrowErrorInit(&error);
-  // The full validation also checks every offset of utf8 and binary arrays,
-  // which the default one checks only at the ends
-  if (ArrowArrayViewSetArray(view.get(), array.get(), &error) != NANOARROW_OK ||
-      ArrowArrayViewValidate(
-        view.get(),
-        NANOARROW_VALIDATION_LEVEL_FULL,
-        &error
-      ) != NANOARROW_OK) {
-    throw SqliteError(
-      std::string("Invalid Arrow parameters: ") + error.message,
-      SQLITE_ERROR
-    );
+  if (ArrowArrayViewSetArray(view.get(), array.get(), &error) == NANOARROW_OK) {
+    check_dictionary_indexes(stmt);
+    // The full validation also checks every offset of utf8 and binary arrays,
+    // which the default one checks only at the ends
+    if (ArrowArrayViewValidate(
+          view.get(),
+          NANOARROW_VALIDATION_LEVEL_FULL,
+          &error
+        ) == NANOARROW_OK) {
+      return true;
+    }
   }
-  return true;
+  throw SqliteError(
+    std::string("Invalid Arrow parameters: ") + error.message,
+    SQLITE_ERROR
+  );
+}
+
+// Checks the dictionary index of each row of the current array,
+// before the full validation, which would also refuse an index out of range,
+// but names neither the parameter nor the row,
+// and reads a uint64 index beyond INT64_MAX as a negative number.
+// The rows are those of the struct array, also null ones,
+// and are counted across the arrays of the stream.
+void SqliteArrowParamSource::check_dictionary_indexes(
+  sqlite3_stmt* stmt
+) const {
+  for (size_t k = 0; k < indexes.size(); ++k) {
+    const struct ArrowArrayView* values = view->children[indexes[k]];
+    if (values->dictionary == NULL) {
+      continue;
+    }
+    const uint64_t n = static_cast<uint64_t>(values->dictionary->length);
+    for (int64_t r = 0; r < view->length; ++r) {
+      const int64_t row = view->offset + r;
+      if (ArrowArrayViewIsNull(values, row)) {
+        continue;
+      }
+      std::string index;
+      if (values->storage_type == NANOARROW_TYPE_UINT64) {
+        const uint64_t value = ArrowArrayViewGetUIntUnsafe(values, row);
+        if (value < n) {
+          continue;
+        }
+        index = std::to_string(value);
+      } else {
+        const int64_t value = ArrowArrayViewGetIntUnsafe(values, row);
+        if (value >= 0 && static_cast<uint64_t>(value) < n) {
+          continue;
+        }
+        index = std::to_string(value);
+      }
+      throw SqliteError(
+        bind_error_prefix(stmt, static_cast<int>(k) + 1, sets + r) +
+          ": the dictionary index " + index + " is out of range for " +
+          std::to_string(n) + " values.",
+        SQLITE_ERROR
+      );
+    }
+  }
 }
 
 // Binds the value of `row` of the child of placeholder `pos`
@@ -340,9 +455,22 @@ void SqliteArrowParamSource::bind_parameter(
   int64_t row,
   int64_t set
 ) const {
-  const enum ArrowType type = types[pos - 1];
+  const SqliteArrowParamType& param_type = types[pos - 1];
+  const enum ArrowType type = param_type.type;
   const struct ArrowArrayView* values = view->children[indexes[pos - 1]];
-  if (type == NANOARROW_TYPE_NA || ArrowArrayViewIsNull(values, row)) {
+  if (ArrowArrayViewIsNull(values, row)) {
+    return;
+  }
+  // A dictionary binds the value its index points to, or NULL.
+  // next_array() has checked the indices.
+  if (values->dictionary != NULL) {
+    row = ArrowArrayViewGetIntUnsafe(values, row);
+    values = values->dictionary;
+    if (ArrowArrayViewIsNull(values, row)) {
+      return;
+    }
+  }
+  if (type == NANOARROW_TYPE_NA) {
     return;
   }
 
@@ -362,12 +490,35 @@ void SqliteArrowParamSource::bind_parameter(
       rc = sqlite3_bind_int64(stmt, pos, static_cast<sqlite3_int64>(value));
       break;
     }
+  case NANOARROW_TYPE_HALF_FLOAT:
+    rc = sqlite3_bind_double(
+      stmt,
+      pos,
+      half_float_to_double(
+        values->buffer_views[1].data.as_uint16[values->offset + row]
+      )
+    );
+    break;
   case NANOARROW_TYPE_FLOAT:
   case NANOARROW_TYPE_DOUBLE:
     rc = sqlite3_bind_double(
       stmt,
       pos,
       ArrowArrayViewGetDoubleUnsafe(values, row)
+    );
+    break;
+  case NANOARROW_TYPE_DATE32:
+  case NANOARROW_TYPE_DATE64:
+  case NANOARROW_TYPE_TIME32:
+  case NANOARROW_TYPE_TIME64:
+  case NANOARROW_TYPE_TIMESTAMP:
+  case NANOARROW_TYPE_DURATION:
+    // As nanoarrow converts the value: to a double, then scaled,
+    // which a division by the units per second would round differently
+    rc = sqlite3_bind_double(
+      stmt,
+      pos,
+      ArrowArrayViewGetDoubleUnsafe(values, row) * param_type.scale
     );
     break;
   case NANOARROW_TYPE_STRING:

@@ -36,10 +36,13 @@
 #' The error names the DBI method or the RSQLite function that ran into it,
 #' such as [DBI::dbSendQuery()], [DBI::dbBind()], [DBI::dbFetch()], [DBI::dbConnect()],
 #' [sqliteCopyDatabase()] or [initExtension()].
-#' That can be a method DBI calls internally:
-#' an error in [DBI::dbGetQuery()] names `dbSendQuery()`,
-#' one in [DBI::dbExecute()] names `dbSendStatement()`,
-#' and either names `dbBind()` when `params` are given.
+#' That can be a method DBI calls internally.
+#' An error in [DBI::dbGetQuery()] names `dbSendQuery()`
+#' when SQLite fails to prepare the statement or to read its first row,
+#' `dbBind()` instead for the first row when `params` are given,
+#' and `dbFetch()` for a later row.
+#' An error in [DBI::dbExecute()] names `dbSendStatement()`,
+#' or `dbBind()` when `params` are given.
 #'
 #' # Fields
 #'

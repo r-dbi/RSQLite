@@ -110,14 +110,15 @@ test_that("an error after the last row of a fetch keeps it across parameter sets
   # The third parameter set fails to bind
   con <- dbConnect(SQLite(), ":memory:")
   on.exit(dbDisconnect(con), add = TRUE)
+  connection_limit_length(con@ptr, 30L)
   res <- dbSendQuery(con, "SELECT ? AS x")
   on.exit(dbClearResult(res), add = TRUE, after = FALSE)
-  dbBind(res, list(list(as.raw(1), as.raw(2), "a")))
+  dbBind(res, list(list(as.raw(1), as.raw(2), as.raw(seq_len(31)))))
 
   expect_equal(dbFetch(res, n = 2)$x, blob::blob(as.raw(1), as.raw(2)))
   expect_false(dbHasCompleted(res))
   expect_equal(dbGetRowCount(res), 2L)
-  expect_error(dbFetch(res, n = 2), "raw vectors")
+  expect_error(dbFetch(res, n = 2), "too big")
   expect_true(dbHasCompleted(res))
   expect_equal(nrow(dbFetch(res)), 0L)
   expect_equal(dbGetRowCount(res), 2L)

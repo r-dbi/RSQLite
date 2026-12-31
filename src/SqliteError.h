@@ -40,10 +40,6 @@ public:
     return SqliteError(message, extended_code);
   }
 
-  int code() const {
-    return extended_code_ & 0xff;
-  }
-
   int extended_code() const {
     return extended_code_;
   }

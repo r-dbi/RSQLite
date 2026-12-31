@@ -59,12 +59,13 @@ test_that("an error in a later parameter set completes the result", {
 test_that("a later parameter set that fails to bind is not run with NULL", {
   con <- dbConnect(SQLite(), ":memory:")
   on.exit(dbDisconnect(con), add = TRUE)
+  connection_limit_length(con@ptr, 30L)
 
   res <- dbSendQuery(con, "SELECT ? AS x")
   on.exit(dbClearResult(res), add = TRUE, after = FALSE)
 
-  dbBind(res, list(list(as.raw(1), "a")))
-  err <- expect_error(dbFetch(res), "raw vectors")
+  dbBind(res, list(list(as.raw(1), as.raw(seq_len(31)))))
+  err <- expect_error(dbFetch(res), "too big")
   expect_equal(err$rows$x, blob::blob(as.raw(1)))
   expect_true(dbHasCompleted(res))
   expect_equal(nrow(dbFetch(res)), 0L)

@@ -42,7 +42,8 @@ private:
   bool with_alt_types_;
   bool check_utf8_;
   // The error of the step past the last row of a full fetch,
-  // kept for the next fetch with SQLite's result code: see read_ahead()
+  // kept for the next fetch with SQLite's extended result code:
+  // see read_ahead()
   bool error_kept_;
   std::string kept_error_;
   int kept_error_code_;
@@ -87,7 +88,7 @@ private:
 
 private:
   NORET void raise_kept_error();
-  NORET static void raise_sqlite_exception(sqlite3* conn);
+  NORET static void raise_sqlite_exception(sqlite3* conn, int rc);
   NORET void raise_bind_exception(int j, int rc);
 };
 

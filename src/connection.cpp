@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "RSQLite_types.h"
+#include "SqliteError.h"
 
 extern "C" {
 int RS_sqlite_import(
@@ -21,13 +22,15 @@ cpp11::external_pointer<DbConnectionPtr> connection_connect(
   bool with_alt_types = false,
   bool check_utf8 = false
 ) {
-  DbConnectionPtr* pConn = new DbConnectionPtr(
-    new DbConnection(path, allow_ext, flags, vfs, with_alt_types, check_utf8)
-  );
+  return with_sqlite_errors([&] {
+    DbConnectionPtr* pConn = new DbConnectionPtr(
+      new DbConnection(path, allow_ext, flags, vfs, with_alt_types, check_utf8)
+    );
 
-  cpp11::external_pointer<DbConnectionPtr> con(pConn, true);
-  R_SetExternalPtrTag(con, connection_tag());
-  return con;
+    cpp11::external_pointer<DbConnectionPtr> con(pConn, true);
+    R_SetExternalPtrTag(con, connection_tag());
+    return con;
+  });
 }
 
 [[cpp11::register]]
@@ -83,7 +86,7 @@ int connection_limit_length(DbConnectionPtr* con, const int n) {
 
 [[cpp11::register]]
 void connection_copy_database(DbConnectionPtr* from, DbConnectionPtr* to) {
-  (*from)->copy_to(*to);
+  with_sqlite_errors([&] { (*from)->copy_to(*to); });
 }
 
 [[cpp11::register]]

@@ -35,6 +35,6 @@ sqliteCopyDatabase <- function(from, to) {
     stop("'to' must be a SQLiteConnection object")
   }
 
-  connection_copy_database(from@ptr, to@ptr)
+  rethrow(connection_copy_database(from@ptr, to@ptr))
   invisible(NULL)
 }

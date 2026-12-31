@@ -125,7 +125,7 @@ dbConnect_SQLiteDriver <- function(drv, dbname = "", ..., loadable.extensions = 
   check_utf8 <- isTRUE(check_utf8)
 
   conn <- new("SQLiteConnection",
-    ptr = connection_connect(dbname, loadable.extensions, flags, vfs, extended_types, check_utf8),
+    ptr = rethrow(connection_connect(dbname, loadable.extensions, flags, vfs, extended_types, check_utf8)),
     dbname = dbname,
     flags = flags,
     vfs = vfs,

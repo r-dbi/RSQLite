@@ -112,7 +112,7 @@ initExtension <- function(
     paste0("sqlite3_", extension, "_init")
   )
 
-  extension_load(db@ptr, get_lib_path(), init_symbol)
+  rethrow(extension_load(db@ptr, get_lib_path(), init_symbol))
 
   invisible(TRUE)
 }

@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "RSQLite_types.h"
+#include "SqliteError.h"
 #include <stdexcept>
 
 // #include "DbResult.h"
@@ -12,16 +13,28 @@ static SEXP row_count_as_sexp(int64_t n) {
   return cpp11::as_sexp(static_cast<double>(n));
 }
 
+// Looked up on every call rather than cached in a static,
+// so that a reloaded namespace is honored; this only runs on errors.
+void signal_sqlite_error(const std::string& message, int extended_code) {
+  cpp11::function signal = cpp11::package("RSQLite")["signal_sqlite_error"];
+  signal(message, extended_code);
+
+  // signal_sqlite_error() always raises an error; an unreachable fallback.
+  throw std::runtime_error(message);  // # nocov
+}
+
 [[cpp11::register]]
 cpp11::external_pointer<DbResult> result_create(
   DbConnectionPtr* con,
   std::string sql
 ) {
-  (*con)->check_connection();
-  DbResult* res = SqliteResult::create_and_send_query(*con, sql);
-  cpp11::external_pointer<DbResult> res_(res, true);
-  R_SetExternalPtrTag(res_, result_tag());
-  return res_;
+  return with_sqlite_errors([&] {
+    (*con)->check_connection();
+    DbResult* res = SqliteResult::create_and_send_query(*con, sql);
+    cpp11::external_pointer<DbResult> res_(res, true);
+    R_SetExternalPtrTag(res_, result_tag());
+    return res_;
+  });
 }
 
 [[cpp11::register]]
@@ -59,12 +72,12 @@ bool result_valid(cpp11::external_pointer<DbResult> res_) {
 
 [[cpp11::register]]
 cpp11::list result_fetch(DbResult* res, const int n) {
-  return res->fetch(n);
+  return with_sqlite_errors([&] { return res->fetch(n); });
 }
 
 [[cpp11::register]]
 void result_bind(DbResult* res, cpp11::list params) {
-  res->bind(params);
+  with_sqlite_errors([&] { res->bind(params); });
 }
 
 [[cpp11::register]]

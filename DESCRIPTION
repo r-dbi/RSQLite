@@ -79,6 +79,7 @@ Collate:
     'SQLiteResult.R'
     'coerce.R'
     'compatRowNames.R'
+    'conditions.R'
     'copy.R'
     'cpp11.R'
     'datasetsDb.R'

@@ -92,11 +92,14 @@ test_that("sqliteCopyDatabase() fails for the same connection as source and dest
   dbWriteTable(con, "t", data.frame(a = 1:3))
 
   # It crashed R before
-  expect_error(
+  cnd <- expect_error(
     sqliteCopyDatabase(con, con),
     "Could not start copy:\nsource and destination must be distinct",
-    fixed = TRUE
+    fixed = TRUE,
+    class = "RSQLite_error_error"
   )
+  expect_identical(cnd$code, 1L)
+  expect_identical(conditionCall(cnd), quote(sqliteCopyDatabase(con, con)))
   expect_identical(dbReadTable(con, "t"), data.frame(a = 1:3))
 })
 

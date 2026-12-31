@@ -5,6 +5,7 @@ result.o: \
   DbFetchWarnings.h \
   DbResult.h \
   DbResultImplDecl.h \
+  MainThread.h \
   RSQLite.h \
   RSQLite_types.h \
   SqliteArrowCoercion.h \

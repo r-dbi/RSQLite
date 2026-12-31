@@ -7,6 +7,25 @@
 #include <string>
 #include "sqlite3-cpp.h"
 
+// Holds the mutex of a connection, if any, while it lives:
+// a call of SQLite and the reading of its error under one,
+// so that a call on another thread doesn't replace the error,
+// as while an Arrow stream is read there, see SqliteArrowStream.cpp.
+// SQLite's mutex is recursive: the call takes it again.
+class ConnectionMutex {
+  sqlite3_mutex* mutex_;
+
+public:
+  explicit ConnectionMutex(sqlite3* conn) : mutex_(sqlite3_db_mutex(conn)) {
+    sqlite3_mutex_enter(mutex_);
+  }
+  ~ConnectionMutex() {
+    sqlite3_mutex_leave(mutex_);
+  }
+  ConnectionMutex(const ConnectionMutex&) = delete;
+  ConnectionMutex& operator=(const ConnectionMutex&) = delete;
+};
+
 // An error from SQLite, or from a parameter that cannot be bound,
 // with SQLite's result code and extended result code:
 // SQLITE_ERROR for a parameter of a type that cannot be bound.

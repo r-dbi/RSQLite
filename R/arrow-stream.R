@@ -10,6 +10,9 @@
 # It holds `res` until it has ended, failed or been released:
 # the garbage collector doesn't end it, and neither does dbDisconnect(),
 # which leaves the database open for it.
+# Another thread may read it, as arrow's scanner or Acero do:
+# R's calls on `res` fail at once meanwhile, and the warnings about the values
+# come on R's main thread later, see src/SqliteArrowStream.cpp.
 # A stream still held when RSQLite is unloaded crashes R once it is released,
 # as a chunk or a connection does (#954).
 # Creating it claims `res` for Arrow fetches, see abort_fetch_kind().
@@ -21,6 +24,7 @@ read_arrow_stream <- function(res, n = 65536L) {
   ) {
     rlang::abort("`n` must be a positive whole number, or -1 for all rows.")
   }
+  flush_thread_warnings(res@ptr)
   result_create_arrow_stream(res@ptr, as.integer(n))
 }
 

@@ -1,6 +1,113 @@
 #include "pch.h"
 #include "DbConnection.h"
+#include "MainThread.h"
 #include "SqliteError.h"
+#include <csetjmp>
+#include <stdexcept>
+
+namespace {
+
+// The continuation of an R condition that left an R busy handler by a jump,
+// see busy_callback_helper(), made when R loads the package
+SEXP busy_unwind_token = NULL;
+// Set from the jump until continue_busy_unwind() continues it
+bool busy_unwind_pending = false;
+// The R busy handlers that run, see busy_handler_running():
+// one may call SQLite, which calls another
+int busy_handlers_active = 0;
+
+struct BusyCall {
+  SEXP callback;
+  int num;
+  int result;
+};
+
+// The handler's value is a number or a logical, which SQLite takes as an int;
+// other values fail with an R error, which becomes a jump as any other
+SEXP busy_call_body(void* data) {
+  BusyCall* call = static_cast<BusyCall*>(data);
+  SEXP num = PROTECT(Rf_ScalarInteger(call->num));
+  SEXP expr = PROTECT(Rf_lang2(call->callback, num));
+  SEXP value = PROTECT(Rf_eval(expr, R_GlobalEnv));
+  const int type = TYPEOF(value);
+  int result = NA_INTEGER;
+  if ((type == INTSXP || type == REALSXP || type == LGLSXP) &&
+      Rf_xlength(value) == 1) {
+    result = Rf_asInteger(value);
+  }
+  if (result == NA_INTEGER) {
+    Rf_errorcall(
+      R_NilValue,
+      "A busy handler must return a single number or logical that isn't NA."
+    );
+  }
+  call->result = result;
+  UNPROTECT(3);
+  return R_NilValue;
+}
+
+// Ends the jump in run_busy_handler(), as cpp11::unwind_protect() does
+void busy_call_cleanup(void* data, Rboolean jump) {
+  if (jump) {
+    std::longjmp(*static_cast<std::jmp_buf*>(data), 1);
+  }
+}
+
+// No C++ objects live here: the jump of an R condition ends at setjmp()
+int run_busy_handler(SEXP callback, int num) {
+  BusyCall call = { callback, num, 0 };
+  std::jmp_buf jmpbuf;
+  if (setjmp(jmpbuf)) {
+    --busy_handlers_active;
+    busy_unwind_pending = true;
+    return 0;
+  }
+  ++busy_handlers_active;
+  R_UnwindProtect(
+    busy_call_body,
+    &call,
+    busy_call_cleanup,
+    &jmpbuf,
+    busy_unwind_token
+  );
+  --busy_handlers_active;
+  return call.result;
+}
+
+}  // namespace
+
+[[cpp11::init]]
+void init_busy_unwind(DllInfo* dll) {
+  (void)dll;
+  busy_unwind_token = R_MakeUnwindCont();
+  R_PreserveObject(busy_unwind_token);
+}
+
+void continue_busy_unwind() {
+  if (on_main_thread() && busy_unwind_pending) {
+    busy_unwind_pending = false;
+    throw cpp11::unwind_exception(busy_unwind_token);
+  }
+}
+
+// A jump that a call of SQLite left pending belongs to that call:
+// it is never continued by an unrelated one, see continue_busy_unwind()
+void check_no_busy_unwind() {
+  if (on_main_thread() && busy_unwind_pending) {
+    busy_unwind_pending = false;
+    throw std::logic_error(
+      "RSQLite internal error: a jump out of a busy handler was left pending."
+    );
+  }
+}
+
+extern "C" int rsqlite_busy_unwind_pending(void) {
+  return on_main_thread() && busy_unwind_pending;
+}
+
+bool busy_handler_running() {
+  return busy_handlers_active > 0 && on_main_thread();
+}
 
 DbConnection::DbConnection(
   const std::string& path,
@@ -91,6 +198,7 @@ std::string DbConnection::getException() const {
 
 void DbConnection::copy_to(const DbConnectionPtr& pDest) {
   check_connection();
+  check_no_busy_unwind();
   sqlite3* dest = pDest->conn();
   sqlite3_backup* backup = sqlite3_backup_init(dest, "main", pConn_, "main");
   if (backup == NULL) {
@@ -104,6 +212,10 @@ void DbConnection::copy_to(const DbConnectionPtr& pDest) {
   }
 
   int rc = sqlite3_backup_step(backup, -1);
+  if (rc != SQLITE_DONE && busy_unwind_pending) {
+    sqlite3_backup_finish(backup);
+    continue_busy_unwind();
+  }
   if (rc != SQLITE_DONE) {
     // sqlite3_backup_step() doesn't set the error code on the connection,
     // so the code comes from its return value.
@@ -194,11 +306,24 @@ void DbConnection::release_callback_data() {
   }
 }
 
+// Called by SQLite inside sqlite3_step() and the other calls that wait
+// for a lock, with the connection's mutex held:
+// nothing may leave it by a jump or an exception, see #941.
+// An R condition that leaves the R handler by a jump,
+// such as a message() caught by a tryCatch() further out,
+// or an R error of a value that isn't a number,
+// ends here: the call of SQLite fails with SQLITE_BUSY,
+// and the jump goes on once it has returned, see continue_busy_unwind().
+// Until then, the handler isn't called again.
+// On a thread other than R's main thread, where an Arrow stream may be read,
+// R can't be called: the step fails with SQLITE_BUSY at once,
+// as after dbDisconnect().
+// A busy timeout calls no R code and waits there too.
 int DbConnection::busy_callback_helper(void* data, int num) {
-  SEXP r_callback = reinterpret_cast<SEXP>(data);
-  cpp11::function rfun = r_callback;
-  int ret = cpp11::as_integers(rfun(num))[0];
-  return ret;
+  if (!on_main_thread() || busy_unwind_pending) {
+    return 0;
+  }
+  return run_busy_handler(reinterpret_cast<SEXP>(data), num);
 }
 
 bool DbConnection::in_transaction() const {

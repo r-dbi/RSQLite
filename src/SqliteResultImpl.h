@@ -80,6 +80,10 @@ private:
   // kept for the next fetch with SQLite's extended result code:
   // see read_ahead()
   bool error_kept_;
+  // Set when a step on a thread other than R's main thread has finished
+  // a parameter set, and R's main thread is to bind the next one,
+  // see step_done()
+  bool bind_pending_;
   std::string kept_error_;
   int kept_error_code_;
   // The kind of fetch that claimed the result, FK_NONE until one does
@@ -107,6 +111,9 @@ private:
   // For the tests: the row of the next Arrow fetch after which an interrupt
   // is simulated, none if 0, see check_interrupt()
   int64_t interrupt_after_rows_;
+  // For the tests: the row of the next Arrow fetch on a thread other than
+  // R's main thread after which it pauses, none if 0, see pause_for_tests()
+  int64_t pause_after_rows_;
 
 public:
   SqliteResultImpl(
@@ -132,6 +139,8 @@ public:
   void set_arrow_max_bytes(int64_t max_bytes);
   // For the tests, see interrupt_after_rows_
   void set_interrupt_after_rows(int64_t n);
+  // For the tests, see pause_after_rows_
+  void set_pause_after_rows(int64_t n);
   void bind(const cpp11::list& params);
   // Binds the rows of an Arrow array stream of struct arrays,
   // taking child `indexes[k]` for placeholder k + 1,
@@ -179,6 +188,11 @@ public:
     int64_t execution
   );
   int64_t executions() const;
+  // Whether SQLite serializes the calls on the connection with its mutex,
+  // which a read on another thread needs, see SqliteArrowStream.cpp
+  bool serialized() const;
+  // See SqliteParamSource::read_to_end()
+  void read_params_to_end();
   // Claims the result for Arrow fetches before any is made,
   // as an Arrow stream does when it is created, see SqliteArrowStream.cpp
   void claim_arrow_fetch();

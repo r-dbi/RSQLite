@@ -15,6 +15,13 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
 
 ## Bug fixes
 
+- A condition that leaves the busy handler of `sqliteSetBusyHandler()` by a jump,
+  such as a `message()` caught by a `tryCatch()` further out,
+  reaches R once SQLite's call has returned, instead of jumping through SQLite's C code.
+  A handler value that isn't a single number or logical fails the call with an error that says so (#941, #978).
+  `dbWriteTable()` from a file that fails outside a transaction rolls back with `ROLLBACK`,
+  which releases its locks also while another connection holds one.
+
 - `dbBind()` binds parameters whose names are all empty by position for anonymous (`?`) and numbered (`?NNN`) placeholders,
   as unnamed parameters, instead of refusing them as named (#927).
 

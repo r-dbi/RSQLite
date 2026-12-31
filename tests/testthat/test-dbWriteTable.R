@@ -402,3 +402,88 @@ test_that("dbWriteTable with AsIs raw fields", {
   expected$a <- as.character(as.raw(1:3))
   expect_identical(res, expected)
 })
+
+test_that("a jump out of a busy handler in a file import rolls the import back (#941)", {
+  path <- withr::local_tempfile(fileext = ".sqlite")
+  a <- dbConnect(SQLite(), path)
+  withr::defer(dbDisconnect(a))
+  b <- dbConnect(SQLite(), path)
+  withr::defer(dbDisconnect(b))
+  dbExecute(a, "CREATE TABLE t (x, y)")
+  dbExecute(a, "INSERT INTO t VALUES (0, 'a'), (0, 'b')")
+  # Small, so that the import spills its changes and needs the lock
+  dbExecute(b, "PRAGMA cache_size = 2")
+  csv <- withr::local_tempfile(fileext = ".csv")
+  writeLines(paste0(1:20000, ",", strrep("y", 200)), csv)
+  calls <- 0
+  sqliteSetBusyHandler(b, function(n) {
+    calls <<- calls + 1
+    message("busy")
+    1L
+  })
+
+  # `a` reads, and holds a shared lock
+  rs <- dbSendQuery(a, "SELECT * FROM t")
+  expect_identical(nrow(dbFetch(rs, 1)), 1L)
+  expect_identical(
+    tryCatch(
+      dbWriteTable(b, "t", csv, append = TRUE, header = FALSE),
+      message = conditionMessage,
+      error = function(e) paste("error:", conditionMessage(e))
+    ),
+    "busy\n"
+  )
+  expect_identical(calls, 1)
+  # Rolled back, and the locks of `b` released
+  expect_false(sqliteIsTransacting(b))
+  dbClearResult(rs)
+  expect_identical(dbGetQuery(a, "SELECT count(*) AS n FROM t")$n, 2L)
+
+  # The next wait calls the handler again
+  dbExecute(a, "BEGIN EXCLUSIVE")
+  expect_identical(
+    tryCatch(dbGetQuery(b, "SELECT count(*) FROM t"), message = conditionMessage),
+    "busy\n"
+  )
+  expect_identical(calls, 2)
+  dbExecute(a, "COMMIT")
+})
+
+test_that("a jump out of a busy handler in the step of a file import goes on (#941)", {
+  path <- withr::local_tempfile(fileext = ".sqlite")
+  a <- dbConnect(SQLite(), path)
+  withr::defer(dbDisconnect(a))
+  b <- dbConnect(SQLite(), path)
+  withr::defer(dbDisconnect(b))
+  dbExecute(a, "CREATE TABLE t (x, y)")
+  expect_identical(nrow(dbGetQuery(b, "SELECT * FROM t")), 0L)
+  csv <- withr::local_tempfile(fileext = ".csv")
+  writeLines("1,2", csv)
+  calls <- 0
+  sqliteSetBusyHandler(b, function(n) {
+    calls <<- calls + 1
+    message("busy")
+    1L
+  })
+
+  dbExecute(a, "BEGIN IMMEDIATE")
+  expect_identical(
+    tryCatch(
+      connection_import_file(b@ptr, "t", csv, ",", "\n", 0L),
+      message = conditionMessage
+    ),
+    "busy\n"
+  )
+  expect_identical(calls, 1)
+  dbExecute(a, "COMMIT")
+  # Later calls on any connection don't go on with the jump
+  expect_identical(dbGetQuery(b, "SELECT count(*) AS n FROM t")$n, 0L)
+  expect_identical(dbGetQuery(a, "SELECT count(*) AS n FROM t")$n, 0L)
+  dbExecute(a, "BEGIN IMMEDIATE")
+  expect_identical(
+    tryCatch(dbExecute(b, "INSERT INTO t VALUES (1, 2)"), message = conditionMessage),
+    "busy\n"
+  )
+  expect_identical(calls, 2)
+  dbExecute(a, "COMMIT")
+})

@@ -11,8 +11,14 @@ void extension_load(
   with_sqlite_errors([&] {
     sqlite3* conn = (*con)->conn();
     char* zErrMsg = NULL;
+    check_no_busy_unwind();
     int rc =
       sqlite3_load_extension(conn, file.c_str(), entry_point.c_str(), &zErrMsg);
+    // Loading may wait for a lock, see continue_busy_unwind()
+    if (rc != SQLITE_OK && rsqlite_busy_unwind_pending()) {
+      sqlite3_free(zErrMsg);
+      continue_busy_unwind();
+    }
     if (rc != SQLITE_OK) {
       std::string err_msg = zErrMsg;
       sqlite3_free(zErrMsg);

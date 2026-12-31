@@ -21,8 +21,9 @@ dbWriteTable_SQLiteConnection_character_character <- function(conn, name, value,
   row.names <- compatRowNames(row.names)
 
   savepoint_id <- get_savepoint_id("dbWriteTable")
+  in_transaction <- connection_in_transaction(conn@ptr)
   dbBegin(conn, name = savepoint_id)
-  on.exit(dbRollback(conn, name = savepoint_id))
+  on.exit(rollback_savepoint(conn, savepoint_id, in_transaction))
 
   found <- dbExistsTable(conn, name)
   if (found && !overwrite && !append) {

@@ -22,12 +22,16 @@ PKG_CPPFLAGS=-Ivendor \
              -DSQLITE_MAX_LENGTH=2147483647 \
              -DHAVE_USLEEP=1 \
              $(HTTPVFS_CPPFLAGS) \
-             $(CURL_CFLAGS)
+             $(CURL_CFLAGS) \
+             -pthread
 
 PKG_CXXFLAGS=$(CXX_VISIBILITY)
 PKG_CFLAGS=$(C_VISIBILITY)
 
-PKG_LIBS = vendor/sqlite3/sqlite3.o vendor/nanoarrow/nanoarrow.o $(CURL_LIBS)
+# -pthread for std::thread, see "Using pthreads" in Writing R Extensions:
+# an Arrow stream may be read on another thread, see SqliteArrowStream.cpp,
+# and the tests start one, see result_arrow_stream_thread_start()
+PKG_LIBS = vendor/sqlite3/sqlite3.o vendor/nanoarrow/nanoarrow.o $(CURL_LIBS) -pthread
 
 .PHONY: all
 all: $(SHLIB)

@@ -98,15 +98,21 @@ as_table <- function(schema, table) {
 #' If the `handler` argument is a function, then it is used as a callback function.
 #' When the database is locked, this will be called with a single integer,
 #' which is the number of calls for same locking event.
-#' The callback function must return an integer scalar.
+#' The callback function must return a single number or logical.
 #' If it returns `0L`, then no additional attempts are made to access the database, and an error is thrown.
 #' Otherwise another attempt is made to access the database and the cycle repeats.
+#' Another value fails the call with an error that says so.
 #'
 #' Handler callbacks are useful for debugging concurrent behavior,
 #' or to implement a more sophisticated busy algorithm.
 #' The latter is currently considered experimental in RSQLite.
-#' If the callback function fails, then RSQLite will print a warning,
+#' If the callback function fails with an error or is interrupted,
+#' then no additional attempts are made, as if it had returned `0L`,
 #' and the transaction is aborted with a "database is locked" error.
+#' Another condition that leaves the callback,
+#' such as a message caught by [tryCatch()] further out,
+#' also ends the attempts,
+#' and reaches its handler once SQLite has returned.
 #'
 #' Note that every database connection has its own busy timeout or handler function.
 #'

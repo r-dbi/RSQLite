@@ -447,3 +447,11 @@ arrow_dictionary_array <- function(indexes, values, index, size) {
     validate = FALSE
   )
 }
+
+# Calls `callback` of the Arrow stream `stream` on another thread,
+# as arrow's scanner or Acero do, see result_arrow_stream_thread_start(),
+# and returns the error code, the message, the schema and the chunks it got
+stream_on_thread <- function(stream, callback) {
+  result_arrow_stream_thread_start(stream, callback)
+  result_arrow_stream_thread_join()
+}

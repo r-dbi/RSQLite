@@ -372,12 +372,12 @@ test_that("requested types hold for the later chunks of the execution", {
   # Other types fail, and leave the execution as it was
   expect_error(
     fetch_arrow_chunk(res, 1, schema = int16),
-    "Can't request other Arrow types than those that the first chunk of this execution has fixed.",
+    "Can't request other Arrow types than those that the first chunk of this execution has fixed, as for column 1 (`x`).",
     fixed = TRUE
   )
   expect_error(
     read_arrow_stream(res, schema = int16),
-    "Can't request other Arrow types than those that the first chunk of this execution has fixed.",
+    "Can't request other Arrow types than those that the first chunk of this execution has fixed, as for column 1 (`x`).",
     fixed = TRUE
   )
   rest <- fetch_arrow_chunk(res)

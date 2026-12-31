@@ -6,7 +6,7 @@ NULL
 dbColumnInfo_SQLiteResultArrow <- function(res, ...) {
   # The schema of a stream reads the first chunk, which decides the types,
   # and the result keeps it for the next fetch, see read_arrow_stream()
-  stream <- rethrow(read_arrow_stream(res@result, arrow_chunk_rows))
+  stream <- rethrow(read_arrow_stream(res@result, arrow_chunk_rows, res@request$schema))
   on.exit(stream$release())
   schema <- stream$get_schema()
   ptype <- nanoarrow::infer_nanoarrow_ptype(schema)

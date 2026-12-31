@@ -210,6 +210,13 @@ public:
   // also before it is bound, as dbSendQueryArrow() does,
   // whose fetches type integers by `integers`, see ARROW_INTEGERS
   void claim_arrow_kind(ARROW_INTEGERS integers);
+  // Fails for a request of types that don't fit the result,
+  // without claiming it, see the definition
+  void check_arrow_request(
+    const std::vector<ArrowColumnType>* requested,
+    const std::vector<ArrowColumnType>* in_force = NULL,
+    bool streams = false
+  ) const;
   // Reads rows into `sink` until it has enough or the result is complete,
   // see SqliteRowSink.h.
   // For the tests only, see result_fetch_declining()
@@ -219,6 +226,8 @@ public:
 
 public:
   cpp11::strings get_placeholder_names() const;
+  // The names of the columns, without reading a row
+  cpp11::strings get_column_names() const;
 
 private:
   void check_param_count(R_xlen_t n) const;
@@ -237,7 +246,6 @@ private:
   void check_interrupt(bool simulate = false);
   unsigned int interrupt_interval() const;
   void raise_arrow_failure() const;
-  void check_arrow_request(const std::vector<ArrowColumnType>* requested) const;
   cpp11::list peek_first_row();
 
 private:

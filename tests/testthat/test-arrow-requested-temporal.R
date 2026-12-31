@@ -390,7 +390,7 @@ test_that("requested temporal types hold for later chunks, with their unit and z
   )) {
     expect_error(
       fetch_arrow_chunk(res, 1, schema = nanoarrow::na_struct(list(x = other))),
-      "Can't request other Arrow types than those that the first chunk of this execution has fixed.",
+      "Can't request other Arrow types than those that the first chunk of this execution has fixed, as for column 1 (`x`).",
       fixed = TRUE
     )
   }

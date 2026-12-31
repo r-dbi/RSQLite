@@ -383,46 +383,108 @@ ArrowColumnType requested_arrow_type(const struct ArrowSchema* schema) {
   }
 }
 
-// The Arrow types that `schema_xptr`, a nanoarrow_schema of a struct type,
-// requests for the columns of a result, see SqliteArrowColumn.h:
-// its children by position.
+// The nanoarrow_schema of the external pointer `schema_xptr`,
+// NULL if it isn't one or has been released
+const struct ArrowSchema* requested_schema_from_xptr(SEXP schema_xptr) {
+  struct ArrowSchema* schema = NULL;
+  if (TYPEOF(schema_xptr) == EXTPTRSXP &&
+      Rf_inherits(schema_xptr, "nanoarrow_schema")) {
+    schema = static_cast<struct ArrowSchema*>(R_ExternalPtrAddr(schema_xptr));
+  }
+  if (schema == NULL || schema->release == NULL) {
+    return NULL;
+  }
+  return schema;
+}
+
+// The Arrow type of `child`, requested for the column `j`, 0-based;
+// fails for a type that a column can't build, see requested_arrow_type()
+ArrowColumnType requested_column_type(
+  const struct ArrowSchema* child,
+  const int64_t j
+) {
+  const ArrowColumnType type = requested_arrow_type(child);
+  if (type.kind == AK_UNDECIDED) {
+    char name[128];
+    ArrowSchemaToString(child, name, sizeof(name), 0);
+    throw ArrowRequestError(
+      std::string("Can't build Arrow arrays of type ") + name +
+      ", requested for column " + std::to_string(j + 1) + "."
+    );
+  }
+  return type;
+}
+
+// The Arrow type of the format string `format`, requested for the column `j`,
+// as request_arrow_schema() in R keeps a type that it has checked
+ArrowColumnType requested_format_type(const char* format, const int64_t j) {
+  nanoarrow::UniqueSchema schema;
+  ArrowSchemaInit(schema.get());
+  check_arrow(
+    ArrowSchemaSetFormat(schema.get(), format),
+    "Can't set the requested Arrow format"
+  );
+  return requested_column_type(schema.get(), j);
+}
+
+// The Arrow types that `requested` requests for the columns of a result,
+// see SqliteArrowColumn.h, either
+// - a nanoarrow_schema of a struct type, whose children request the types
+//   by position, as for the internal fetches, or
+// - a list of class RSQLite_requested_types with one element for each column:
+//   the nanoarrow_schema of its type, or the Arrow format string of a type
+//   checked before, or NULL for a column whose type the first chunk decides,
+//   of the kind AK_UNDECIDED in `kinds`, see request_arrow_schema() in R.
 // Only their types count: the columns keep their names, are always nullable,
 // and carry no metadata or flags of `schema` or its children.
 // False for NULL, which requests none.
 // Fails for a type that a column can't build, before any row is read;
 // SqliteResultImpl::check_arrow_request() checks the number of columns.
 bool requested_arrow_kinds(
-  SEXP schema_xptr,
+  SEXP requested,
   std::vector<ArrowColumnType>& kinds
 ) {
-  if (schema_xptr == R_NilValue) {
+  if (requested == R_NilValue) {
     return false;
   }
-  struct ArrowSchema* schema = NULL;
-  if (TYPEOF(schema_xptr) == EXTPTRSXP &&
-      Rf_inherits(schema_xptr, "nanoarrow_schema")) {
-    schema = static_cast<struct ArrowSchema*>(R_ExternalPtrAddr(schema_xptr));
-  }
-  if (schema == NULL || schema->release == NULL ||
-      std::strcmp(schema->format, "+s") != 0) {
-    cpp11::stop("`schema` must be NULL or a struct nanoarrow_schema.");
+  kinds.clear();
+
+  if (TYPEOF(requested) == VECSXP &&
+      Rf_inherits(requested, "RSQLite_requested_types")) {
+    const R_xlen_t n = Rf_xlength(requested);
+    kinds.reserve(static_cast<size_t>(n));
+    for (R_xlen_t j = 0; j < n; ++j) {
+      SEXP child_xptr = VECTOR_ELT(requested, j);
+      if (child_xptr == R_NilValue) {
+        kinds.push_back(ArrowColumnType());
+        continue;
+      }
+      if (TYPEOF(child_xptr) == STRSXP && Rf_xlength(child_xptr) == 1 &&
+          STRING_ELT(child_xptr, 0) != NA_STRING) {
+        kinds.push_back(
+          requested_format_type(CHAR(STRING_ELT(child_xptr, 0)), j)
+        );
+        continue;
+      }
+      const struct ArrowSchema* child = requested_schema_from_xptr(child_xptr);
+      if (child == NULL) {
+        cpp11::stop(
+          "The requested types must be NULL, Arrow formats "
+          "or nanoarrow_schema objects."
+        );
+      }
+      kinds.push_back(requested_column_type(child, j));
+    }
+    return true;
   }
 
-  kinds.clear();
+  const struct ArrowSchema* schema = requested_schema_from_xptr(requested);
+  if (schema == NULL || std::strcmp(schema->format, "+s") != 0) {
+    cpp11::stop("`schema` must be NULL or a struct nanoarrow_schema.");
+  }
   kinds.reserve(static_cast<size_t>(schema->n_children));
   for (int64_t i = 0; i < schema->n_children; ++i) {
-    const struct ArrowSchema* child = schema->children[i];
-    const ArrowColumnType type = requested_arrow_type(child);
-    if (type.kind == AK_UNDECIDED) {
-      char name[128];
-      ArrowSchemaToString(child, name, sizeof(name), 0);
-      cpp11::stop(
-        "Can't build Arrow arrays of type %s, requested for column %d.",
-        name,
-        static_cast<int>(i + 1)
-      );
-    }
-    kinds.push_back(type);
+    kinds.push_back(requested_column_type(schema->children[i], i));
   }
   return true;
 }
@@ -665,6 +727,35 @@ SEXP result_create_arrow_stream(SEXP res, const int n, SEXP schema_xptr) {
   return stream_xptr;
 }
 
+// The message why the fetches of `res` can't take the column types that
+// `requested` requests, see requested_arrow_kinds(), or NULL if they can:
+// one buildable type for each column, those that the first chunk
+// of the execution has fixed, and while a stream of the execution exists
+// but no chunk has fixed them, those of `in_force`, the request that
+// the stream reads with, see SqliteResultImpl::check_arrow_request().
+// Reads no row and leaves the result as it was, also unclaimed.
+// Other errors, such as of a result that another thread uses, are raised.
+// Called by the DBI Arrow methods before they keep a requested schema,
+// see request_arrow_schema() in R.
+[[cpp11::register]]
+SEXP result_check_arrow_request(DbResult* res, SEXP requested, SEXP in_force) {
+  std::string message;
+  try {
+    std::vector<ArrowColumnType> kinds, in_force_kinds;
+    const bool has_request = requested_arrow_kinds(requested, kinds);
+    const bool has_in_force = requested_arrow_kinds(in_force, in_force_kinds);
+    DbResult::Hold hold(*res);
+    res->check_arrow_request(
+      has_request ? &kinds : NULL,
+      has_in_force ? &in_force_kinds : NULL
+    );
+    return R_NilValue;
+  } catch (const ArrowRequestError& e) {
+    message = e.what();
+  }
+  return cpp11::as_sexp(message);
+}
+
 [[cpp11::register]]
 void result_bind(DbResult* res, cpp11::list params) {
   with_sqlite_errors([&] { res->bind(params); });
@@ -832,6 +923,16 @@ SEXP result_rows_affected(DbResult* res) {
 [[cpp11::register]]
 cpp11::list result_column_info(DbResult* res) {
   return res->get_column_info();
+}
+
+// The names of the columns of `res`, without reading a row,
+// for the `schema` argument of the DBI Arrow methods, see
+// resolve_arrow_schema()
+[[cpp11::register]]
+cpp11::strings result_column_names(SqliteResult* res) {
+  // R allocates, see DbResult::Hold
+  DbResult::Hold hold(*res, true);
+  return res->get_column_names();
 }
 
 [[cpp11::register]]

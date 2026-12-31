@@ -3,7 +3,8 @@
 # with one warning for each column and kind of the values
 # that the types of the columns changed, see src/SqliteArrowColumn.h.
 # `schema`, a nanoarrow_schema of a struct type, requests the types
-# of the columns by position, see requested_arrow_kinds() in src/result.cpp;
+# of the columns by position, see requested_arrow_kinds() in src/result.cpp,
+# and so does the list of resolve_arrow_schema(), with NULL for a column to infer;
 # with NULL, the first chunk of the execution decides them.
 # Only the types of its children count: the columns keep their names,
 # are always nullable, and carry no metadata or flags of `schema`.

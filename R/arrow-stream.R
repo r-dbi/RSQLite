@@ -17,9 +17,10 @@
 # as a chunk or a connection does (#954).
 # Creating it claims `res` for Arrow fetches, see abort_fetch_kind().
 # `schema`, a nanoarrow_schema of a struct type, requests the types
-# of the columns by position, as for fetch_arrow_chunk_warn().
-# Called by dbFetchArrow() and dbGetQueryArrow(), see ?"SQLiteResultArrow-class";
-# the `schema` argument is internal for now.
+# of the columns by position, as for fetch_arrow_chunk_warn();
+# so does the list of resolve_arrow_schema(), with NULL for a column to infer.
+# Called by dbFetchArrow() and dbGetQueryArrow(), see ?"SQLiteResultArrow-class",
+# whose `schema` argument resolve_arrow_schema() turns into such a list.
 read_arrow_stream <- function(res, n = 65536L, schema = NULL) {
   if (
     !is.numeric(n) || length(n) != 1 || is.na(n) ||

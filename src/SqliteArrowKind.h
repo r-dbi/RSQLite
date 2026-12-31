@@ -1,6 +1,7 @@
 #ifndef RSQLITE_SQLITEARROWKIND_H
 #define RSQLITE_SQLITEARROWKIND_H
 
+#include <stdexcept>
 #include <string>
 
 // The Arrow type of a result column, see SqliteArrowColumn.h.
@@ -77,6 +78,17 @@ struct ArrowColumnType {
   bool operator!=(const ArrowColumnType& other) const {
     return !(*this == other);
   }
+};
+
+// A request of column types that the result can't take:
+// a type that a column can't build, another number of columns,
+// or other types than those that the execution has fixed,
+// see SqliteResultImpl::check_arrow_request().
+// The DBI Arrow methods raise it as an error of class RSQLite_error_schema.
+class ArrowRequestError : public std::runtime_error {
+public:
+  explicit ArrowRequestError(const std::string& message)
+      : std::runtime_error(message) {}
 };
 
 #endif  // RSQLITE_SQLITEARROWKIND_H

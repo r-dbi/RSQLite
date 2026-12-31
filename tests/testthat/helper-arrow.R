@@ -58,7 +58,8 @@ as_double_columns <- function(df) {
 
 # Expects `chunk` to pass nanoarrow's full validation,
 # which reading it back from the Arrow IPC format runs,
-# and its utf8 values to be valid UTF-8, which nanoarrow doesn't check.
+# and its utf8 values to be valid UTF-8, which nanoarrow doesn't check;
+# converting a value with a NUL byte to R fails.
 # Skips the calling test with nanoarrow before 0.6.0, which can't write IPC,
 # rather than letting the validation pass unchecked
 expect_valid_chunk <- function(chunk) {
@@ -81,15 +82,28 @@ expect_valid_chunk <- function(chunk) {
 # on a separate result, and expects the same values as double,
 # dbHasCompleted() and dbGetRowCount() after each chunk, and valid chunks;
 # int64 columns as `int64`, as for arrow_values().
-# With `mixed = TRUE`, dbFetch() may warn of a column of mixed types.
+# With `mixed = TRUE`, dbFetch() may warn of a column of mixed types,
+# and with `invalid_utf8 = TRUE`, of values that aren't valid UTF-8
+# on a connection with `check_utf8 = TRUE`.
 # Returns the Arrow chunks.
-expect_same_chunks <- function(con, sql, ns, int64 = double(), mixed = FALSE) {
+expect_same_chunks <- function(
+  con,
+  sql,
+  ns,
+  int64 = double(),
+  mixed = FALSE,
+  invalid_utf8 = FALSE
+) {
   res <- dbSendQuery(con, sql)
   expected <- lapply(ns, function(n) {
     values <- withCallingHandlers(
       dbFetch(res, n),
       warning = function(w) {
-        if (mixed && grepl("mixed type", conditionMessage(w))) {
+        message <- conditionMessage(w)
+        if (
+          (mixed && grepl("mixed type", message)) ||
+            (invalid_utf8 && grepl("not valid UTF-8", message))
+        ) {
           invokeRestart("muffleWarning")
         }
       }

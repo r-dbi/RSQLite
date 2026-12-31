@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "SqliteArrowColumn.h"
 #include "affinity.h"
+#include "utf8.h"
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -143,7 +144,7 @@ void SqliteArrowColumn::append_value(const int column_type) {
 
   case AK_DOUBLE:
     // Integers become the nearest double, text and blobs their leading real
-    append_double(sqlite3_column_double(stmt, j));
+    append_double(value_real(column_type));
     break;
 
   case AK_STRING:
@@ -180,7 +181,7 @@ void SqliteArrowColumn::append_int64(const int column_type) {
     if (!fixed) {
       // The reading as a real, for a real that may widen the column later
       // in this chunk, where it differs from the reading as an integer
-      const double real = sqlite3_column_double(stmt, j);
+      const double real = value_real(column_type);
       const double integer = static_cast<double>(value);
       if (!fits || std::memcmp(&real, &integer, sizeof(double)) != 0) {
         text_reals.push_back(std::make_pair(array->length, real));
@@ -202,6 +203,8 @@ void SqliteArrowColumn::append_int64(const int column_type) {
 // A blob keeps its bytes, also in a utf8 column;
 // text and numbers are read as UTF-8 text, also in a binary column,
 // as dbFetch() reads them.
+// In a utf8 column, text or a blob that isn't valid UTF-8 or holds a NUL byte
+// is NULL; numbers render as ASCII.
 void SqliteArrowColumn::append_bytes(const int column_type) {
   struct ArrowBufferView bytes;
   if (column_type == SQLITE_BLOB) {
@@ -221,6 +224,16 @@ void SqliteArrowColumn::append_bytes(const int column_type) {
     // and comes before sqlite3_column_bytes()
     bytes.data.data = value_text();
     bytes.size_bytes = sqlite3_column_bytes(stmt, j);
+  }
+
+  if (kind == AK_STRING &&
+      (column_type == SQLITE_TEXT || column_type == SQLITE_BLOB) &&
+      !rsqlite_is_utf8_string(
+        bytes.data.as_char,
+        static_cast<size_t>(bytes.size_bytes)
+      )) {
+    append_null();
+    return;
   }
 
   // The data of the chunk so far, which the 32-bit offsets address
@@ -316,6 +329,35 @@ const char* SqliteArrowColumn::value_text() const {
     stop_out_of_memory();
   }
   return reinterpret_cast<const char*>(text);
+}
+
+// The current value as SQLite reads it into a real, as for CAST(x AS REAL).
+// sqlite3_column_double() reads text and blobs from a copy
+// unless they are UTF-8 text with a terminating NUL:
+// UTF-16 text takes about half its bytes there, and isn't converted to UTF-8,
+// and a zeroblob() isn't expanded.
+// It gives 0 if that copy runs out of memory,
+// and only the error code of the connection tells,
+// as for check_out_of_memory() in the data-frame path.
+// Every step resets that code, but the first row of a chunk was stepped
+// by the previous fetch, and a call on the connection in between
+// may have left SQLITE_NOMEM there.
+// That code is cleared first: sqlite3_exec() with empty SQL resets it to
+// SQLITE_OK without allocating or touching the statement.
+double SqliteArrowColumn::value_real(const int column_type) const {
+  if (column_type != SQLITE_TEXT && column_type != SQLITE_BLOB) {
+    return sqlite3_column_double(stmt, j);
+  }
+
+  sqlite3* conn = sqlite3_db_handle(stmt);
+  if (sqlite3_errcode(conn) == SQLITE_NOMEM) {
+    sqlite3_exec(conn, "", NULL, NULL, NULL);
+  }
+  const double real = sqlite3_column_double(stmt, j);
+  if (sqlite3_errcode(conn) == SQLITE_NOMEM) {
+    stop_out_of_memory();
+  }
+  return real;
 }
 
 // Rebuilds the int64 array of the chunk so far as a double array,

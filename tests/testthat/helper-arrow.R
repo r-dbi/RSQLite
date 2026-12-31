@@ -44,6 +44,11 @@ arrow_formats <- function(chunk) {
   vapply(schema$children, function(child) child$format, character(1))
 }
 
+# The Arrow format of each child of a struct schema, by name
+schema_formats <- function(schema) {
+  vapply(schema$children, function(child) child$format, character(1))
+}
+
 # The values of a chunk as a data frame:
 # int64 columns as `int64`, double by default, the null type as logical,
 # utf8 as character, binary as blob, date32 as Date, time64 as hms

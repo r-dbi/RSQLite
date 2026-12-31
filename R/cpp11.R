@@ -72,6 +72,10 @@ result_keep_arrow_chunk <- function(res, chunk, execution) {
   invisible(.Call(`_RSQLite_result_keep_arrow_chunk`, res, chunk, execution))
 }
 
+result_create_arrow_stream <- function(res, n) {
+  .Call(`_RSQLite_result_create_arrow_stream`, res, n)
+}
+
 result_bind <- function(res, params) {
   invisible(.Call(`_RSQLite_result_bind`, res, params))
 }

@@ -132,6 +132,10 @@ void DbResult::fetch_arrow_chunk(const int64_t n_max) {
   });
 }
 
+const struct ArrowSchema* DbResult::arrow_chunk_schema() const {
+  return impl->arrow_chunk_schema();
+}
+
 void DbResult::take_arrow_chunk(
   struct ArrowArray* array,
   struct ArrowSchema* schema,
@@ -157,6 +161,10 @@ void DbResult::keep_arrow_chunk(
 
 int64_t DbResult::executions() const {
   return impl->executions();
+}
+
+void DbResult::claim_arrow_fetch() {
+  run_guarded(busy_, [&] { impl->claim_arrow_fetch(); });
 }
 
 void DbResult::fetch_into(SqliteRowSink& sink) {

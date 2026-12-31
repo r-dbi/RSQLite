@@ -137,7 +137,7 @@ struct StreamState {
   const int64_t execution;
   const int64_t n_max;
   // The column types that each fetch requests, unless `has_requested` is false
-  std::vector<ARROW_KIND> requested;
+  std::vector<ArrowColumnType> requested;
   bool has_requested;
   // Copied from the first chunk, see ensure_schema()
   nanoarrow::UniqueSchema schema;
@@ -152,7 +152,7 @@ struct StreamState {
   StreamState(
     const DbResultPtr& result_,
     int64_t n_max_,
-    const std::vector<ARROW_KIND>* requested_
+    const std::vector<ArrowColumnType>* requested_
   )
       : result(result_),
         execution(result_->executions()),
@@ -666,7 +666,7 @@ void init_arrow_stream(
   struct ArrowArrayStream* stream,
   const DbResultPtr& result,
   const int64_t n_max,
-  const std::vector<ARROW_KIND>* requested
+  const std::vector<ArrowColumnType>* requested
 ) {
   release_deferred_arrow_streams();
   result->prepare_arrow_stream(requested);

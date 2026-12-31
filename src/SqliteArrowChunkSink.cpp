@@ -6,8 +6,8 @@ SqliteArrowChunkSink::SqliteArrowChunkSink(
   const int64_t n_max_,
   const bool with_alt_types_,
   const int64_t max_bytes_,
-  std::vector<ARROW_KIND>& kinds_,
-  const std::vector<ARROW_KIND>* requested_
+  std::vector<ArrowColumnType>& kinds_,
+  const std::vector<ArrowColumnType>* requested_
 )
     : stmt(stmt_),
       n_max(n_max_),
@@ -32,7 +32,7 @@ void SqliteArrowChunkSink::begin(
       names[j],
       !kinds.empty()      ? kinds[j]
       : requested != NULL ? (*requested)[j]
-                          : AK_UNDECIDED,
+                          : ArrowColumnType(),
       with_alt_types
     );
   }
@@ -109,10 +109,10 @@ cpp11::sexp SqliteArrowChunkSink::finish(const bool failed) {
   // The first chunk of the execution fixes the types,
   // all of them or none if the allocation fails
   if (kinds.empty()) {
-    std::vector<ARROW_KIND> fixed;
+    std::vector<ArrowColumnType> fixed;
     fixed.reserve(columns.size());
     for (size_t j = 0; j < columns.size(); ++j) {
-      fixed.push_back(columns[j].get_kind());
+      fixed.push_back(columns[j].get_type());
     }
     kinds.swap(fixed);
   }

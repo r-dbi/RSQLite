@@ -286,14 +286,9 @@ test_that("an unsupported requested type fails before any row is read", {
   skip_if_not_installed("nanoarrow")
   types <- list(
     nanoarrow::na_half_float(),
-    nanoarrow::na_large_string(),
-    nanoarrow::na_large_binary(),
-    nanoarrow::na_date64(),
-    nanoarrow::na_time32("s"),
-    nanoarrow::na_time64("ns"),
-    nanoarrow::na_timestamp("us"),
-    nanoarrow::na_timestamp("us", "Europe/Vienna"),
-    nanoarrow::na_timestamp("ms", "UTC"),
+    nanoarrow::na_string_view(),
+    nanoarrow::na_decimal128(10, 2),
+    nanoarrow::na_interval_month_day_nano(),
     nanoarrow::na_dictionary(nanoarrow::na_string()),
     nanoarrow::na_list(nanoarrow::na_int8()),
     nanoarrow::na_struct(list(y = nanoarrow::na_int8())),

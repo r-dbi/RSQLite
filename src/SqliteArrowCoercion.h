@@ -13,9 +13,12 @@ enum COERCION_KIND {
   // such as text in an int64 column
   CK_CONVERTED,
   // An integer in a double or float column that its type doesn't hold
-  // exactly
+  // exactly, or a real with a fraction of a second that a time, timestamp
+  // or duration in seconds or milliseconds rounds to its unit
   CK_ROUNDED,
-  // A real with a fraction in an integer or bool column
+  // A real with a fraction in an integer or bool column,
+  // or text whose digits a time, timestamp or duration in seconds
+  // or milliseconds drops
   CK_TRUNCATED,
   // NULL: beyond the range of the type
   CK_OUT_OF_RANGE,

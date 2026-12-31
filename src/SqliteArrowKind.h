@@ -1,6 +1,8 @@
 #ifndef RSQLITE_SQLITEARROWKIND_H
 #define RSQLITE_SQLITEARROWKIND_H
 
+#include <string>
+
 // The Arrow type of a result column, see SqliteArrowColumn.h.
 // Apart from that header, so that SqliteResultImpl.h can keep the types
 // that the first chunk of an execution fixes, or that a fetch requests,
@@ -22,9 +24,43 @@ enum ARROW_KIND {
   AK_DOUBLE,
   AK_STRING,
   AK_BINARY,
+  AK_LARGE_STRING,
+  AK_LARGE_BINARY,
   AK_DATE32,
+  AK_DATE64,
+  // time32 in seconds or milliseconds, time64 in microseconds or nanoseconds
+  AK_TIME32,
   AK_TIME64,
-  AK_TIMESTAMP
+  AK_TIMESTAMP,
+  AK_DURATION
+};
+
+// The unit of a time, timestamp or duration, as Arrow's time units
+enum ARROW_UNIT { AU_SECOND, AU_MILLI, AU_MICRO, AU_NANO };
+
+// A kind with the unit and the time zone of its type.
+// Types without a unit keep AU_MICRO, those without a time zone an empty one,
+// so that equal types compare equal.
+struct ArrowColumnType {
+  ARROW_KIND kind;
+  ARROW_UNIT unit;
+  // Empty for a timestamp without a time zone, which holds wall-clock times
+  std::string timezone;
+
+  ArrowColumnType(
+    const ARROW_KIND kind_ = AK_UNDECIDED,
+    const ARROW_UNIT unit_ = AU_MICRO,
+    const std::string& timezone_ = std::string()
+  )
+      : kind(kind_), unit(unit_), timezone(timezone_) {}
+
+  bool operator==(const ArrowColumnType& other) const {
+    return kind == other.kind && unit == other.unit &&
+           timezone == other.timezone;
+  }
+  bool operator!=(const ArrowColumnType& other) const {
+    return !(*this == other);
+  }
 };
 
 #endif  // RSQLITE_SQLITEARROWKIND_H

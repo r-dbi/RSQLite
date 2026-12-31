@@ -20,7 +20,7 @@ void init_arrow_stream(
   struct ArrowArrayStream* stream,
   const DbResultPtr& result,
   int64_t n_max,
-  const std::vector<ARROW_KIND>* requested
+  const std::vector<ArrowColumnType>* requested
 );
 
 // Drops the shares of results that Arrow streams dropped on a thread

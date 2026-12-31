@@ -316,7 +316,7 @@ cpp11::list SqliteResultImpl::fetch(const int n_max, FetchWarnings& warnings) {
 // and the result isn't complete.
 void SqliteResultImpl::fetch_arrow_chunk(
   const int64_t n_max,
-  const std::vector<ARROW_KIND>* requested
+  const std::vector<ArrowColumnType>* requested
 ) {
   check_ready();
   // The failure of the execution comes first, before any check of the request:
@@ -427,7 +427,7 @@ ArrowFetchNeedsMainThread::ArrowFetchNeedsMainThread()
       ) {}
 
 void SqliteResultImpl::claim_arrow_fetch(
-  const std::vector<ARROW_KIND>* requested
+  const std::vector<ArrowColumnType>* requested
 ) {
   check_ready();
   check_arrow_request(requested);
@@ -445,7 +445,7 @@ void SqliteResultImpl::claim_arrow_fetch(
 // Fails before the fetch claims the result:
 // a refused request leaves the result as it was.
 void SqliteResultImpl::check_arrow_request(
-  const std::vector<ARROW_KIND>* requested
+  const std::vector<ArrowColumnType>* requested
 ) const {
   if (requested == NULL) {
     return;

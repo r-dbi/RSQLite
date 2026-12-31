@@ -73,7 +73,11 @@
 // whatever the values and the declared types.
 // Besides the types that a first chunk decides,
 // a fetch can request the integer types int8 to int64 and uint8 to uint64,
-// bool, and float; other types fail before any row is read,
+// bool, float, large_utf8, large_binary, date64,
+// time32 in seconds or milliseconds, time64 in microseconds or nanoseconds,
+// and timestamp and duration in any of these units,
+// a timestamp with any time zone or none;
+// other types fail before any row is read,
 // see requested_arrow_kinds() in result.cpp:
 // - an integer column takes integers as they are,
 //   reals truncated toward zero as in an int64 column,
@@ -88,7 +92,23 @@
 // - float takes the nearest float, as double takes the nearest double:
 //   integers beyond 2^24 in magnitude that the float doesn't hold exactly
 //   are counted as rounded, reals aren't, also those that become 0;
-//   a real beyond the range of float is NULL, an infinity stays one.
+//   a real beyond the range of float is NULL, an infinity stays one;
+// - large_utf8 and large_binary take the values of utf8 and binary,
+//   without their byte limit, see below;
+// - date64 takes the days of date32 in milliseconds,
+//   and is NULL only beyond the range of int64 milliseconds;
+// - time32, time64 and a timestamp in other units, a timestamp with another
+//   time zone or none, and duration take the seconds that dbFetch() reads
+//   from a TIME or a DATETIME column in their unit, see append_time():
+//   the time zone is only the metadata of a timestamp,
+//   whose value is the time since 1970-01-01 00:00:00 UTC also without one,
+//   so that text such as '2020-01-01 12:00:00' is read as UTC,
+//   and text with an offset is shifted to UTC, as SQLite's `datetime()` does;
+//   a duration is the hms duration of dbFetch(), not limited to a day.
+//   Seconds and milliseconds round the fraction of a real to their unit
+//   and drop the digits of text beyond it, and count these values;
+//   nanoseconds keep nine digits of text, and the nearest nanosecond
+//   to the value that a real holds.
 //
 // The column counts the values that these rules change or make NULL,
 // by kind, see SqliteArrowCoercion.h,
@@ -100,6 +120,8 @@
 //   also those of an int64 column that a real widens,
 //   and in a float column that the float doesn't hold exactly;
 // - reals with a fraction in an integer or bool column, truncated;
+// - reals and text with a fraction that a time, timestamp or duration
+//   in seconds or milliseconds rounds or drops, rounded or truncated;
 // - every NULL that the rules give for a value that isn't NULL.
 // Integers that a double holds, reals without a fraction in an int64 column,
 // and numbers that a date or time column reads as days or seconds
@@ -120,6 +142,12 @@
 // Text or a blob whose bytes alone exceed the limit always fails,
 // valid UTF-8 or not, in a utf8 or binary column, an undecided one,
 // or one of the null type, so that it never becomes NULL silently.
+// The 64-bit offsets of large_utf8 and large_binary address any chunk,
+// so these columns have no byte limit: the number of rows that the fetch
+// asks for bounds the memory of their chunk, as it bounds that of a
+// data-frame fetch, and SQLite's limit on the length of a value
+// bounds each value.
+// A chunk that the memory can't hold fails with an error.
 //
 // A value that SQLite can't convert for lack of memory fails the chunk at once,
 // also on the last row of a chunk, whose error the next step would only keep.
@@ -133,6 +161,10 @@ class SqliteArrowColumn {
   std::string name;
 
   ARROW_KIND kind;
+  // The unit of a time, timestamp or duration, and the time zone
+  // of a timestamp, empty without one, see ArrowColumnType
+  ARROW_UNIT unit;
+  std::string timezone;
   // Set when an earlier chunk of the execution fixed the kind
   bool fixed;
   // The array of the chunk, started once the kind is decided
@@ -161,18 +193,18 @@ class SqliteArrowColumn {
   int64_t value_size;
 
 public:
-  // `fixed_kind` is the kind that an earlier chunk of the execution decided,
-  // AK_UNDECIDED in its first chunk.
+  // `fixed_type` is the type that an earlier chunk of the execution decided,
+  // or that the fetch requests, of the kind AK_UNDECIDED otherwise.
   // With `with_alt_types`, the declared type decides a date or time column.
   SqliteArrowColumn(
     sqlite3_stmt* stmt_,
     int j_,
     const std::string& name_,
-    ARROW_KIND fixed_kind,
+    const ArrowColumnType& fixed_type,
     bool with_alt_types
   );
 
-  ARROW_KIND get_kind() const;
+  ArrowColumnType get_type() const;
 
   // Whether the data of a utf8 or binary column of the chunk can take
   // the bytes of the current value within `max_bytes`;
@@ -193,9 +225,9 @@ public:
 
 private:
   ARROW_KIND kind_from_decltype() const;
-  ARROW_KIND temporal_kind_from_decltype() const;
+  ArrowColumnType temporal_type_from_decltype() const;
 
-  void start(ARROW_KIND kind_);
+  void start(const ArrowColumnType& type_);
   void append_value(int column_type);
   void append_int64(int column_type);
   void read_bytes(int column_type, ARROW_KIND bytes_kind);
@@ -210,7 +242,7 @@ private:
   const char* value_text() const;
   double value_real(int column_type) const;
   void promote_to_double();
-  const char* type_name() const;
+  std::string type_name() const;
   [[noreturn]] void stop_out_of_memory() const;
 };
 

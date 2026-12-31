@@ -8,12 +8,17 @@
 
 class SqliteResult : public DbResult {
 protected:
-  SqliteResult(const DbConnectionPtr& pConn, const std::string& sql);
+  SqliteResult(
+    const DbConnectionPtr& pConn,
+    const std::string& sql,
+    bool is_statement
+  );
 
 public:
   static DbResult* create_and_send_query(
     const DbConnectionPtr& con,
-    const std::string& sql
+    const std::string& sql,
+    bool is_statement
   );
 
 public:

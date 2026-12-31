@@ -121,6 +121,7 @@ Collate:
     'dbSendPreparedQuery.R'
     'dbSendPreparedQuery_SQLiteConnection_character_data.frame.R'
     'dbSendQuery_SQLiteConnection_character.R'
+    'dbSendStatement_SQLiteConnection_character.R'
     'dbUnloadDriver_SQLiteDriver.R'
     'dbUnquoteIdentifier_SQLiteConnection_SQL.R'
     'dbWriteTable_SQLiteConnection_character_character.R'

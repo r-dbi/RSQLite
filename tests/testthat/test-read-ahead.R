@@ -162,9 +162,9 @@ test_that("an error kept for the next fetch keeps SQLite's message", {
 
   # Statements that fail later overwrite the message of the connection.
   # `dbSendQuery()` would close `res`, so they are sent internally.
-  expect_error(result_create(con@ptr, "SELECT x FROM nothere"), "no such table")
+  expect_error(result_create(con@ptr, "SELECT x FROM nothere", FALSE), "no such table")
   expect_error(
-    result_create(con@ptr, "SELECT abs(-9223372036854775807 - 1)"),
+    result_create(con@ptr, "SELECT abs(-9223372036854775807 - 1)", FALSE),
     "integer overflow"
   )
 

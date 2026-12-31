@@ -13,7 +13,8 @@
 
 SqliteResultImpl::SqliteResultImpl(
   const DbConnectionPtr& conn_,
-  const std::string& sql
+  const std::string& sql,
+  bool is_statement
 )
     : conn(conn_->conn()),
       stmt(prepare(conn, sql)),
@@ -21,6 +22,11 @@ SqliteResultImpl::SqliteResultImpl(
       complete_(false),
       ready_(false),
       bind_started_(false),
+      run_to_end_(
+        is_statement && !sqlite3_stmt_readonly(stmt) &&
+        sqlite3_stmt_isexplain(stmt) == 0
+      ),
+      rows_dropped_(false),
       nrows_(0),
       total_changes_start_(sqlite3_total_changes64(conn)),
       group_(0),
@@ -171,6 +177,7 @@ void SqliteResultImpl::bind(const cpp11::list& params) {
 
   // A new execution starts: the error kept from the previous one is dropped
   error_kept_ = false;
+  rows_dropped_ = false;
   kept_error_.clear();
   kept_error_code_ = SQLITE_OK;
 
@@ -373,6 +380,15 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
       "or `dbGetRowsAffected()`?"
     );
   }
+  if (rows_dropped_) {
+    // Once per bind
+    rows_dropped_ = false;
+    cpp11::warning(
+      "%s",
+      "The rows of a statement sent with `dbSendStatement()` were discarded. "
+      "Use `dbSendQuery()` or `dbGetQuery()` to fetch them."
+    );
+  }
 
   // Rows count as fetched once they are returned,
   // also in the condition of an SQLite error that ends the fetch:
@@ -470,10 +486,33 @@ cpp11::list SqliteResultImpl::fetch_rows(const int n_max, int& n) {
 // a SqliteError, reaches R at the entry point:
 // stepping again would silently restart a statement that failed.
 // Resetting the statement ends it, also for the first step in dbBind().
+// A statement that writes and returns rows, such as INSERT ... RETURNING,
+// stops on its first row; if it was sent with dbSendStatement(),
+// no fetch reads its rows, so the first step runs it to the end instead,
+// dropping the rows:
+// every parameter set runs, an error of any of them is raised,
+// and SQLite counts the changes, which it does when the statement finishes.
+// A PRAGMA that writes and returns a row also drops it,
+// and dbFetch() warns about the rows dropped.
+// A statement that only reads changes nothing, nor does EXPLAIN,
+// and its rows are left to dbFetch() as before.
+// An interrupt, checked every 1000 steps, ends the execution like an error:
+// cpp11 turns it into a C++ exception that unwinds through the catch below.
 void SqliteResultImpl::step() {
   try {
-    while (step_run())
-      ;
+    for (unsigned int n = 1;; ++n) {
+      // TRUE: the next parameter set is bound
+      if (!step_run()) {
+        // On a row, or past the last parameter set
+        if (complete_ || !run_to_end_) {
+          break;
+        }
+        rows_dropped_ = true;
+      }
+      if (n % 1000 == 0) {
+        cpp11::check_user_interrupt();
+      }
+    }
   } catch (...) {
     complete_ = true;
     sqlite3_reset(stmt);
@@ -491,10 +530,15 @@ void SqliteResultImpl::step() {
 // A statement that writes raises the error at once:
 // this step may commit the write or run the next parameter set,
 // and a kept error that no fetch raises would lose the failure.
+// An interrupt, checked every 1000 parameter sets that return no row,
+// isn't kept: it ends the fetch, which completes the result.
 void SqliteResultImpl::read_ahead() {
   try {
-    while (step_run())
-      ;
+    for (unsigned int n = 1; step_run(); ++n) {
+      if (n % 1000 == 0) {
+        cpp11::check_user_interrupt();
+      }
+    }
   } catch (const SqliteError& e) {
     if (!sqlite3_stmt_readonly(stmt)) {
       throw;

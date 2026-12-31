@@ -48,8 +48,8 @@ sqlite_http_stats <- function() {
   .Call(`_RSQLite_sqlite_http_stats`)
 }
 
-result_create <- function(con, sql) {
-  .Call(`_RSQLite_result_create`, con, sql)
+result_create <- function(con, sql, is_statement) {
+  .Call(`_RSQLite_result_create`, con, sql, is_statement)
 }
 
 result_release <- function(res) {

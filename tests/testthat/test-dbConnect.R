@@ -265,7 +265,7 @@ test_that("internal connection functions refuse a pointer that isn't a connectio
         import_file = msg(ns$connection_import_file(ptr, "t", path, ",", "\n", 0L)),
         busy_handler = msg(ns$set_busy_handler(ptr, 10L)),
         extension_load = msg(ns$extension_load(ptr, "none", "none")),
-        result_create = msg(ns$result_create(ptr, "SELECT 1"))
+        result_create = msg(ns$result_create(ptr, "SELECT 1", FALSE))
       )
     }
 

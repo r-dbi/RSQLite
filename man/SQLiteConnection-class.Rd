@@ -10,6 +10,7 @@
 %   R/dbQuoteIdentifier_SQLiteConnection_character.R,
 %   R/dbRemoveTable_SQLiteConnection_character.R,
 %   R/dbSendQuery_SQLiteConnection_character.R,
+%   R/dbSendStatement_SQLiteConnection_character.R,
 %   R/dbUnquoteIdentifier_SQLiteConnection_SQL.R, R/show_SQLiteConnection.R,
 %   R/sqlData_SQLiteConnection.R
 \docType{class}
@@ -42,6 +43,8 @@
 \alias{dbRemoveTable,SQLiteConnection,character-method}
 \alias{dbSendQuery_SQLiteConnection_character}
 \alias{dbSendQuery,SQLiteConnection,character-method}
+\alias{dbSendStatement_SQLiteConnection_character}
+\alias{dbSendStatement,SQLiteConnection,character-method}
 \alias{dbUnquoteIdentifier_SQLiteConnection_SQL}
 \alias{dbUnquoteIdentifier,SQLiteConnection,SQL-method}
 \alias{show_SQLiteConnection}
@@ -78,6 +81,8 @@
 
 \S4method{dbSendQuery}{SQLiteConnection,character}(conn, statement, params = NULL, ...)
 
+\S4method{dbSendStatement}{SQLiteConnection,character}(conn, statement, params = NULL, ...)
+
 \S4method{dbUnquoteIdentifier}{SQLiteConnection,SQL}(conn, x, ...)
 
 \S4method{show}{SQLiteConnection}(object)
@@ -100,7 +105,7 @@
 \code{dbListTables()} returns a character vector.
 \code{dbQuoteIdentifier()} returns an \link[DBI:SQL]{SQL} object.
 \code{dbRemoveTable()} returns \code{TRUE}, invisibly.
-\code{dbSendQuery()} returns an object of class \link[=SQLiteResult-class]{SQLiteResult}.
+\code{dbSendQuery()} and \code{dbSendStatement()} return an object of class \link[=SQLiteResult-class]{SQLiteResult}.
 \code{dbUnquoteIdentifier()} returns a list of \link[DBI:Id]{Id} objects.
 \code{show()} is called for its side effect of printing and returns \code{NULL}.
 \code{sqlData()} returns a data frame with character columns quoted as SQL strings.

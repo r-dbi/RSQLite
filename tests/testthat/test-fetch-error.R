@@ -109,8 +109,10 @@ test_that("a fetch doesn't run a write again after its dbBind() failed", {
   expect_error(dbBind(res, list(1)), "database is locked")
   dbExecute(con, "COMMIT")
 
-  expect_true(dbHasCompleted(res))
-  expect_equal(nrow(dbFetch(res)), 0L)
+  # The result is left unbound
+  expect_false(dbHasCompleted(res))
+  expect_equal(dbGetRowsAffected(res), 0L)
+  expect_error(dbFetch(res), "needs to be bound")
   expect_equal(dbGetQuery(con, "SELECT count(*) AS n FROM t")$n, 0L)
 })
 

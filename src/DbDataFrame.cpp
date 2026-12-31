@@ -76,6 +76,26 @@ cpp11::list DbDataFrame::get_data(std::vector<DATA_TYPE>& types_, bool warn) {
     it++;
   }
 
+  return make_data_frame(out);
+}
+
+cpp11::list DbDataFrame::peek_data(
+  std::vector<DATA_TYPE>& types_,
+  bool has_row
+) {
+  types_.clear();
+  cpp11::writable::list out(data.size());
+  auto it = data.begin();
+  for (int j = 0; j < data.size(); j++, it++) {
+    const DATA_TYPE dt = has_row ? it->peek_type() : it->get_type();
+    types_.push_back(dt);
+    out[j] = DbColumnStorage::allocate(0, dt);
+  }
+
+  return make_data_frame(out);
+}
+
+cpp11::list DbDataFrame::make_data_frame(cpp11::writable::list out) const {
   out.attr("names") = cpp11::as_sexp(names);
   out.attr("class") = "data.frame";
   out.attr("row.names") = cpp11::integers({ NA_INTEGER, -i });

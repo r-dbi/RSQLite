@@ -106,7 +106,7 @@ test_that("a fetch that R cannot allocate for completes the result", {
   expect_named(out, c("id", "b"))
 })
 
-test_that("a fetch after out of memory does not blame an empty blob", {
+test_that("a fetch of zero rows reads no value, so it doesn't run out of memory", {
   skip_on_cran()
 
   for (check_utf8 in c(FALSE, TRUE)) {
@@ -124,36 +124,33 @@ test_that("a fetch after out of memory does not blame an empty blob", {
       on.exit(dbClearResult(res), add = TRUE, after = FALSE)
       expect_identical(dbFetch(res, n = 1)$b, "a")
 
-      # A fetch of zero rows looks at the next row without reading it,
-      # so running out of memory there leaves the result going on
+      # A fetch of zero rows and the column info look at the types of the next
+      # row without converting its values, which needs no memory for them
       local({
         local_sqlite_heap_limit(16e6)
-        expect_error(
-          suppressWarnings(dbFetch(res, n = 0)),
-          "Cannot read column 2: out of memory",
-          fixed = TRUE,
-          info = paste("check_utf8 =", check_utf8)
+        out <- expect_no_warning(dbFetch(res, n = 0))
+        expect_identical(nrow(out), 0L)
+        expect_named(out, c("b", "s"))
+        expect_identical(
+          expect_no_warning(dbColumnInfo(res))$type,
+          c("character", "character")
         )
       })
       expect_false(dbHasCompleted(res))
 
-      # The same row is read again, with SQLITE_NOMEM still on the connection.
-      # The step past it fails, and the next fetch raises that error.
-      out <- suppressWarnings(dbFetch(res, n = 1))
+      # The next fetch reads the row, the empty blob as an empty string
+      expect_warning(
+        out <- dbFetch(res, n = 1),
+        "coercing other values of type blob",
+        fixed = TRUE
+      )
       expect_identical(out$b, "", info = paste("check_utf8 =", check_utf8))
       expect_identical(
         nchar(out$s),
         4000000L,
         info = paste("check_utf8 =", check_utf8)
       )
-      err <- expect_error(suppressWarnings(dbFetch(res, n = 1)))
-      expect_identical(
-        conditionMessage(err),
-        "out of memory",
-        info = paste("check_utf8 =", check_utf8)
-      )
       expect_true(dbHasCompleted(res))
-      expect_identical(nrow(dbFetch(res, n = 1)), 0L)
       expect_identical(dbGetRowCount(res), 2L)
     })
   }

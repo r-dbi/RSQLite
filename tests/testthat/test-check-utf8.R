@@ -219,7 +219,7 @@ test_that("check_utf8 = TRUE is not affected by a peek between chunks", {
 
   expect_identical(dbFetch(res, 1)$x, "a")
 
-  # The peeks read the next row but do not return it, so they do not warn
+  # The peeks read no value of the next row, so they do not warn
   out <- utf8_with_warnings(dbColumnInfo(res))
   expect_identical(utf8_warnings(out), character())
   out <- utf8_with_warnings(dbFetch(res, 0))

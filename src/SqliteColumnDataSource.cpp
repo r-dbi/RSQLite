@@ -206,8 +206,8 @@ void SqliteColumnDataSource::check_out_of_memory(const void* data) const {
   // sqlite3_column_text() and sqlite3_column_blob() return NULL
   // for a NULL value, for an empty blob, and when SQLite runs out of memory.
   // Only the last sets SQLITE_NOMEM, as the SQLite documentation describes.
-  // The code may also be left over from an out-of-memory error
-  // on an earlier read of the same row,
+  // The code may also be left over from an earlier out-of-memory error
+  // on the connection,
   // so callers rule out an empty blob first, and a NULL value is checked here.
   if (data != NULL || get_column_type() == SQLITE_NULL) {
     return;
@@ -220,8 +220,7 @@ void SqliteColumnDataSource::check_out_of_memory(const void* data) const {
 
 SEXP SqliteColumnDataSource::fetch_checked_string(const int field_type) const {
   // A blob is read as bytes: sqlite3_column_text() would transcode it
-  // in a UTF-16 database, and turn it into text for the next read
-  // of the same row after a peek with dbFetch(n = 0) or dbColumnInfo().
+  // in a UTF-16 database.
   const void* data;
   if (field_type == SQLITE_BLOB) {
     data = sqlite3_column_blob(get_stmt(), get_j());

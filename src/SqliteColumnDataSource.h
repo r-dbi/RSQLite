@@ -61,17 +61,21 @@ public:
   static bool parse_time(const char* text, ParsedTime& tm);
   static bool parse_datetime_local(const char* text, ParsedTime& dttm);
 
-private:
-  SEXP fetch_checked_string(const int field_type) const;
-  const char* fetch_text() const;
-  void check_out_of_memory(const void* data) const;
-
+  // The type of a column declared as `decl_type`, NULL for an expression,
+  // which get_data_type() takes over the values with `with_alt_types`
+  // for DT_DATE, DT_TIME and DT_DATETIME:
+  // DATE, TIME, and DATETIME or TIMESTAMP, in any case.
+  // Otherwise the type of the declared affinity, DT_BOOL for an expression.
   static DATA_TYPE datatype_from_decltype(
     const char* decl_type,
     bool with_alt_types
   );
 
 private:
+  SEXP fetch_checked_string(const int field_type) const;
+  const char* fetch_text() const;
+  void check_out_of_memory(const void* data) const;
+
   sqlite3_stmt* get_stmt() const;
 
   int get_column_type() const;

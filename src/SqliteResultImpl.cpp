@@ -215,7 +215,7 @@ void SqliteResultImpl::fetch_arrow_chunk(
 ) {
   check_ready();
   claim_fetch_kind(FK_ARROW);
-  SqliteArrowChunkSink sink(stmt, n_max, arrow_kinds_);
+  SqliteArrowChunkSink sink(stmt, n_max, with_alt_types_, arrow_kinds_);
   read_into(sink);
   sink.move_to(array, schema);
 }

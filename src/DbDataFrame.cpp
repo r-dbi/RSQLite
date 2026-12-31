@@ -49,7 +49,7 @@ cpp11::list DbDataFrame::get_data() {
   return get_data(types_);
 }
 
-cpp11::list DbDataFrame::get_data(std::vector<DATA_TYPE>& types_) {
+cpp11::list DbDataFrame::get_data(std::vector<DATA_TYPE>& types_, bool warn) {
   // Trim back to what we actually used
   finalize_cols();
 
@@ -61,16 +61,18 @@ cpp11::list DbDataFrame::get_data(std::vector<DATA_TYPE>& types_) {
     boost::mem_fn(&DbColumn::get_type)
   );
 
-  boost::for_each(
-    data,
-    names,
-    boost::bind(&DbColumn::warn_type_conflicts, _1, _2)
-  );
-  boost::for_each(
-    data,
-    names,
-    boost::bind(&DbColumn::warn_invalid_strings, _1, _2)
-  );
+  if (warn) {
+    boost::for_each(
+      data,
+      names,
+      boost::bind(&DbColumn::warn_type_conflicts, _1, _2)
+    );
+    boost::for_each(
+      data,
+      names,
+      boost::bind(&DbColumn::warn_invalid_strings, _1, _2)
+    );
+  }
 
   cpp11::writable::list out(data.size());
   auto it = data.begin();

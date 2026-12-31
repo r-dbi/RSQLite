@@ -29,7 +29,9 @@ public:
   bool advance();
 
   cpp11::list get_data();
-  cpp11::list get_data(std::vector<DATA_TYPE>& types);
+  // `warn = false` leaves out the warnings about the values,
+  // for the rows of a fetch that fails
+  cpp11::list get_data(std::vector<DATA_TYPE>& types, bool warn = true);
   size_t get_ncols() const;
 
 private:

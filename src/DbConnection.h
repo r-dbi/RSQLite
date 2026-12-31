@@ -50,8 +50,21 @@ public:
   // Copies a database
   void copy_to(const DbConnectionPtr& pDest);
 
-  // Disconnects from a database
+  // Disconnects from a database, releasing an R busy handler at once,
+  // and closes it once no Arrow stream reads from it, see add_stream()
   void disconnect();
+
+  // An Arrow stream that reads from the connection keeps its handle open
+  // after disconnect(), until the stream drops its result,
+  // see SqliteArrowStream.cpp
+  void add_stream();
+  void remove_stream();
+
+  // Results that R no longer holds, after dbClearResult()
+  // or R's garbage collector, while an Arrow stream still holds them:
+  // they don't count as in use for dbDisconnect()
+  void add_dropped_result(int n);
+  long n_dropped_results() const;
 
   bool with_alt_types() const;
   bool check_utf8() const;
@@ -61,11 +74,17 @@ public:
   bool in_transaction() const;
 
 private:
+  // NULL once disconnected
   sqlite3* pConn_;
+  // The handle that disconnect() leaves open for the Arrow streams
+  sqlite3* pDeferred_;
+  int n_streams_;
+  long n_dropped_results_;
   const bool with_alt_types_;
   const bool check_utf8_;
   SEXP busy_callback_;
   void release_callback_data();
+  void close_handle(sqlite3* conn);
   static int busy_callback_helper(void* data, int num);
 };
 

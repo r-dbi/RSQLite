@@ -276,23 +276,15 @@ SEXP SqliteColumnDataSource::fetch_blob() const {
 }
 
 double SqliteColumnDataSource::fetch_date() const {
-  namespace bg = boost::gregorian;
-
   int dt = get_column_type();
 
   if (dt == SQLITE_TEXT) {
-    const char* dtstr = fetch_text();
-    double dateval;
-
-    try {
-      bg::date dt(bg::from_simple_string(dtstr));
-      bg::date_duration delta = dt - bg::date(1970, 1, 1);
-      dateval = static_cast<double>(delta.days());
-    } catch (...) {
+    int64_t days;
+    if (!parse_date(fetch_text(), days)) {
       cpp11::warning(std::string("Unknown string format, NA is returned."));
-      dateval = NA_REAL;
+      return NA_REAL;
     }
-    return dateval;
+    return static_cast<double>(days);
   } else if (dt == SQLITE_BLOB) {
     cpp11::warning(std::string("Cannot convert blob, NA is returned."));
     return NA_REAL;
@@ -302,29 +294,16 @@ double SqliteColumnDataSource::fetch_date() const {
 }
 
 double SqliteColumnDataSource::fetch_datetime_local() const {
-  namespace bp = boost::posix_time;
-  namespace bg = boost::gregorian;
-  namespace bd = boost::date_time;
-
   int dt = get_column_type();
 
   if (dt == SQLITE_TEXT) {
-    const char* dtstr = fetch_text();
-    double dateval;
-    try {
-      bool has_offset;
-      int offset_secs;
-      const std::string text = split_utc_offset(dtstr, has_offset, offset_secs);
-      bp::ptime dttm(bd::parse_delimited_time<bp::ptime>(text, ' '));
-      bp::time_duration delta =
-        dttm - bp::ptime(bg::date(1970, 1, 1), bp::seconds(0));
-      // A time east of UTC is ahead of it, as in SQLite's `datetime()`.
-      dateval = delta.total_microseconds() * 1e-6 - offset_secs;
-    } catch (...) {
+    ParsedTime dttm;
+    if (!parse_datetime_local(fetch_text(), dttm)) {
       cpp11::warning(std::string("Unknown string format, NA is returned."));
-      dateval = NA_REAL;
+      return NA_REAL;
     }
-    return dateval;
+    // A time east of UTC is ahead of it, as in SQLite's `datetime()`.
+    return dttm.micros * 1e-6 - dttm.offset_secs;
   } else if (dt == SQLITE_BLOB) {
     cpp11::warning(std::string("Cannot convert blob, NA is returned."));
     return NA_REAL;
@@ -339,45 +318,79 @@ double SqliteColumnDataSource::fetch_datetime() const {
 }
 
 double SqliteColumnDataSource::fetch_time() const {
-  namespace bp = boost::posix_time;
-
   int dt = get_column_type();
 
   if (dt == SQLITE_TEXT) {
-    const char* tmstr = fetch_text();
-    double dateval;
-    try {
-      bool has_offset;
-      int offset_secs;
-      const std::string text = split_utc_offset(tmstr, has_offset, offset_secs);
-      if (has_offset) {
-        check_time_of_day(text);
-      }
-      bp::time_duration secs(bp::duration_from_string(text));
-      dateval = secs.total_microseconds() * 1e-6;
-      if (has_offset) {
-        // As in SQLite's `time()`,
-        // a time with an offset is a time of day in UTC,
-        // and hour 24 is allowed only for 24:00:00.
-        if (dateval > 86400.0) {
-          throw std::invalid_argument("Invalid time of day");
-        }
-        dateval = std::fmod(dateval - offset_secs, 86400.0);
-        if (dateval < 0) {
-          dateval += 86400.0;
-        }
-      }
-    } catch (...) {
+    ParsedTime tm;
+    if (!parse_time(fetch_text(), tm)) {
       cpp11::warning(std::string("Unknown string format, NA is returned."));
-      dateval = NA_REAL;
+      return NA_REAL;
     }
-    return dateval;
+    double secs = tm.micros * 1e-6;
+    if (tm.has_offset) {
+      // As in SQLite's `time()`, a time with an offset is a time of day in UTC.
+      secs = std::fmod(secs - tm.offset_secs, 86400.0);
+      if (secs < 0) {
+        secs += 86400.0;
+      }
+    }
+    return secs;
   } else if (dt == SQLITE_BLOB) {
     cpp11::warning(std::string("Cannot convert blob, NA is returned."));
     return NA_REAL;
   } else {
     return sqlite3_column_double(get_stmt(), get_j());
   }
+}
+
+bool SqliteColumnDataSource::parse_date(const char* text, int64_t& days) {
+  namespace bg = boost::gregorian;
+
+  try {
+    bg::date parsed(bg::from_simple_string(text));
+    days = (parsed - bg::date(1970, 1, 1)).days();
+  } catch (...) {
+    return false;
+  }
+  return true;
+}
+
+bool SqliteColumnDataSource::parse_datetime_local(
+  const char* text,
+  ParsedTime& dttm
+) {
+  namespace bp = boost::posix_time;
+  namespace bg = boost::gregorian;
+  namespace bd = boost::date_time;
+
+  try {
+    const std::string value =
+      split_utc_offset(text, dttm.has_offset, dttm.offset_secs);
+    bp::ptime parsed(bd::parse_delimited_time<bp::ptime>(value, ' '));
+    dttm.micros = (parsed - bp::ptime(bg::date(1970, 1, 1), bp::seconds(0)))
+                    .total_microseconds();
+  } catch (...) {
+    return false;
+  }
+  return true;
+}
+
+bool SqliteColumnDataSource::parse_time(const char* text, ParsedTime& tm) {
+  namespace bp = boost::posix_time;
+
+  try {
+    const std::string value =
+      split_utc_offset(text, tm.has_offset, tm.offset_secs);
+    if (tm.has_offset) {
+      check_time_of_day(value);
+    }
+    tm.micros = bp::duration_from_string(value).total_microseconds();
+  } catch (...) {
+    return false;
+  }
+  // As in SQLite's `time()`, hour 24 is allowed only for 24:00:00
+  // in a time with an offset.
+  return !tm.has_offset || tm.micros <= INT64_C(86400000000);
 }
 
 DATA_TYPE SqliteColumnDataSource::datatype_from_decltype(

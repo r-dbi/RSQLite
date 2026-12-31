@@ -59,22 +59,6 @@ test_that("64-bit integers keep every digit", {
   expect_equal(values$x[[2]], -2^63)
 })
 
-test_that("each chunk types its columns on its own", {
-  skip_if_not_installed("nanoarrow")
-  con <- local_arrow_con()
-  dbExecute(con, "CREATE TABLE t (id INTEGER, x)")
-  dbExecute(con, "INSERT INTO t VALUES (1, NULL), (2, NULL), (3, 3), (4, NULL)")
-  res <- local_arrow_result(con, "SELECT x FROM t ORDER BY id")
-
-  first <- fetch_arrow_chunk(res, 2)
-  expect_equal(arrow_formats(first), c(x = "n"))
-  expect_equal(arrow_values(first)$x, c(NA, NA))
-
-  rest <- fetch_arrow_chunk(res, 2)
-  expect_equal(arrow_formats(rest), c(x = "l"))
-  expect_equal(arrow_values(rest)$x, c(3, NA))
-})
-
 test_that("chunks of 1, k and all rows end where dbFetch() ends", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
@@ -116,8 +100,9 @@ test_that("an empty result gives a chunk of no rows", {
   con <- local_arrow_con()
   dbExecute(con, "CREATE TABLE t (i INTEGER, x)")
 
+  # Typed by the declared affinity, see test-arrow-column-types.R
   chunks <- expect_same_chunks(con, "SELECT * FROM t", c(1, -1))
-  expect_equal(arrow_formats(chunks[[1]]), c(i = "n", x = "n"))
+  expect_equal(arrow_formats(chunks[[1]]), c(i = "l", x = "n"))
   expect_equal(chunks[[1]]$length, 0L)
 
   # A statement without columns gives a struct without children
@@ -230,14 +215,14 @@ test_that("a handler can't use a result while its Arrow chunk is fetched", {
   dbExecute(con, "COMMIT")
 })
 
-test_that("real, text and blob values fail the chunk and complete the result", {
+test_that("text and blob values fail the chunk and complete the result", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()
   dbExecute(con, "CREATE TABLE t (id INTEGER, x)")
-  dbExecute(con, "INSERT INTO t VALUES (1, 1), (2, NULL), (3, 'three')")
+  dbExecute(con, "INSERT INTO t VALUES (1, 1.5), (2, NULL), (3, 'three')")
 
-  values <- c("SELECT 1.5 AS x", "SELECT 'a' AS x", "SELECT x'00' AS x")
-  types <- c("real", "text", "blob")
+  values <- c("SELECT 'a' AS x", "SELECT x'00' AS x")
+  types <- c("text", "blob")
   for (i in seq_along(values)) {
     res <- local_arrow_result(con, values[[i]])
     expect_error(
@@ -251,7 +236,7 @@ test_that("real, text and blob values fail the chunk and complete the result", {
     dbClearResult(res)
   }
 
-  # Also after integers and NULL, in a later chunk
+  # Also after reals and NULL, in a later chunk
   res <- local_arrow_result(con, "SELECT id, x FROM t ORDER BY id")
   expect_equal(fetch_arrow_chunk(res, 1)$length, 1L)
   expect_error(

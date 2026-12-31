@@ -5,6 +5,7 @@
 #include "SqliteDataFrame.h"
 #include "DbColumnStorage.h"
 #include "DbConnection.h"
+#include "DbResult.h"
 #include "SqliteError.h"
 #include "SqliteParamSource.h"
 #include <cstdint>
@@ -45,7 +46,10 @@ SqliteResultImpl::SqliteResultImpl(
       kept_error_code_(SQLITE_OK),
       fetch_kind_(FK_NONE),
       executions_(0),
-      arrow_max_bytes_(INT32_MAX) {
+      arrow_max_bytes_(INT32_MAX),
+      arrow_failure_(AF_NONE),
+      arrow_error_code_(SQLITE_OK),
+      interrupt_after_rows_(0) {
   try {
     if (cache.nparams_ == 0) {
       after_bind(true);
@@ -132,9 +136,11 @@ void SqliteResultImpl::init(bool params_have_rows) {
 void SqliteResultImpl::close() {}
 
 // The rows of a kept Arrow chunk count once it is handed out,
-// see fetch_arrow_chunk()
+// see fetch_arrow_chunk().
+// An execution that a failure ended during an Arrow fetch isn't complete:
+// its remaining rows can't be read, see read_into()
 bool SqliteResultImpl::complete() const {
-  return complete_ && arrow_chunks_.empty();
+  return complete_ && arrow_chunks_.empty() && arrow_failure_ == AF_NONE;
 }
 
 int64_t SqliteResultImpl::n_rows_fetched() {
@@ -165,6 +171,10 @@ void SqliteResultImpl::set_rows_affected(int64_t n) {
 
 void SqliteResultImpl::set_arrow_max_bytes(int64_t max_bytes) {
   arrow_max_bytes_ = max_bytes;
+}
+
+void SqliteResultImpl::set_interrupt_after_rows(int64_t n) {
+  interrupt_after_rows_ = n;
 }
 
 void SqliteResultImpl::bind(const cpp11::list& params) {
@@ -199,6 +209,10 @@ void SqliteResultImpl::bind(const cpp11::list& params) {
   kept_error_code_ = SQLITE_OK;
   arrow_kinds_.clear();
   arrow_chunks_.clear();
+  arrow_failure_ = AF_NONE;
+  arrow_error_.clear();
+  arrow_error_code_ = SQLITE_OK;
+  interrupt_after_rows_ = 0;
   ++executions_;
 
   try {
@@ -243,6 +257,7 @@ void SqliteResultImpl::fetch_arrow_chunk(const int64_t n_max) {
   if (!arrow_chunks_.empty()) {
     return;
   }
+  raise_arrow_failure();
 
   // Allocated before rows are read, so that a failed allocation loses none
   std::unique_ptr<KeptArrowChunk> chunk(new KeptArrowChunk());
@@ -296,6 +311,25 @@ void SqliteResultImpl::keep_arrow_chunk(
 int64_t SqliteResultImpl::executions() const {
   return executions_;
 }
+
+// Raises the failure that ended the execution, if any, see read_into()
+void SqliteResultImpl::raise_arrow_failure() const {
+  switch (arrow_failure_) {
+  case AF_NONE:
+    return;
+  case AF_SQLITE:
+    throw SqliteError(arrow_error_, arrow_error_code_);
+  case AF_INTERRUPT:
+    throw ArrowFetchInterrupted();
+  case AF_ERROR:
+    throw std::runtime_error(arrow_error_);
+  }
+}
+
+ArrowFetchInterrupted::ArrowFetchInterrupted()
+    : std::runtime_error(
+        "An interrupt has ended the Arrow fetches of this result."
+      ) {}
 
 void SqliteResultImpl::claim_arrow_fetch() {
   check_ready();
@@ -470,12 +504,16 @@ void SqliteResultImpl::read_into(SqliteRowSink& sink) {
           error_message = kept_error_;
           error_code = kept_error_code_;
         }
+        const int64_t interrupt_rows = fetch_kind_ == FK_ARROW ? 16384 : 1024;
         while (!failed && !complete_ && sink.remaining() != 0 &&
                sink.takes_row()) {
           sink.append();
           ++n_fetched;
-          if (n_fetched % 1024 == 0) {
-            cpp11::check_user_interrupt();
+          if (n_fetched == interrupt_after_rows_) {
+            interrupt_after_rows_ = 0;
+            check_interrupt(true);
+          } else if (n_fetched % interrupt_rows == 0) {
+            check_interrupt();
           }
           try {
             // The step past the last row of a full fetch only reads ahead
@@ -519,6 +557,31 @@ void SqliteResultImpl::read_into(SqliteRowSink& sink) {
     // The statement is still there: a handler can't clear the result while
     // the fetch runs, see run_guarded() in DbResult.cpp.
     // Nothing here calls R's API: the error is still unwinding.
+    //
+    // The rows that an Arrow fetch read are lost with the failure:
+    // so that no later Arrow fetch of the execution ends
+    // as if the rows were complete, they all raise the failure again,
+    // see fetch_arrow_chunk(), until a bind starts a new execution.
+    // Data frame fetches return no more rows, as before.
+    if (fetch_kind_ == FK_ARROW) {
+      try {
+        throw;
+      } catch (const SqliteError& e) {
+        arrow_failure_ = AF_SQLITE;
+        arrow_error_ = e.what();
+        arrow_error_code_ = e.extended_code();
+      } catch (const ArrowFetchInterrupted&) {
+        arrow_failure_ = AF_INTERRUPT;
+      } catch (const std::exception& e) {
+        arrow_failure_ = AF_ERROR;
+        arrow_error_ = e.what();
+      } catch (...) {
+        // Such as an R error of a busy handler
+        arrow_failure_ = AF_ERROR;
+        arrow_error_ =
+          "An R condition has ended the Arrow fetches of this result.";
+      }
+    }
     complete_ = true;
     error_kept_ = false;
     kept_error_.clear();
@@ -546,7 +609,8 @@ void SqliteResultImpl::read_into(SqliteRowSink& sink) {
 // and dbFetch() warns about the rows dropped.
 // A statement that only reads changes nothing, nor does EXPLAIN,
 // and its rows are left to dbFetch() as before.
-// An interrupt, checked every 1000 steps, ends the execution like an error:
+// An interrupt, checked every 1000 steps (16000 for Arrow fetches,
+// see check_interrupt()), ends the execution like an error:
 // cpp11 turns it into a C++ exception that unwinds through the catch below.
 void SqliteResultImpl::step() {
   try {
@@ -559,8 +623,8 @@ void SqliteResultImpl::step() {
         }
         rows_dropped_ = true;
       }
-      if (n % 1000 == 0) {
-        cpp11::check_user_interrupt();
+      if (n % (fetch_kind_ == FK_ARROW ? 16000 : 1000) == 0) {
+        check_interrupt();
       }
     }
   } catch (...) {
@@ -568,6 +632,59 @@ void SqliteResultImpl::step() {
     sqlite3_reset(stmt);
     throw;
   }
+}
+
+namespace {
+
+SEXP check_user_interrupt_body(void*) {
+  R_CheckUserInterrupt();
+  return R_NilValue;
+}
+
+SEXP return_condition(SEXP condition, void*) {
+  return condition;
+}
+
+}  // namespace
+
+// Checks for an interrupt, whose jump ends the execution, see read_into().
+// A data frame fetch lets the interrupt go on to R.
+// An Arrow fetch stops on it with an ArrowFetchInterrupted,
+// and on an R error that R raises while it processes events,
+// such as the one of setTimeLimit(), with a std::runtime_error:
+// R_tryCatch() tells the two apart, so that a stream reports each with
+// its own code, see SqliteArrowStream.cpp.
+// It costs some microseconds: the fetches call it less often.
+// `simulate` makes the tests' interrupt of an Arrow fetch,
+// see set_interrupt_after_rows(); a data frame fetch ignores it.
+void SqliteResultImpl::check_interrupt(bool simulate) {
+  if (fetch_kind_ != FK_ARROW) {
+    cpp11::check_user_interrupt();
+    return;
+  }
+  if (simulate) {
+    throw ArrowFetchInterrupted();
+  }
+  cpp11::writable::strings classes({ "interrupt", "error" });
+  cpp11::sexp condition(cpp11::unwind_protect([&] {
+    return R_tryCatch(
+      check_user_interrupt_body,
+      NULL,
+      classes,
+      return_condition,
+      NULL,
+      NULL,
+      NULL
+    );
+  }));
+  if (condition == R_NilValue) {
+    return;
+  }
+  if (Rf_inherits(condition, "interrupt")) {
+    throw ArrowFetchInterrupted();
+  }
+  cpp11::sexp message(cpp11::package("base")["conditionMessage"](condition));
+  throw std::runtime_error(cpp11::as_cpp<std::string>(message));
 }
 
 // Steps past the last row of a full fetch.
@@ -580,13 +697,14 @@ void SqliteResultImpl::step() {
 // A statement that writes raises the error at once:
 // this step may commit the write or run the next parameter set,
 // and a kept error that no fetch raises would lose the failure.
-// An interrupt, checked every 1000 parameter sets that return no row,
-// isn't kept: it ends the fetch, which completes the result.
+// An interrupt, checked every 1000 parameter sets that return no row
+// (16000 for Arrow fetches, see check_interrupt()),
+// isn't kept: it ends the fetch, which completes the result, see read_into().
 void SqliteResultImpl::read_ahead() {
   try {
     for (unsigned int n = 1; step_run(); ++n) {
-      if (n % 1000 == 0) {
-        cpp11::check_user_interrupt();
+      if (n % (fetch_kind_ == FK_ARROW ? 16000 : 1000) == 0) {
+        check_interrupt();
       }
     }
   } catch (const SqliteError& e) {

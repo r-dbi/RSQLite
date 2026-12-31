@@ -236,3 +236,15 @@ fetch_arrow_chunks <- function(res, n = -1L, quiet = FALSE) {
 chunk_lengths <- function(chunks) {
   vapply(chunks, function(chunk) chunk$length, numeric(1))
 }
+
+# The error of a callback of an Arrow stream as nanoarrow reports it,
+# with the code named as in arrow_stream_error_codes(), which differ between systems:
+# from the methods of the stream, such as $get_next()
+stream_error <- function(code, message) {
+  paste0("[", arrow_stream_error_codes()[[code]], "] ", message)
+}
+
+# and from nanoarrow::convert_array_stream()
+stream_convert_error <- function(code, message) {
+  paste0("(", arrow_stream_error_codes()[[code]], "): ", message)
+}

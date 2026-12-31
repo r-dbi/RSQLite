@@ -5,6 +5,8 @@ SqliteResultImpl.o: \
   DbColumnStorage.h \
   DbConnection.h \
   DbDataFrame.h \
+  DbResult.h \
+  DbResultImplDecl.h \
   RSQLite.h \
   SqliteArrowChunkSink.h \
   SqliteArrowCoercion.h \

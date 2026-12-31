@@ -24,10 +24,47 @@
 // these calls fail with an error that says so too.
 // The schema read before stays readable.
 //
+// Every callback returns, also when an R condition leaves R code by a jump,
+// see warn_coercions() and run_callback().
+// Its error code says what went wrong, see arrow_stream_error_codes():
+// - EIO for an error of SQLite or another failure of the fetch;
+// - EINTR for an interrupt of the fetch, which ends the result's execution:
+//   every later Arrow fetch of the execution fails too,
+//   as after the other failures of a fetch, see SqliteResultImpl::read_into();
+// - EINVAL for a result that is cleared or bound to new parameters,
+//   and for a stream released during a callback, see stream_release();
+// - EAGAIN for a chunk that the result keeps for the next get_next(),
+//   as when its warning was made an error;
+// - EBUSY for a call from a handler during another call.
+// A failure with EIO, EINTR or EINVAL is final, see run_callback().
+// A retry after EAGAIN goes on after the last chunk that a call returned:
+// a consumer that drops the chunks it got before the failure,
+// as nanoarrow's convert_array_stream() does, doesn't get them again.
+//
 // The callbacks call R, so they run on R's main thread only,
 // inside the C code of the consumer, such as nanoarrow's conversion.
 
 namespace {
+
+const char* const cleared_error =
+  "Can't read an Arrow stream after its result has been cleared.";
+const char* const rebound_error =
+  "Can't read an Arrow stream after its result has been bound "
+  "to new parameters.";
+// An interrupt of the warnings, see warn_coercions_stream() in R
+const char* const interrupted_error =
+  "Raising the warnings of an Arrow chunk was interrupted.";
+// Another R condition that leaves the stream's R code by a jump
+const char* const condition_error =
+  "An R condition stopped reading an Arrow stream.";
+
+// An error of the stream with its error code
+class StreamError : public std::runtime_error {
+public:
+  StreamError(int code_, const std::string& message)
+      : std::runtime_error(message), code(code_) {}
+  const int code;
+};
 
 struct StreamState {
   std::weak_ptr<DbResult> result;
@@ -39,6 +76,10 @@ struct StreamState {
   bool done;
   // Set while a callback runs, see run_callback()
   bool running;
+  // Set by a release() while a callback runs, see stream_release()
+  bool released;
+  // The error code of a final failure, see run_callback()
+  int failed;
   std::string last_error;
 
   StreamState(const DbResultPtr& result_, int64_t n_max_)
@@ -46,7 +87,9 @@ struct StreamState {
         execution(result_->executions()),
         n_max(n_max_),
         done(false),
-        running(false) {}
+        running(false),
+        released(false),
+        failed(NANOARROW_OK) {}
 };
 
 StreamState* get_state(struct ArrowArrayStream* stream) {
@@ -58,17 +101,26 @@ StreamState* get_state(struct ArrowArrayStream* stream) {
 DbResultPtr checked_result(StreamState* state) {
   DbResultPtr result = state->result.lock();
   if (!result) {
-    throw std::runtime_error(
-      "Can't read an Arrow stream after its result has been cleared."
-    );
+    throw StreamError(EINVAL, cleared_error);
   }
   if (result->executions() != state->execution) {
-    throw std::runtime_error(
-      "Can't read an Arrow stream after its result has been bound "
-      "to new parameters."
-    );
+    throw StreamError(EINVAL, rebound_error);
   }
   return result;
+}
+
+// Fetches the next chunk into the result.
+// An R condition that leaves the fetch by a jump ends the execution,
+// see SqliteResultImpl::read_into(): the jump ends here, see run_callback().
+void fetch_chunk(StreamState* state, DbResult* result) {
+  try {
+    result->fetch_arrow_chunk(state->n_max);
+  } catch (const ArrowFetchInterrupted& e) {
+    throw StreamError(EINTR, e.what());
+  } catch (const cpp11::unwind_exception&) {
+    // Such as an R error of a busy handler
+    throw StreamError(EIO, condition_error);
+  }
 }
 
 // The schema is copied from the first chunk, which stays with the result
@@ -76,14 +128,18 @@ void ensure_schema(StreamState* state, DbResult* result) {
   if (state->schema->release != NULL) {
     return;
   }
-  result->fetch_arrow_chunk(state->n_max);
+  fetch_chunk(state, result);
   check_arrow(
     ArrowSchemaDeepCopy(result->arrow_chunk_schema(), state->schema.get()),
     "Can't copy Arrow schema"
   );
 }
 
+// A failed stream keeps the schema read before, see run_callback()
 void get_schema_impl(StreamState* state, struct ArrowSchema* out) {
+  if (state->failed != NANOARROW_OK && state->schema->release == NULL) {
+    throw StreamError(state->failed, state->last_error);
+  }
   if (state->schema->release == NULL) {
     DbResultPtr result = checked_result(state);
     ensure_schema(state, result.get());
@@ -94,13 +150,51 @@ void get_schema_impl(StreamState* state, struct ArrowSchema* out) {
   );
 }
 
+// A message from warn_coercions_stream() in R:
+// NA for an interrupt, which has no message
+std::string condition_message(SEXP value) {
+  if (TYPEOF(value) != STRSXP || Rf_xlength(value) != 1) {
+    return condition_error;
+  }
+  if (STRING_ELT(value, 0) == NA_STRING) {
+    return interrupted_error;
+  }
+  return cpp11::as_cpp<std::string>(value);
+}
+
+// The message of the last condition that warn_coercions_stream() in R
+// saved in `conditions` before a jump left it, or a fixed one.
+// Through cpp11, so that an R error ends in the catch.
+std::string saved_condition_message(SEXP conditions) {
+  try {
+    if (conditions != R_NilValue) {
+      cpp11::environment env(conditions);
+      // Through SEXP: the proxy's conversion to cpp11::sexp is empty
+      SEXP value = env["message"];
+      return condition_message(value);
+    }
+  } catch (...) {
+    // The fixed message below
+  }
+  return condition_error;
+}
+
 // Raises the warnings about the values that the column types changed
-// in a chunk taken from `result`, see warn_coercions() in R.
-// A warning made an error, as with options(warn = 2), a handler that exits,
-// or a failure to raise the warnings hands the chunk back to the result
-// for the next get_next(), as fetch_arrow_chunk_warn() in R does,
-// with the values still to report: none once the warnings have started.
-// Through no R API: the R error may still be unwinding.
+// in a chunk taken from `result`, see warn_coercions_stream() in R.
+// It returns the message of an error or interrupt that stopped them,
+// as from a warning made an error with options(warn = 2).
+// A jump that leaves it, as by a handler further out that exits,
+// arrives as a cpp11::unwind_exception, and ends here:
+// the callback returns, see run_callback().
+// A jump to the top level, as by an unhandled error of a handler further out,
+// ends here too, after R has reported the error:
+// the consumer then reports the failure of the callback as well.
+// Either way, the callback fails with the message of the condition.
+// The chunk goes back to the result for the next get_next(),
+// as fetch_arrow_chunk_warn() in R does, with the values still to report:
+// none once the warnings have started.
+// The failure is final only if the chunk can't go back,
+// as when a handler has cleared the result or bound it to new parameters.
 void warn_coercions(
   StreamState* state,
   DbResult* result,
@@ -108,27 +202,53 @@ void warn_coercions(
   nanoarrow::UniqueArray& array,
   nanoarrow::UniqueSchema& schema
 ) {
+  cpp11::sexp conditions;
+  std::string message;
   try {
     cpp11::sexp list(coercions_as_list(coercions));
-    cpp11::function warn = cpp11::package("RSQLite")["warn_coercions"];
+    conditions = cpp11::package("base")["new.env"]();
+    cpp11::function warn = cpp11::package("RSQLite")["warn_coercions_stream"];
     std::vector<ArrowCoercion>().swap(coercions);
-    warn(list);
-  } catch (...) {
-    try {
-      result->keep_arrow_chunk(
-        array.get(),
-        schema.get(),
-        coercions,
-        state->execution
-      );
-    } catch (...) {
-      // The chunk is released here, and the error goes on
+    cpp11::sexp stopped(warn(list, conditions));
+    if (stopped == R_NilValue) {
+      return;
     }
-    throw;
+    message = condition_message(stopped);
+  } catch (const cpp11::unwind_exception&) {
+    message = saved_condition_message(conditions);
+  } catch (const std::exception& e) {
+    message = e.what();
+  } catch (...) {
+    message = "Unknown C++ error";
   }
+
+  // The callback holds the only share of a result that a handler cleared,
+  // see get_next_impl(); the chunks are released here
+  if (state->result.use_count() == 1) {
+    throw StreamError(EINVAL, cleared_error);
+  }
+  if (result->executions() != state->execution) {
+    throw StreamError(EINVAL, rebound_error);
+  }
+  bool kept = false;
+  try {
+    result->keep_arrow_chunk(
+      array.get(),
+      schema.get(),
+      coercions,
+      state->execution
+    );
+    kept = true;
+  } catch (...) {
+    // The chunk is released here, and the failure is final
+  }
+  throw StreamError(kept ? EAGAIN : EIO, message);
 }
 
 void get_next_impl(StreamState* state, struct ArrowArray* out) {
+  if (state->failed != NANOARROW_OK) {
+    throw StreamError(state->failed, state->last_error);
+  }
   if (state->done) {
     return;
   }
@@ -140,7 +260,7 @@ void get_next_impl(StreamState* state, struct ArrowArray* out) {
     return;
   }
 
-  result->fetch_arrow_chunk(state->n_max);
+  fetch_chunk(state, result.get());
   // Taken from the result before R allocates, as result_fetch_arrow_chunk()
   // does, and owned here until it moves to `out` or back to the result
   nanoarrow::UniqueArray array;
@@ -161,13 +281,21 @@ void get_next_impl(StreamState* state, struct ArrowArray* out) {
 
 // Runs `body` for a callback: an error becomes the error of the stream,
 // which the consumer reads with get_last_error().
-// An R condition that leaves the body by a jump,
-// such as an interrupt or a warning made an error,
-// arrives as a cpp11::unwind_exception.
-// Its jump goes on once the C++ objects of the body are destroyed,
-// as at cpp11's entry points, through the C code of the consumer.
+// The callback always returns, as the Arrow C stream interface requires:
+// an R condition that leaves the body by a jump arrives as a
+// cpp11::unwind_exception, and its jump ends here once the C++ objects
+// of the body are destroyed, see warn_coercions().
 // A call from a handler of a warning that another call raised is refused:
 // it would hand out the chunks out of order.
+//
+// A failure is final, except with EAGAIN or EBUSY:
+// later calls fail with the same code and message,
+// rather than end the stream as if its rows were complete,
+// as the result is after a failed fetch.
+// get_schema() still returns a schema read before.
+//
+// A release() from a handler during the body leaves the state to this call,
+// which deletes it once the body has returned, see stream_release().
 template <typename F>
 int run_callback(StreamState* state, F&& body) {
   if (state->running) {
@@ -178,50 +306,96 @@ int run_callback(StreamState* state, F&& body) {
   }
   state->running = true;
   int code = EIO;
-  SEXP token = R_NilValue;
   try {
     body();
     code = NANOARROW_OK;
-  } catch (const cpp11::unwind_exception& e) {
-    token = e.token;
-    state->last_error = "An R condition interrupted reading an Arrow stream.";
+  } catch (const cpp11::unwind_exception&) {
+    // Outside fetch_chunk() and warn_coercions(), which end the jumps of R
+    state->last_error = condition_error;
+  } catch (const StreamError& e) {
+    state->last_error = e.what();
+    code = e.code;
   } catch (const std::exception& e) {
     state->last_error = e.what();
   } catch (...) {
     state->last_error = "Unknown C++ error";
   }
   state->running = false;
-  if (token != R_NilValue) {
-    R_ContinueUnwind(token);
+  if (code != NANOARROW_OK && code != EAGAIN) {
+    state->failed = code;
+  }
+  // The message goes with the state:
+  // get_last_error() of a released stream returns a fixed one
+  if (state->released) {
+    delete state;
   }
   return code;
 }
+
+// For a stream released during one of its callbacks:
+// a consumer such as nanoarrow's conversion may call it again
+// without checking its release callback
+const char* const released_error =
+  "Can't read an Arrow stream after it has been released.";
 
 int stream_get_schema(
   struct ArrowArrayStream* stream,
   struct ArrowSchema* out
 ) {
   StreamState* state = get_state(stream);
+  if (state == NULL) {
+    return EINVAL;
+  }
   return run_callback(state, [&] { get_schema_impl(state, out); });
 }
 
 int stream_get_next(struct ArrowArrayStream* stream, struct ArrowArray* out) {
   out->release = NULL;
   StreamState* state = get_state(stream);
+  if (state == NULL) {
+    return EINVAL;
+  }
   return run_callback(state, [&] { get_next_impl(state, out); });
 }
 
 const char* stream_get_last_error(struct ArrowArrayStream* stream) {
-  return get_state(stream)->last_error.c_str();
+  StreamState* state = get_state(stream);
+  if (state == NULL) {
+    return released_error;
+  }
+  return state->last_error.c_str();
 }
 
+// During a callback, as from a handler of a warning that it raised,
+// the callback goes on with the state and deletes it once it returns,
+// see run_callback().
+// The callback holds the result until then.
 void stream_release(struct ArrowArrayStream* stream) {
-  delete get_state(stream);
+  StreamState* state = get_state(stream);
+  if (state->running) {
+    state->released = true;
+  } else {
+    delete state;
+  }
   stream->private_data = NULL;
   stream->release = NULL;
 }
 
 }  // namespace
+
+// The error codes of the stream's callbacks, which differ between systems,
+// for the tests
+[[cpp11::register]]
+cpp11::integers arrow_stream_error_codes() {
+  using namespace cpp11::literals;
+  return cpp11::writable::integers(
+    { "EIO"_nm = EIO,
+      "EINTR"_nm = EINTR,
+      "EINVAL"_nm = EINVAL,
+      "EAGAIN"_nm = EAGAIN,
+      "EBUSY"_nm = EBUSY }
+  );
+}
 
 // Claims the result for Arrow fetches first,
 // so that a data frame fetch fails before the stream reads a row

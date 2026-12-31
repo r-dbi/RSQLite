@@ -31,7 +31,23 @@ Changes since v3.54.1: <https://github.com/r-dbi/RSQLite/compare/v3.54.1...main>
   or when the stream is released on another thread after `dbDisconnect()`.
   `dbReadTableArrow()` uses these methods through DBI's default.
 
+- `dbCreateTableArrow()`, `dbAppendTableArrow()` and `dbWriteTableArrow()` have RSQLite's own methods,
+  which insert the rows of an Arrow stream with one prepared `INSERT` that binds the stream as `dbBindArrow()` does,
+  see `?"SQLiteResultArrow-class"` (#982).
+  Each runs in a savepoint, so that a stream or an insert that fails part-way leaves the database as it was,
+  where DBI's default `dbAppendTableArrow()` kept the chunks before the failure.
+  The column types are those that `dbCreateTable()` gives the data frame that nanoarrow converts the schema to,
+  except `INTEGER` rather than `REAL` for uint32, int64 and uint64 fields, which keep their values.
+  A stream that another result of the connection reads, such as one of `dbReadTableArrow()` on the same table,
+  is read to its end before the first row is inserted.
+  Fields of types that the Arrow bind can't bind, such as decimals, still go through data frames as before.
+  A failed commit, or a failure after which SQLite rolled the transaction back, leaves no transaction open and raises its own error.
+  The methods refuse arguments that they don't use, such as `field.types`, which DBI's default methods ignored.
+
 ## Bug fixes
+
+- `dbWriteTable()` and `dbAppendTable()` no longer advance R's random number generator:
+  their savepoints are numbered rather than named at random (#982).
 
 - A condition that leaves the busy handler of `sqliteSetBusyHandler()` by a jump,
   such as a `message()` caught by a `tryCatch()` further out,

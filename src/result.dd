@@ -13,6 +13,7 @@ result.o: \
   SqliteArrowKind.h \
   SqliteArrowStream.h \
   SqliteError.h \
+  SqliteParamSource.h \
   SqliteResult.h \
   SqliteRowSink.h \
   pch.h \

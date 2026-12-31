@@ -149,12 +149,12 @@ test_that("a step error among the rows of a chunk ends the fetch", {
     res <- local_arrow_result(con, sql)
     expect_equal(arrow_values(fetch_arrow_chunk(res, 3))$id, 1:3)
 
-    # The error carries no rows: the fourth row is lost, but counted
+    # The error carries no rows: the fourth row is lost, and not counted
     cnd <- expect_error(fetch_arrow_chunk(res, 3), "malformed JSON")
     expect_s3_class(cnd, "RSQLite_error")
     expect_false("rows" %in% names(cnd))
     expect_false(dbHasCompleted(res))
-    expect_equal(dbGetRowCount(res), 4L)
+    expect_equal(dbGetRowCount(res), 3L)
     expect_error(fetch_arrow_chunk(res, 3), "malformed JSON")
   })
 
@@ -164,7 +164,7 @@ test_that("a step error among the rows of a chunk ends the fetch", {
       res <- local_arrow_result(con, sql)
       expect_error(fetch_arrow_chunk(res, n), "malformed JSON")
       expect_false(dbHasCompleted(res))
-      expect_equal(dbGetRowCount(res), 4L)
+      expect_equal(dbGetRowCount(res), 0L)
       expect_error(fetch_arrow_chunk(res), "malformed JSON")
     })
   }
@@ -210,8 +210,9 @@ test_that("a handler can't use a result while its Arrow chunk is fetched", {
       "Can't fetch from or bind to a result, or read its column info, while one of its fetches or binds is running"
     )
   }
+  # The row read before the error is lost, and not counted
   expect_false(dbHasCompleted(res))
-  expect_equal(dbGetRowCount(res), 1L)
+  expect_equal(dbGetRowCount(res), 0L)
   dbExecute(con, "COMMIT")
 })
 

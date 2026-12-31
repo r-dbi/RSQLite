@@ -2,6 +2,7 @@
 SqliteColumnDataSource.o: \
   DbColumnDataSource.h \
   DbColumnDataType.h \
+  DbFetchWarnings.h \
   RSQLite.h \
   SqliteColumnDataSource.cpp \
   SqliteColumnDataSource.h \

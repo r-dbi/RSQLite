@@ -115,6 +115,7 @@ cpp11::sexp SqliteArrowChunkSink::finish(const bool failed) {
 
   out_array = std::move(array);
   out_schema = std::move(schema);
+  // The caller takes the chunk with move_to(), not as R rows
   return R_NilValue;
 }
 

@@ -2,6 +2,7 @@
 result.o: \
   DbColumnDataType.h \
   DbConnection.h \
+  DbFetchWarnings.h \
   DbResult.h \
   DbResultImplDecl.h \
   RSQLite.h \

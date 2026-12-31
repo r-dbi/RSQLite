@@ -438,6 +438,72 @@ test_that("an interrupt of a fetch fails every later Arrow fetch of the executio
   expect_true(dbHasCompleted(res))
 })
 
+test_that("an interrupt of a bind is an interrupt also for a result claimed for Arrow", {
+  skip_on_cran()
+  skip_if(getRversion() < "4.0")
+  skip_unless_callr_loads_tested_rsqlite()
+
+  # A busy machine, or a run under ASan or valgrind, can take many seconds
+  # to start the session or to stop after the interrupt.
+  # Both waits end as soon as the session is ready.
+  timeout_ms <- 60000
+
+  session <- callr::r_session$new(wait_timeout = timeout_ms)
+  on.exit(session$close(), add = TRUE)
+  session$run(function() {
+    .GlobalEnv$con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    # Each parameter set counts to 100 and returns no row,
+    # so that the bind takes minutes
+    .GlobalEnv$res <- DBI::dbSendQuery(
+      .GlobalEnv$con,
+      "SELECT ?1 WHERE ?1 + 0 * (
+         SELECT count(*) FROM (
+           WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 100)
+           SELECT i FROM c
+         )
+       ) < 0"
+    )
+    DBI::dbBind(.GlobalEnv$res, list(1))
+    # Claims the result for Arrow fetches
+    RSQLite:::read_arrow_stream(.GlobalEnv$res)
+    NULL
+  })
+
+  # The interrupt is sent only once the bind has begun
+  started <- tempfile()
+  on.exit(unlink(started), add = TRUE)
+  session$call(
+    function(started) {
+      tryCatch(
+        {
+          file.create(started)
+          DBI::dbBind(.GlobalEnv$res, list(seq_len(1e7)))
+        },
+        interrupt = function(e) writeLines("interrupted"),
+        error = function(e) writeLines(conditionMessage(e))
+      )
+      writeLines("done")
+    },
+    list(started)
+  )
+
+  deadline <- Sys.time() + timeout_ms / 1000
+  while (!file.exists(started) && Sys.time() < deadline) {
+    Sys.sleep(0.05)
+  }
+  expect_true(file.exists(started))
+  expect_equal(session$poll_process(500), "timeout")
+  expect_equal(session$get_state(), "busy")
+
+  expect_true(session$interrupt())
+
+  expect_equal(session$poll_process(timeout_ms), "ready")
+  out <- session$read()
+  expect_equal(out$code, 200)
+  # Not an error that says it ended the Arrow fetches
+  expect_equal(gsub("\r", "", out$stdout), "interrupted\ndone\n")
+})
+
 test_that("an interrupt of a fetch from a warning handler fails the stream that warned", {
   skip_if_not_installed("nanoarrow")
   con <- local_arrow_con()

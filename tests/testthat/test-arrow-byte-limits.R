@@ -249,12 +249,13 @@ test_that("a chunk ended by the limit leaves the read-ahead to the next one", {
   expect_equal(dbGetRowCount(res), 4)
   dbClearResult(res)
 
-  # A chunk that asks for more rows steps to row 5 and fails with it
+  # A chunk that asks for more rows steps to row 5 and fails with it:
+  # rows 3 and 4 are lost, and not counted
   res <- local_limited_result(con, sql, 6)
   fetch_arrow_chunk(res)
   expect_error(fetch_arrow_chunk(res), "malformed JSON")
   expect_false(dbHasCompleted(res))
-  expect_equal(dbGetRowCount(res), 4)
+  expect_equal(dbGetRowCount(res), 2)
 })
 
 test_that("a chunk full by its rows keeps a refused parameter for the next one", {

@@ -7,6 +7,7 @@ DbDataFrame.o: \
   DbColumnStorage.h \
   DbDataFrame.cpp \
   DbDataFrame.h \
+  DbFetchWarnings.h \
   RSQLite.h \
   pch.h \
   .Rconfig

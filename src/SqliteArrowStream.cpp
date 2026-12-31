@@ -308,8 +308,12 @@ void get_next_impl(StreamState* state, struct ArrowArray* out) {
 // an R condition that leaves the body by a jump arrives as a
 // cpp11::unwind_exception, and its jump ends here once the C++ objects
 // of the body are destroyed, see warn_coercions().
-// A call from a handler of a warning that another call raised is refused:
-// it would hand out the chunks out of order.
+// A call of this stream from a handler of a warning that another of its calls
+// raised is refused: it would hand out the chunks out of order.
+// A fetch from the result by other means in such a handler isn't refused,
+// such as fetch_arrow_chunk_warn() or a call of another stream:
+// it gets the rows that follow the chunk whose warnings run,
+// before this call hands out that chunk.
 //
 // A failure is final, except with EAGAIN or EBUSY:
 // later calls fail with the same code and message,

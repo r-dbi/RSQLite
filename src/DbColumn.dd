@@ -6,6 +6,7 @@ DbColumn.o: \
   DbColumnDataSourceFactory.h \
   DbColumnDataType.h \
   DbColumnStorage.h \
+  DbFetchWarnings.h \
   RSQLite.h \
   pch.h \
   .Rconfig

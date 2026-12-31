@@ -6,9 +6,11 @@
 #include <boost/scoped_ptr.hpp>
 #include <boost/shared_ptr.hpp>
 #include <memory>
+#include <string>
 #include <vector>
 #include "sqlite3-cpp.h"
 #include "DbColumnDataType.h"
+#include "DbFetchWarnings.h"
 #include "SqliteArrowCoercion.h"
 #include "SqliteArrowKind.h"
 
@@ -82,6 +84,9 @@ private:
   int kept_error_code_;
   // The kind of fetch that claimed the result, FK_NONE until one does
   FETCH_KIND fetch_kind_;
+  // Set while an Arrow fetch reads rows, see check_interrupt():
+  // a bind of a result claimed for Arrow fetches checks as any other
+  bool in_arrow_fetch_;
   // The Arrow types of the columns, fixed by the first Arrow chunk
   // of an execution and empty until then, see SqliteArrowChunkSink.h.
   std::vector<ARROW_KIND> arrow_kinds_;
@@ -125,6 +130,7 @@ public:
   void set_rows_fetched(int64_t n);
   void set_rows_affected(int64_t n);
   void set_arrow_max_bytes(int64_t max_bytes);
+  // For the tests, see interrupt_after_rows_
   void set_interrupt_after_rows(int64_t n);
   void bind(const cpp11::list& params);
   // Binds the rows of an Arrow array stream of struct arrays,
@@ -143,7 +149,10 @@ public:
   // Whether another statement of the connection is in the middle
   // of reading its rows
   bool other_statement_reading() const;
-  cpp11::list fetch(const int n_max);
+  // Moves the warnings about the values to `warnings`,
+  // for the caller to raise once the fetch has returned,
+  // see SqliteDataFrameSink
+  cpp11::list fetch(const int n_max, FetchWarnings& warnings);
   // Reads at most `n_max` rows, all of them if negative,
   // into a struct array and its schema, see SqliteArrowChunkSink.h,
   // and keeps them as the next chunk until take_arrow_chunk() hands it out.
@@ -174,7 +183,8 @@ public:
   // as an Arrow stream does when it is created, see SqliteArrowStream.cpp
   void claim_arrow_fetch();
   // Reads rows into `sink` until it has enough or the result is complete,
-  // see SqliteRowSink.h
+  // see SqliteRowSink.h.
+  // For the tests only, see result_fetch_declining()
   void fetch_into(SqliteRowSink& sink);
 
   cpp11::list get_column_info();
@@ -190,13 +200,14 @@ private:
 
   void check_ready() const;
   void claim_fetch_kind(FETCH_KIND kind);
-  cpp11::list fetch_rows(int n_max);
+  cpp11::list fetch_rows(int n_max, FetchWarnings& warnings);
   void read_into(SqliteRowSink& sink);
   void step();
   void read_ahead();
   bool step_run();
   bool step_done();
   void check_interrupt(bool simulate = false);
+  unsigned int interrupt_interval() const;
   void raise_arrow_failure() const;
   cpp11::list peek_first_row();
 

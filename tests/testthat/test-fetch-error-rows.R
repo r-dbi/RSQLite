@@ -181,7 +181,8 @@ test_that("other errors of a fetch carry no rows", {
   dbExecute(con, "CREATE TABLE m (x)")
   dbExecute(con, "INSERT INTO m VALUES (1), (2), ('a'), (4)")
 
-  # A warning of the conversion, made an error
+  # A warning of the conversion, made an error once the fetch has read
+  # its rows: they are lost but counted
   res <- dbSendQuery(con, "SELECT x FROM m")
   withr::defer(dbClearResult(res))
   err <- withr::with_options(
@@ -190,7 +191,7 @@ test_that("other errors of a fetch carry no rows", {
   )
   expect_false(inherits(err, "RSQLite_error"))
   expect_null(err$rows)
-  expect_equal(dbGetRowCount(res), 0L)
+  expect_equal(dbGetRowCount(res), 4L)
 })
 
 test_that("SQLite errors outside of a fetch have no rows field", {

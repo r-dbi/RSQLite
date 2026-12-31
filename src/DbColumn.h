@@ -3,8 +3,10 @@
 
 #include <cpp11.hpp>
 #include <set>
+#include <string>
 
 #include "DbColumnDataType.h"
+#include "DbFetchWarnings.h"
 #include "DbColumnDataSourceFactory.h"
 #include <boost/shared_ptr.hpp>
 #include <boost/ptr_container/ptr_vector.hpp>
@@ -35,8 +37,15 @@ public:
   // decided without reading the value
   DATA_TYPE peek_type() const;
   void finalize(const int n_);
-  void warn_type_conflicts(const cpp11::r_string& name) const;
-  void warn_invalid_strings(const std::string& name) const;
+  // Appends the warnings about the values of the column to `warnings`
+  void add_type_conflict_warning(
+    const std::string& name,
+    FetchWarnings& warnings
+  ) const;
+  void add_invalid_string_warning(
+    const std::string& name,
+    FetchWarnings& warnings
+  ) const;
 
   operator SEXP() const;
   DATA_TYPE get_type() const;

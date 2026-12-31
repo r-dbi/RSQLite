@@ -2,6 +2,7 @@
 DbResult.o: \
   DbColumnDataType.h \
   DbConnection.h \
+  DbFetchWarnings.h \
   DbResult.cpp \
   DbResult.h \
   DbResultImpl.h \

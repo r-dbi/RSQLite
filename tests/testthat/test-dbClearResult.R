@@ -63,6 +63,31 @@ test_that("an untagged pointer that holds NULL is an expired result", {
   expect_error(dbFetch(restored), "Invalid result set")
 })
 
+test_that("a handler of a warning about the values can use the result", {
+  con <- dbConnect(SQLite(), ":memory:", extended_types = TRUE)
+  on.exit(dbDisconnect(con), add = TRUE)
+  dbExecute(con, "CREATE TABLE d (x DATE)")
+  dbExecute(
+    con,
+    "INSERT INTO d VALUES ('2026-01-01'), ('oops'), ('2026-01-03'), ('2026-01-04')"
+  )
+  res <- dbSendQuery(con, "SELECT x FROM d")
+
+  # The warning comes once the fetch has read its rows
+  inner <- NULL
+  rows <- withCallingHandlers(
+    dbFetch(res, n = 2),
+    warning = function(w) {
+      inner <<- dbFetch(res)
+      dbClearResult(res)
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_equal(rows$x, as.Date(c("2026-01-01", NA)))
+  expect_equal(inner$x, as.Date(c("2026-01-03", "2026-01-04")))
+  expect_false(dbIsValid(res))
+})
+
 # A handler that frees a result while its fetch or bind runs crashes R
 # if the guard fails, so these tests run the handler in another session.
 
@@ -71,15 +96,13 @@ test_that("a handler can't clear a result while its fetch runs", {
 
   out <- callr::r(function() {
     con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
-    DBI::dbExecute(con, "CREATE TABLE m (x)")
-    DBI::dbExecute(con, "INSERT INTO m VALUES (1), (2), ('a'), (4), (5)")
-    res <- DBI::dbSendQuery(con, "SELECT x FROM m")
-    DBI::dbFetch(res, n = 2)
+    DBI::dbExecute(con, "CREATE TABLE r (x)")
+    res <- DBI::dbSendStatement(con, "INSERT INTO r VALUES (1) RETURNING x")
 
-    # The mixed types of the next rows give a warning
+    # The fetch warns that the rows were dropped, before it reads
     error <- tryCatch(
       withCallingHandlers(
-        DBI::dbFetch(res, n = 2),
+        DBI::dbFetch(res),
         warning = function(w) {
           DBI::dbClearResult(res)
           stop("not reached")
@@ -104,13 +127,9 @@ test_that("a handler can't clear a result and muffle the warning of its fetch", 
   skip_unless_callr_loads_tested_rsqlite()
 
   out <- callr::r(function() {
-    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:", extended_types = TRUE)
-    DBI::dbExecute(con, "CREATE TABLE d (x DATE)")
-    DBI::dbExecute(
-      con,
-      "INSERT INTO d VALUES ('2026-01-01'), ('oops'), ('2026-01-03')"
-    )
-    res <- DBI::dbSendQuery(con, "SELECT x FROM d")
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    DBI::dbExecute(con, "CREATE TABLE r (x)")
+    res <- DBI::dbSendStatement(con, "INSERT INTO r VALUES (1) RETURNING x")
 
     # The muffled fetch would go on with the statement of the cleared result
     error <- tryCatch(
@@ -139,13 +158,9 @@ test_that("a handler of `rlang::try_fetch()` can't clear a result while its fetc
   skip_unless_callr_loads_tested_rsqlite()
 
   out <- callr::r(function() {
-    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:", extended_types = TRUE)
-    DBI::dbExecute(con, "CREATE TABLE d (x DATE)")
-    DBI::dbExecute(
-      con,
-      "INSERT INTO d VALUES ('2026-01-01'), ('oops'), ('2026-01-03')"
-    )
-    res <- DBI::dbSendQuery(con, "SELECT x FROM d")
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    DBI::dbExecute(con, "CREATE TABLE r (x)")
+    res <- DBI::dbSendStatement(con, "INSERT INTO r VALUES (1) RETURNING x")
 
     # The handler runs before the fetch is left
     error <- tryCatch(
@@ -242,13 +257,9 @@ test_that("a handler can't use a result while its fetch runs", {
   skip_unless_callr_loads_tested_rsqlite()
 
   out <- callr::r(function() {
-    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:", extended_types = TRUE)
-    DBI::dbExecute(con, "CREATE TABLE d (x DATE)")
-    DBI::dbExecute(
-      con,
-      "INSERT INTO d VALUES ('2026-01-01'), ('oops'), ('2026-01-03'), ('2026-01-04')"
-    )
-    res <- DBI::dbSendQuery(con, "SELECT x FROM d")
+    con <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    DBI::dbExecute(con, "CREATE TABLE r (x)")
+    res <- DBI::dbSendStatement(con, "INSERT INTO r VALUES (1) RETURNING x")
 
     # A fetch, a bind or the column info would step the statement
     # under the running fetch.
@@ -284,11 +295,8 @@ test_that("a handler can't use a result while its fetch runs", {
     "Can't clear a result, or send a query on its connection, while one of its fetches or binds is running"
   )
   # The fetch goes on unaffected
-  expect_equal(
-    out$rows$x,
-    as.Date(c("2026-01-01", NA, "2026-01-03", "2026-01-04"))
-  )
-  expect_equal(out$count, 4L)
+  expect_equal(nrow(out$rows), 0L)
+  expect_equal(out$count, 0L)
 })
 
 test_that("a result can be cleared once its fetch is left", {

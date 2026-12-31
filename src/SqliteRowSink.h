@@ -17,18 +17,20 @@
 // with remaining() asked before and after each append(),
 // then finish() once when the rows end, the sink has enough or declines a row,
 // or an SQLite error ends the fetch.
-// fetch_into() checks for user interrupts every 1024 rows,
+// fetch_into() checks for user interrupts,
+// see SqliteResultImpl::check_interrupt(),
 // so a sink does not check for them itself.
 //
-// A sink may throw a C++ exception or raise an R error through cpp11,
-// also a warning made an error:
+// A sink may throw a C++ exception or raise an R error through cpp11:
 // all calls run inside the fetch's protected region,
 // so any of them ends the execution, which fetch_into() completes and resets,
 // and the caller of fetch_into() discards the sink.
 // Such an error, or an interrupt, skips the calls that are left, finish() too:
 // a sink frees what it holds in its destructor, which runs in any case.
-// R code that a sink runs, such as a handler of its warning,
-// can't use the result: it is busy, see run_guarded() in DbResult.cpp.
+// A sink raises no warnings: a handler of one couldn't use the result,
+// which is busy, see run_guarded() in DbResult.cpp,
+// and one made an error would end the execution.
+// It collects them for its caller to raise once the fetch has returned.
 class SqliteRowSink {
 public:
   virtual ~SqliteRowSink() {}
@@ -64,8 +66,7 @@ public:
   // Called last, after the last row the sink takes,
   // also when an SQLite error ends the fetch:
   // `failed` is true then, and fetch_into() throws the error after finish().
-  // The sink then leaves out what could raise an R condition,
-  // such as the warnings about the values,
+  // The sink then leaves out the warnings about the columns,
   // since a warning made an error would replace the SQLite error.
   // Returns the rows read before the error, which the error carries to R
   // (see SqliteError), or R's NULL; fetch_into() ignores it unless `failed`.

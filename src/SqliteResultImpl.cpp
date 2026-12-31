@@ -314,19 +314,33 @@ cpp11::list SqliteResultImpl::fetch(const int n_max, FetchWarnings& warnings) {
 // which returns it whole, whatever `n_max`.
 // Until it is handed out, its rows don't count as fetched,
 // and the result isn't complete.
-void SqliteResultImpl::fetch_arrow_chunk(const int64_t n_max) {
+void SqliteResultImpl::fetch_arrow_chunk(
+  const int64_t n_max,
+  const std::vector<ARROW_KIND>* requested
+) {
   check_ready();
+  // The failure of the execution comes first, before any check of the request:
+  // only a result claimed for Arrow fetches has one
+  if (arrow_chunks_.empty()) {
+    raise_arrow_failure();
+  }
+  check_arrow_request(requested);
   claim_fetch_kind(FK_ARROW);
   if (!arrow_chunks_.empty()) {
     return;
   }
-  raise_arrow_failure();
 
   // Allocated before rows are read, so that a failed allocation loses none
   std::unique_ptr<KeptArrowChunk> chunk(new KeptArrowChunk());
   arrow_chunks_.reserve(1);
-  SqliteArrowChunkSink
-    sink(stmt, n_max, with_alt_types_, arrow_max_bytes_, arrow_kinds_);
+  SqliteArrowChunkSink sink(
+    stmt,
+    n_max,
+    with_alt_types_,
+    arrow_max_bytes_,
+    arrow_kinds_,
+    requested
+  );
   read_into(sink);
   sink.move_to(chunk->array.get(), chunk->schema.get());
   sink.append_coercions(chunk->coercions);
@@ -412,9 +426,43 @@ ArrowFetchNeedsMainThread::ArrowFetchNeedsMainThread()
         "R's main thread. R's main thread can read on."
       ) {}
 
-void SqliteResultImpl::claim_arrow_fetch() {
+void SqliteResultImpl::claim_arrow_fetch(
+  const std::vector<ARROW_KIND>* requested
+) {
   check_ready();
+  check_arrow_request(requested);
   claim_fetch_kind(FK_ARROW);
+}
+
+// Fails for the Arrow types that `requested` requests for the columns,
+// unless it is NULL, if they aren't one for each column,
+// or if the first chunk of the execution has fixed other types,
+// see SqliteArrowColumn.h.
+// The first chunk takes the requested types instead of deciding them,
+// see SqliteArrowChunkSink.h: until a chunk is built,
+// also after a fetch that failed, a request can ask for other types.
+// The types of a later execution are decided anew, unless requested again.
+// Fails before the fetch claims the result:
+// a refused request leaves the result as it was.
+void SqliteResultImpl::check_arrow_request(
+  const std::vector<ARROW_KIND>* requested
+) const {
+  if (requested == NULL) {
+    return;
+  }
+  if (requested->size() != cache.ncols_) {
+    const std::string columns = requested->size() == 1 ? " column" : " columns";
+    throw std::runtime_error(
+      "The requested Arrow schema has " + std::to_string(requested->size()) +
+      columns + ", the result has " + std::to_string(cache.ncols_) + "."
+    );
+  }
+  if (!arrow_kinds_.empty() && arrow_kinds_ != *requested) {
+    throw std::runtime_error(
+      "Can't request other Arrow types than those that the first chunk "
+      "of this execution has fixed."
+    );
+  }
 }
 
 cpp11::list SqliteResultImpl::get_column_info() {

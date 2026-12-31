@@ -14,6 +14,7 @@
 #include "DbFetchWarnings.h"
 #include "DbResultImplDecl.h"
 #include "SqliteArrowCoercion.h"
+#include "SqliteArrowKind.h"
 
 class DbConnection;
 typedef boost::shared_ptr<DbConnection> DbConnectionPtr;
@@ -156,7 +157,10 @@ public:
   cpp11::list fetch(int n_max, FetchWarnings& warnings);
   // The next Arrow chunk of at most `n_max` rows, all of them if negative,
   // kept until it is handed out, see SqliteResultImpl::fetch_arrow_chunk()
-  void fetch_arrow_chunk(int64_t n_max);
+  void fetch_arrow_chunk(
+    int64_t n_max,
+    const std::vector<ARROW_KIND>* requested = NULL
+  );
   const struct ArrowSchema* arrow_chunk_schema() const;
   void take_arrow_chunk(
     struct ArrowArray* array,
@@ -180,11 +184,12 @@ public:
   // to `out`, and forgets them
   void take_thread_coercions(std::vector<ArrowCoercion>& out);
   // See SqliteResultImpl::claim_arrow_fetch()
-  void claim_arrow_fetch();
+  void claim_arrow_fetch(const std::vector<ARROW_KIND>* requested = NULL);
   // For an Arrow stream of the result: claims it, see claim_arrow_fetch(),
+  // with the types that `requested` requests unless NULL,
   // and reads the rest of an Arrow stream of parameters,
   // see SqliteParamSource::read_to_end()
-  void prepare_arrow_stream();
+  void prepare_arrow_stream(const std::vector<ARROW_KIND>* requested = NULL);
   // Fetches into a sink other than a data frame's, see SqliteRowSink.h,
   // without claiming the result for a kind of fetch.
   // For the tests only, see result_fetch_declining()

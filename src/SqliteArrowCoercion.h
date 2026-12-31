@@ -12,9 +12,10 @@ enum COERCION_KIND {
   // Read as another storage class, as SQLite converts it,
   // such as text in an int64 column
   CK_CONVERTED,
-  // An integer in a double column that the double doesn't hold exactly
+  // An integer in a double or float column that its type doesn't hold
+  // exactly
   CK_ROUNDED,
-  // A real with a fraction in an int64 column
+  // A real with a fraction in an integer or bool column
   CK_TRUNCATED,
   // NULL: beyond the range of the type
   CK_OUT_OF_RANGE,

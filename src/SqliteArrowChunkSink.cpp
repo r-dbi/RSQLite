@@ -6,14 +6,16 @@ SqliteArrowChunkSink::SqliteArrowChunkSink(
   const int64_t n_max_,
   const bool with_alt_types_,
   const int64_t max_bytes_,
-  std::vector<ARROW_KIND>& kinds_
+  std::vector<ARROW_KIND>& kinds_,
+  const std::vector<ARROW_KIND>* requested_
 )
     : stmt(stmt_),
       n_max(n_max_),
       with_alt_types(with_alt_types_),
       max_bytes(max_bytes_),
       n(0),
-      kinds(kinds_) {}
+      kinds(kinds_),
+      requested(requested_) {}
 
 // The column types of the result are those of the data-frame fetches,
 // which an Arrow chunk doesn't use
@@ -28,7 +30,9 @@ void SqliteArrowChunkSink::begin(
       stmt,
       static_cast<int>(j),
       names[j],
-      kinds.empty() ? AK_UNDECIDED : kinds[j],
+      !kinds.empty()      ? kinds[j]
+      : requested != NULL ? (*requested)[j]
+                          : AK_UNDECIDED,
       with_alt_types
     );
   }

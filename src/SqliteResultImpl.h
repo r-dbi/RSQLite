@@ -79,6 +79,9 @@ private:
   // The binds so far, which tell an execution from the next one,
   // see keep_arrow_chunk()
   int64_t executions_;
+  // The most bytes of text or blobs in a utf8 or binary column of a chunk,
+  // the 2^31 - 1 that their 32-bit offsets address unless a test lowers them
+  int64_t arrow_max_bytes_;
 
 public:
   SqliteResultImpl(
@@ -101,6 +104,7 @@ public:
   // For the tests
   void set_rows_fetched(int64_t n);
   void set_rows_affected(int64_t n);
+  void set_arrow_max_bytes(int64_t max_bytes);
   void bind(const cpp11::list& params);
   cpp11::list fetch(const int n_max);
   // Reads at most `n_max` rows, all of them if negative,

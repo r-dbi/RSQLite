@@ -7,6 +7,7 @@
 #include "DbConnection.h"
 #include "SqliteError.h"
 #include "SqliteParamSource.h"
+#include <cstdint>
 #include <exception>
 #include <stdexcept>
 
@@ -43,7 +44,8 @@ SqliteResultImpl::SqliteResultImpl(
       error_kept_(false),
       kept_error_code_(SQLITE_OK),
       fetch_kind_(FK_NONE),
-      executions_(0) {
+      executions_(0),
+      arrow_max_bytes_(INT32_MAX) {
   try {
     if (cache.nparams_ == 0) {
       after_bind(true);
@@ -161,6 +163,10 @@ void SqliteResultImpl::set_rows_affected(int64_t n) {
   total_changes_start_ = sqlite3_total_changes64(conn) - n;
 }
 
+void SqliteResultImpl::set_arrow_max_bytes(int64_t max_bytes) {
+  arrow_max_bytes_ = max_bytes;
+}
+
 void SqliteResultImpl::bind(const cpp11::list& params) {
   if (cache.nparams_ == 0) {
     cpp11::stop("Query does not require parameters.");
@@ -241,7 +247,8 @@ void SqliteResultImpl::fetch_arrow_chunk(const int64_t n_max) {
   // Allocated before rows are read, so that a failed allocation loses none
   std::unique_ptr<KeptArrowChunk> chunk(new KeptArrowChunk());
   arrow_chunks_.reserve(1);
-  SqliteArrowChunkSink sink(stmt, n_max, with_alt_types_, arrow_kinds_);
+  SqliteArrowChunkSink
+    sink(stmt, n_max, with_alt_types_, arrow_max_bytes_, arrow_kinds_);
   read_into(sink);
   sink.move_to(chunk->array.get(), chunk->schema.get());
   sink.append_coercions(chunk->coercions);

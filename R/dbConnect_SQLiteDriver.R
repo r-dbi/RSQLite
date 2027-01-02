@@ -33,7 +33,8 @@
 #'   requires calling `initExtension()` manually.
 #' @param vfs Select the SQLite3 OS interface.
 #'   See https://www.sqlite.org/vfs.html for details.
-#'   Allowed values are `"unix-posix"`, `"unix-unix-afp"`, `"unix-unix-flock"`, `"unix-dotfile"`, and `"unix-none"`.
+#'   Allowed values are `"unix-posix"`, `"unix-afp"`, `"unix-flock"`, `"unix-dotfile"`, and `"unix-none"`.
+#'   The experimental `"http"` VFS is available after registration with [sqliteHasHttpVFS()].
 #' @param bigint The R type that 64-bit integer types should be mapped to,
 #'   default is [bit64::integer64], which allows the full range of 64 bit integers.
 #' @param extended_types When `TRUE` columns of type `DATE`, `DATETIME` / `TIMESTAMP`, and `TIME` are mapped to corresponding R-classes,
